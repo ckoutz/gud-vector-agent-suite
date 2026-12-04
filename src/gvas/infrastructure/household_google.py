@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.config import GoogleCalendarSettings
@@ -99,29 +99,51 @@ class HouseholdGoogleConnect:
         refresh, access = grant.get("refresh_token"), grant.get("access_token")
         if not isinstance(refresh, str) or not refresh or not isinstance(access, str):
             raise CalendarConnectError(_REFUSED)
+        granted = grant.get("scope")
+        if not isinstance(granted, str) or not set(HOUSEHOLD_SCOPES) <= set(granted.split()):
+            raise CalendarConnectError(
+                "Google didn't allow reading the calendars. Please connect again and "
+                "leave both boxes ticked."
+            )
 
         async def _unused(_: str) -> str:
             return access
 
         reader = GoogleEventsCalendar(self._client, _unused, timeout_seconds=self._timeout)
         try:
-            calendars = {
-                name.casefold(): calendar_id
-                for name, calendar_id in (await reader.calendars(access)).items()
-            }
+            listed = await reader.calendars(access)
         except Exception as error:
             raise CalendarConnectError(_REFUSED) from error
+        by_name: dict[str, set[str]] = {}
+        for calendar_id, name in listed:
+            by_name.setdefault(name.casefold(), set()).add(calendar_id)
         found: list[str] = []
         missing: list[str] = []
         for member in members:
-            calendar_id = calendars.get(member.name.strip().casefold())
-            if calendar_id is None:
+            matches = by_name.get(member.name.strip().casefold(), set())
+            if len(matches) != 1:
+                # None, or two calendars with this name: don't guess.
+                await self._drop_link(business_id, member.id)
                 missing.append(member.name)
                 continue
-            link_id = await self._upsert_link(business_id, member.id, calendar_id)
+            link_id = await self._upsert_link(business_id, member.id, matches.pop())
             await self._tokens.store(link_id, refresh)
             found.append(member.name)
         return ConnectResult(found, missing)
+
+    async def _drop_link(self, business_id: UUID, resource_id: UUID) -> None:
+        """A calendar the new sign-in can't see stops being copied (its copy
+        goes with it) rather than being read under an older grant."""
+
+        async with self._sessions() as session, session.begin():
+            await session.execute(
+                delete(SchedulingExternalLinkRecord).where(
+                    SchedulingExternalLinkRecord.business_id == business_id,
+                    SchedulingExternalLinkRecord.resource_id == resource_id,
+                    SchedulingExternalLinkRecord.provider == "google",
+                    SchedulingExternalLinkRecord.read_events,
+                )
+            )
 
     async def _upsert_link(self, business_id: UUID, resource_id: UUID, calendar_id: str) -> UUID:
         async with self._sessions() as session, session.begin():

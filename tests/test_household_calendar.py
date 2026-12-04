@@ -10,8 +10,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.config import GoogleCalendarSettings
+from gvas.domain.owner import CalendarConnectError
 from gvas.infrastructure.google_calendar import GoogleEventsCalendar
-from gvas.infrastructure.household_google import HouseholdGoogleConnect
+from gvas.infrastructure.household_google import HOUSEHOLD_SCOPES, HouseholdGoogleConnect
 from gvas.interfaces.http.household import create_household_google_router
 from gvas.scheduling.core.records import SchedulingExternalLinkRecord
 from gvas.scheduling.core.sync import ExternalAccessRevokedError, ExternalEvent
@@ -213,9 +214,10 @@ async def test_google_events_are_read_as_dates_or_times() -> None:
     assert seen[0].url.params["singleEvents"] == "true"
     assert "family%40group.calendar.google.com" in str(seen[0].url)
 
-    async with _google(lambda _: httpx.Response(401)) as client:
-        with pytest.raises(ExternalAccessRevokedError):
-            await GoogleEventsCalendar(client, token).events("ref", "x", START, START)
+    for status in (401, 404):
+        async with _google(lambda _, status=status: httpx.Response(status)) as client:
+            with pytest.raises(ExternalAccessRevokedError):
+                await GoogleEventsCalendar(client, token).events("ref", "x", START, START)
 
 
 @pytest.mark.asyncio
@@ -225,17 +227,24 @@ async def test_family_sign_in_links_each_calendar_by_name(
     factory, clock = postgres_session_factory, Clock()
     business_id = await seed_business(factory, "household")
     calendar = HouseholdCalendar(factory, clock=clock)
-    for name in ("Cam", "Emily", "Murphy"):
+    for name in ("Cam", "Emily", "Murphy", "Family"):
         await calendar.add_member(business_id, name=name, time_zone="America/Los_Angeles")
+    scope = " ".join(HOUSEHOLD_SCOPES)
+    listed = [
+        {"id": "cam-id", "summary": "cam"},
+        {"id": "emily-id", "summary": "Emily's shared cal", "summaryOverride": "Emily "},
+        {"id": "murphy-id", "summary": "Murphy"},
+        {"id": "primary", "summary": "family@example.com"},
+        {"id": "family-1", "summary": "Family"}, {"id": "family-2", "summary": "family"},
+    ]  # fmt: skip
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/token":
             assert b"redirect_uri=https%3A%2F%2Fapi.example" in request.content
-            return httpx.Response(200, json={"access_token": "a", "refresh_token": "r"})
-        return httpx.Response(200, json={"items": [
-            {"id": "cam-id", "summary": "cam"}, {"id": "emily-id", "summary": "Emily "},
-            {"id": "primary", "summary": "family@example.com"},
-        ]})  # fmt: skip
+            return httpx.Response(
+                200, json={"access_token": "a", "refresh_token": "r", "scope": scope}
+            )
+        return httpx.Response(200, json={"items": listed})
 
     async with _google(handler) as client:
         connect = HouseholdGoogleConnect(SETTINGS, client, factory, clock=clock)
@@ -255,10 +264,29 @@ async def test_family_sign_in_links_each_calendar_by_name(
                 "/v1/household/google/callback", params={"code": "c", "state": state}
             )
     assert page.status_code == 200
-    assert "Connected: Cam, Emily." in page.text and "Murphy" in page.text
+    assert "Connected: Cam, Emily, Murphy." in page.text and "Family" in page.text
+    async with factory() as session:
+        links = list(await session.scalars(select(SchedulingExternalLinkRecord)))
+    assert sorted(link.read_calendar_id or "" for link in links) == [
+        "cam-id", "emily-id", "murphy-id",
+    ]  # fmt: skip
+    assert all(link.read_events and not link.read_busy and not link.write_events for link in links)
+    assert all(link.refresh_token_sealed and "r" != link.refresh_token_sealed for link in links)
+    assert json.dumps([link.last_sync_at for link in links]) == "[null, null, null]"
+
+    # A later sign-in that can't see Murphy's calendar stops copying it.
+    listed[:] = [item for item in listed if item["id"] != "murphy-id"]
+    async with _google(handler) as client:
+        connect = HouseholdGoogleConnect(SETTINGS, client, factory, clock=clock)
+        result = await connect.finish(code="c", state=state)
+    assert result.missing == ["Murphy", "Family"]
     async with factory() as session:
         links = list(await session.scalars(select(SchedulingExternalLinkRecord)))
     assert sorted(link.read_calendar_id or "" for link in links) == ["cam-id", "emily-id"]
-    assert all(link.read_events and not link.read_busy and not link.write_events for link in links)
-    assert all(link.refresh_token_sealed and "r" != link.refresh_token_sealed for link in links)
-    assert json.dumps([link.last_sync_at for link in links]) == "[null, null]"
+
+    # Unticking the events box on Google's consent screen is refused.
+    scope = HOUSEHOLD_SCOPES[1]
+    async with _google(handler) as client:
+        connect = HouseholdGoogleConnect(SETTINGS, client, factory, clock=clock)
+        with pytest.raises(CalendarConnectError, match="both boxes"):
+            await connect.finish(code="c", state=state)

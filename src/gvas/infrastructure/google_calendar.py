@@ -219,7 +219,8 @@ class GoogleEventsCalendar:
                 )
             except httpx.HTTPError as error:
                 raise GoogleCalendarError("google calendar was unreachable") from error
-            if response.status_code in (401, 403):
+            # 404: the calendar was deleted or is no longer shared.
+            if response.status_code in (401, 403, 404):
                 raise ExternalAccessRevokedError()
             if response.status_code >= 400:
                 raise GoogleCalendarError(f"google calendar returned http {response.status_code}")
@@ -272,19 +273,30 @@ class GoogleEventsCalendar:
                 )
         return events
 
-    async def calendars(self, access_token: str) -> dict[str, str]:
-        """The signed-in account's calendars, name to id."""
+    async def calendars(self, access_token: str) -> list[tuple[str, str]]:
+        """The signed-in account's calendars as (id, name) pairs, under the
+        name the account sees (its own rename of a shared calendar) and
+        under the calendar's own name when that differs."""
 
         raw = await self._pages(
             CALENDAR_LIST_URL,
             access_token,
-            {"minAccessRole": "reader", "fields": "items(id,summary),nextPageToken"},
+            {
+                "minAccessRole": "reader",
+                "fields": "items(id,summary,summaryOverride),nextPageToken",
+            },
         )
-        found: dict[str, str] = {}
+        found: list[tuple[str, str]] = []
         for item in raw:
-            calendar_id, summary = item.get("id"), item.get("summary")
-            if isinstance(calendar_id, str) and isinstance(summary, str):
-                found.setdefault(summary.strip(), calendar_id)
+            calendar_id = item.get("id")
+            if not isinstance(calendar_id, str):
+                continue
+            names = {
+                name.strip()
+                for name in (item.get("summaryOverride"), item.get("summary"))
+                if isinstance(name, str) and name.strip()
+            }
+            found.extend((calendar_id, name) for name in sorted(names))
         return found
 
 
