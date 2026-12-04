@@ -1,13 +1,106 @@
-"""Household routes. Google sends the family account's browser back here
-after the read-only sign-in; the signed state names the household."""
+"""Household routes: the counter screen's read-only view (opened by a
+display key in the Authorization header, never the address), and the page
+Google sends the family account back to after the read-only sign-in."""
 
+from datetime import date, datetime
 from html import escape
+from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Header, HTTPException, Query, Response
 from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
 
 from gvas.domain.owner import CalendarConnectError
 from gvas.infrastructure.household_google import HouseholdGoogleConnect
+from gvas.scheduling.household.calendar import HouseholdCalendar
+from gvas.scheduling.household.display import HouseholdDisplayLinks
+
+_NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+
+
+class MemberOut(BaseModel):
+    id: str
+    name: str
+    color: str | None
+    is_group: bool
+
+
+class EventOut(BaseModel):
+    id: str
+    member_id: str
+    title: str
+    all_day: bool
+    #: ``YYYY-MM-DD`` (end exclusive) for all-day events, else an instant.
+    start: str
+    end: str
+    block: str | None
+
+
+class RingOut(BaseModel):
+    member_id: str
+    block: str
+
+
+class DisplayOut(BaseModel):
+    time_zone: str
+    members: list[MemberOut]
+    events: list[EventOut]
+    rings: list[RingOut]
+    synced_at: datetime | None
+    stale: bool
+    needs_reconnect: bool
+
+
+def create_household_display_router(
+    links: HouseholdDisplayLinks,
+    calendar: HouseholdCalendar,
+    *,
+    path: str = "/v1/household/display",
+) -> APIRouter:
+    router = APIRouter()
+
+    @router.get(path, response_model=DisplayOut)
+    async def display(
+        start: Annotated[date, Query()],
+        end: Annotated[date, Query()],
+        response: Response,
+        authorization: Annotated[str, Header()] = "",
+    ) -> DisplayOut:
+        response.headers.update(_NO_STORE)
+        scheme, _, token = authorization.partition(" ")
+        household = await links.household(token.strip()) if scheme.lower() == "bearer" else None
+        if household is None:
+            raise HTTPException(401, "This screen's link was turned off.", headers=_NO_STORE)
+        try:
+            view = await calendar.view(household, start, end)
+        except ValueError as error:
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        return DisplayOut(
+            time_zone=view.time_zone,
+            members=[
+                MemberOut(id=str(m.id), name=m.name, color=m.color, is_group=m.is_group)
+                for m in view.members
+            ],
+            events=[
+                EventOut(
+                    id=str(e.id),
+                    member_id=str(e.member_id),
+                    title=e.title,
+                    all_day=e.all_day,
+                    start=e.start.isoformat(),
+                    end=e.end.isoformat(),
+                    block=e.block,
+                )  # fmt: skip
+                for e in view.events
+            ],
+            rings=[RingOut(member_id=str(r.member_id), block=r.block) for r in view.rings],
+            synced_at=view.synced_at,
+            stale=view.stale,
+            needs_reconnect=view.needs_reconnect,
+        )
+
+    return router
+
 
 _PAGE = (
     "<!doctype html><meta charset=utf-8><meta name=robots content=noindex>"
@@ -22,7 +115,7 @@ def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
     return HTMLResponse(
         _PAGE.format(title=escape(title), body=escape(body)),
         status_code=status,
-        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+        headers=_NO_STORE,
     )
 
 

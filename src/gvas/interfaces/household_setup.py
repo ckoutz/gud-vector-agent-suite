@@ -5,6 +5,9 @@
         --work-blocks --ring-rank 2
     gvas-household-setup member --household <uuid> --name Family --group --ring-rank 0
     gvas-household-setup connect-url --household <uuid>        # family account signs in
+    gvas-household-setup display-link --household <uuid> --label "Kitchen iPad"
+    gvas-household-setup links --household <uuid>
+    gvas-household-setup revoke --household <uuid> --link <uuid>
 
 Members are named exactly like the family account's Google calendars; the
 sign-in finds each calendar by that name. Vacation rings nest outer to
@@ -23,6 +26,7 @@ from gvas.infrastructure.db import create_engine, create_session_factory
 from gvas.infrastructure.household_google import household_connect_url
 from gvas.infrastructure.models import Business
 from gvas.scheduling.household.calendar import HouseholdCalendar
+from gvas.scheduling.household.display import HouseholdDisplayLinks
 
 
 async def _run(arguments: argparse.Namespace) -> None:
@@ -54,6 +58,23 @@ async def _run(arguments: argparse.Namespace) -> None:
             )
             print(f"member {arguments.name}: {member_id}")
             return
+        links = HouseholdDisplayLinks(sessions)
+        if arguments.command == "display-link":
+            issued = await links.issue(household_id, arguments.label)
+            print(f"link {issued.id}")
+            print(f"{arguments.site.rstrip('/')}/display#key={issued.token}")
+            print("Open that address once on the screen; it isn't shown again.")
+            return
+        if arguments.command == "links":
+            for link in await links.links(household_id):
+                state = "revoked" if link.revoked_at else "live"
+                print(f"{link.id}  {state:7}  {link.label}  last seen {link.last_seen_at or '-'}")
+            return
+        if arguments.command == "revoke":
+            if not await links.revoke(household_id, UUID(arguments.link)):
+                raise SystemExit("no such link for this household")
+            print("revoked; the screen goes blank on its next refresh")
+            return
         try:
             print(await household_connect_url(GoogleCalendarSettings(), sessions, household_id))
         except CalendarConnectError as refused:
@@ -77,6 +98,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     member.add_argument("--ring-rank", type=int)
     connect = commands.add_parser("connect-url")
     connect.add_argument("--household", required=True)
+    issue = commands.add_parser("display-link")
+    issue.add_argument("--household", required=True)
+    issue.add_argument("--label", default="Counter")
+    issue.add_argument("--site", default="https://gudvector.com")
+    listing = commands.add_parser("links")
+    listing.add_argument("--household", required=True)
+    revoke = commands.add_parser("revoke")
+    revoke.add_argument("--household", required=True)
+    revoke.add_argument("--link", required=True)
     asyncio.run(_run(parser.parse_args(argv)))
     return 0
 

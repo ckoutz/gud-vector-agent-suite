@@ -147,7 +147,10 @@ from gvas.infrastructure.usage_ledger import SqlUsageLedger
 from gvas.infrastructure.visit_links import VisitLinkService
 from gvas.interfaces.http.app import create_app
 from gvas.interfaces.http.google_calendar import create_google_notify_router
-from gvas.interfaces.http.household import create_household_google_router
+from gvas.interfaces.http.household import (
+    create_household_display_router,
+    create_household_google_router,
+)
 from gvas.interfaces.http.owner import create_owner_router
 from gvas.interfaces.http.portal import create_portal_router
 from gvas.interfaces.http.public import PerIpRateLimiter, create_public_router
@@ -155,6 +158,8 @@ from gvas.interfaces.http.visits import create_visit_router
 from gvas.interfaces.logging_setup import configure_logging
 from gvas.scheduling.core.engine import SchedulingEngine
 from gvas.scheduling.field_service.booking import FieldServiceScheduling
+from gvas.scheduling.household.calendar import HouseholdCalendar
+from gvas.scheduling.household.display import HouseholdDisplayLinks
 
 if TYPE_CHECKING:
     from gvas.interfaces.demo_sandboxes import DemoSandboxes
@@ -764,6 +769,11 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
         routers.append(
             create_google_notify_router(session_factory, resolved.google.oauth_client_secret)
         )
+    routers.append(
+        create_household_display_router(
+            HouseholdDisplayLinks(session_factory), HouseholdCalendar(session_factory)
+        )
+    )
     if resolved.google.is_configured and resolved.google.household_redirect_uri:
         routers.append(
             create_household_google_router(

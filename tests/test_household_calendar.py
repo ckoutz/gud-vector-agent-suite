@@ -13,11 +13,16 @@ from gvas.config import GoogleCalendarSettings
 from gvas.domain.owner import CalendarConnectError
 from gvas.infrastructure.google_calendar import GoogleEventsCalendar
 from gvas.infrastructure.household_google import HOUSEHOLD_SCOPES, HouseholdGoogleConnect
-from gvas.interfaces.http.household import create_household_google_router
+from gvas.interfaces.http.household import (
+    create_household_display_router,
+    create_household_google_router,
+)
 from gvas.scheduling.core.records import SchedulingExternalLinkRecord
 from gvas.scheduling.core.sync import ExternalAccessRevokedError, ExternalEvent
 from gvas.scheduling.core.sync_job import run_sync_round
 from gvas.scheduling.household.calendar import HouseholdCalendar
+from gvas.scheduling.household.display import HouseholdDisplayLinks
+from gvas.scheduling.household.records import HouseholdDisplayLinkRecord
 from gvas.scheduling.household.rules import VACATION, WORKING, block_kind, block_title
 from scheduling_fixtures import START, Clock, seed_business
 
@@ -298,3 +303,63 @@ async def test_family_sign_in_links_each_calendar_by_name(
         connect = HouseholdGoogleConnect(SETTINGS, client, factory, clock=clock)
         result = await connect.finish(code="c", state=state)
     assert result.found == []
+
+
+@pytest.mark.asyncio
+async def test_display_key_opens_only_its_household_until_revoked(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, Clock()
+    business_id, ids = await household(factory, clock)
+    other_id, _ = await household(factory, clock)
+    google = FakeEvents()
+    google.by_calendar = {
+        "cam": [ExternalEvent("w1", "working", True, starts_on=date(2026, 10, 26),
+                              ends_on=date(2026, 11, 2))],
+    }  # fmt: skip
+    await run_sync_round(factory, Unused(), Unused(), clock=clock, events=google)  # type: ignore[arg-type]
+    links = HouseholdDisplayLinks(factory, clock=clock)
+    issued = await links.issue(business_id, "Kitchen iPad")
+    async with factory() as session:
+        stored = await session.get(HouseholdDisplayLinkRecord, issued.id)
+    assert stored is not None and issued.token not in stored.token_hash
+
+    app = FastAPI()
+    app.include_router(
+        create_household_display_router(links, HouseholdCalendar(factory, clock=clock))
+    )
+    week = {"start": "2026-10-25", "end": "2026-11-01"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as api:
+        assert (await api.get("/v1/household/display", params=week)).status_code == 401
+        in_query = await api.get("/v1/household/display", params=week | {"key": issued.token})
+        assert in_query.status_code == 401
+        answer = await api.get(
+            "/v1/household/display", params=week,
+            headers={"Authorization": f"Bearer {issued.token}"},
+        )  # fmt: skip
+        assert answer.status_code == 200 and answer.headers["cache-control"] == "no-store"
+        body = answer.json()
+        assert [m["name"] for m in body["members"]] == ["Cam", "Emily", "Murphy", "Family"]
+        assert body["events"] == [
+            {"id": body["events"][0]["id"], "member_id": str(ids["Cam"]), "title": "working",
+             "all_day": True, "start": "2026-10-26", "end": "2026-11-02", "block": "working"},
+        ]  # fmt: skip
+        assert body["rings"][0] == {"member_id": str(ids["Family"]), "block": "vacation"}
+        too_long = await api.get(
+            "/v1/household/display", params={"start": "2026-01-01", "end": "2026-12-31"},
+            headers={"Authorization": f"Bearer {issued.token}"},
+        )  # fmt: skip
+        assert too_long.status_code == 422
+
+        assert not await links.revoke(other_id, issued.id)
+        assert await links.revoke(business_id, issued.id)
+        gone = await api.get(
+            "/v1/household/display", params=week,
+            headers={"Authorization": f"Bearer {issued.token}"},
+        )  # fmt: skip
+        assert gone.status_code == 401
+    [listed] = await links.links(business_id)
+    assert listed.revoked_at == clock() and listed.last_seen_at == clock()
+    assert await links.links(other_id) == []
