@@ -117,12 +117,20 @@ class HouseholdGoogleConnect:
         by_name: dict[str, set[str]] = {}
         for calendar_id, name in listed:
             by_name.setdefault(name.casefold(), set()).add(calendar_id)
+        matched = {
+            member.id: by_name.get(member.name.strip().casefold(), set()) for member in members
+        }
+        claims: dict[str, int] = {}
+        for ids in matched.values():
+            for calendar_id in ids:
+                claims[calendar_id] = claims.get(calendar_id, 0) + 1
         found: list[str] = []
         missing: list[str] = []
         for member in members:
-            matches = by_name.get(member.name.strip().casefold(), set())
-            if len(matches) != 1:
-                # None, or two calendars with this name: don't guess.
+            matches = matched[member.id]
+            # None, two calendars with this name, or a calendar that another
+            # member's name also matches: don't guess.
+            if len(matches) != 1 or claims[next(iter(matches))] > 1:
                 await self._drop_link(business_id, member.id)
                 missing.append(member.name)
                 continue

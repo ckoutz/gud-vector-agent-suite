@@ -238,13 +238,16 @@ async def sync_events(
     except ExternalAccessRevokedError:
         async with session_factory() as session, session.begin():
             link = await session.get(SchedulingExternalLinkRecord, link_id)
-            if link is not None:
+            # A reconnect may have pointed the link elsewhere meanwhile.
+            if link is not None and link.read_calendar_id == calendar_id:
                 link.status = RECONNECT
         return False
     async with session_factory() as session, session.begin():
         link = await session.get(SchedulingExternalLinkRecord, link_id, with_for_update=True)
         if link is None:
             return False
+        if link.read_calendar_id != calendar_id:
+            return True
         await session.execute(
             delete(SchedulingExternalEventRecord).where(
                 SchedulingExternalEventRecord.link_id == link_id

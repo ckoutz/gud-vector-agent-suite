@@ -290,3 +290,11 @@ async def test_family_sign_in_links_each_calendar_by_name(
         connect = HouseholdGoogleConnect(SETTINGS, client, factory, clock=clock)
         with pytest.raises(CalendarConnectError, match="both boxes"):
             await connect.finish(code="c", state=state)
+
+    # One calendar whose own name and alias match two members links neither.
+    scope = " ".join(HOUSEHOLD_SCOPES)
+    listed[:] = [{"id": "z", "summary": "Cam", "summaryOverride": "Murphy"}]
+    async with _google(handler) as client:
+        connect = HouseholdGoogleConnect(SETTINGS, client, factory, clock=clock)
+        result = await connect.finish(code="c", state=state)
+    assert result.found == []

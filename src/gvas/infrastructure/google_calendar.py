@@ -283,6 +283,7 @@ class GoogleEventsCalendar:
             access_token,
             {
                 "minAccessRole": "reader",
+                "showHidden": "true",
                 "fields": "items(id,summary,summaryOverride),nextPageToken",
             },
         )
