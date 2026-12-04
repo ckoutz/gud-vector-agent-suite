@@ -89,6 +89,17 @@ class EngineAvailability:
         service = await self._service(request.business_id)
         uri = f"{SERVICE_URI_PREFIX}{service.service_id}"
         try:
+            # The owner approved an earlier offer; a block or daily limit added
+            # since then must still close the time.
+            still_open = await self._scheduling.open_slots(
+                request.business_id,
+                service.service_id,
+                start=request.slot_start,
+                end=request.slot_end + timedelta(minutes=1),
+                requester=Actor.GUS,
+            )
+            if not any(slot.start == request.slot_start for slot in still_open):
+                raise SlotTakenError("that time has closed since it was offered")
             event_id = await self._scheduling.book_approved(
                 request.business_id,
                 service.service_id,

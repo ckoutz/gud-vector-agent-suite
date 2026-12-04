@@ -634,7 +634,8 @@ def pick_offer_slots(
 
     Only slots from tomorrow through the ``SLOT_OFFER_BUSINESS_DAYS``-th
     weekday ahead (weekends inside that span included) are considered; one
-    slot per day is taken first, then days are revisited so a sparse week still yields up to ``limit`` options.
+    slot per day is taken first, then days are revisited so a sparse week
+    still yields up to ``limit`` options.
     """
 
     if not slots:

@@ -231,3 +231,20 @@ def test_setup_hours_read_like_a_week() -> None:
     for bad in ("fri-mon=08:00-12:00", "mon=12:00-08:00", "mon 8-12", "xyz=08:00-09:00"):
         with pytest.raises(ValueError):
             parse_hours([bad])
+
+
+@pytest.mark.postgres
+async def test_an_approval_after_the_day_was_blocked_does_not_book(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock()
+    business_id, calendar = await engine_business(postgres_session_factory, clock)
+    calendly = FakeCalendly()
+    router = SchedulerRouter(postgres_session_factory, calendar, calendly, calendly)
+    slots = await router.available_slots(business_id, START, START + timedelta(days=2))
+    assert TUESDAY_10 in [slot.start for slot in slots]
+
+    await router.set_day_hours(business_id, TUESDAY, ())
+    with pytest.raises(AvailabilityError):
+        await router.book(request(business_id, "R-1"))
+    assert await router.find_booking(request(business_id, "R-1")) is None
