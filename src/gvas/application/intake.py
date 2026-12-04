@@ -1271,6 +1271,7 @@ class ArrangeIntakeBookingService:
                 now,
                 booking_kind=result.kind.value,
                 booking_link=result.link,
+                booked_event_uri=result.event_uri or conversation.booked_event_uri,
                 booking_event_type_uri=(
                     result.event_type_uri or conversation.booking_event_type_uri
                 ),

@@ -7,23 +7,25 @@
     gvas-scheduling-setup --business-id <uuid> --switch engine   # or calendly
 
 Setting up creates the business's calendar, hours and first service; it does
-not switch the business over. Switching back to calendly is always safe:
-nothing is deleted.
+not switch the business over. Switching to the engine first copies the
+business's upcoming Calendly bookings onto its calendar, so their times stay
+taken. Switching back to calendly is always safe: nothing is deleted.
 """
 
 import argparse
 import asyncio
 import re
 from collections.abc import Sequence
-from datetime import time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from uuid import UUID
 
 from sqlalchemy import update
 
 from gvas.config import Settings
+from gvas.infrastructure.calendly.config import CalendlySettings
 from gvas.infrastructure.db import create_engine, create_session_factory
 from gvas.infrastructure.models import Business
-from gvas.infrastructure.scheduler_switch import SCHEDULERS
+from gvas.infrastructure.scheduler_switch import SCHEDULERS, copy_calendly_bookings
 from gvas.scheduling.core.engine import SchedulingEngine, owner_principal
 from gvas.scheduling.core.model import BookingPolicy, WeeklyWindow
 from gvas.scheduling.field_service.booking import FieldServiceScheduling
@@ -65,6 +67,13 @@ async def _run(arguments: argparse.Namespace) -> None:
     try:
         session_factory = create_session_factory(engine)
         business_id = UUID(arguments.business_id)
+        if arguments.switch == "engine":
+            calendly = CalendlySettings()
+            if calendly.token:
+                copied, skipped = await copy_calendly_bookings(
+                    session_factory, calendly, business_id, now=datetime.now(UTC)
+                )
+                print(f"calendly bookings copied: {copied}, already taken: {skipped}")
         if arguments.switch is not None:
             async with session_factory() as session, session.begin():
                 result = await session.execute(

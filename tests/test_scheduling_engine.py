@@ -648,3 +648,15 @@ async def test_confirming_queues_a_confirmation_and_reminders_and_cancelling_rep
         ("cancelled", "email"),
         ("cancelled", "sms"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_negative_buffers_are_refused(world: World) -> None:
+    with pytest.raises(ValueError, match="negative"):
+        await FieldServiceScheduling(world.engine, world.factory).create_service(
+            world.business_id,
+            world.resource,
+            name="Bad",
+            duration=timedelta(hours=1),
+            buffer_after=timedelta(minutes=-30),
+        )
