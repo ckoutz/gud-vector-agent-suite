@@ -14,12 +14,14 @@ from gvas.domain.intake import (
     BookingRequest,
     BookingResult,
 )
+from gvas.domain.owner import CalendarEvent, CalendarEventSource
 from gvas.infrastructure.models import Business
 from gvas.infrastructure.scheduler_switch import (
     ENGINE,
     EngineAvailability,
     SchedulerBookedEvents,
     SchedulerRouter,
+    import_bookings,
 )
 from gvas.interfaces.scheduling_setup import parse_hours
 from gvas.scheduling.core.engine import SchedulingEngine, owner_principal
@@ -248,3 +250,42 @@ async def test_an_approval_after_the_day_was_blocked_does_not_book(
     with pytest.raises(AvailabilityError):
         await router.book(request(business_id, "R-1"))
     assert await router.find_booking(request(business_id, "R-1")) is None
+
+
+class FakeBookings:
+    def __init__(self, events: tuple[CalendarEvent, ...]) -> None:
+        self._events = events
+
+    def serves(self, business_id: BusinessId) -> bool:
+        return True
+
+    async def upcoming(
+        self, business_id: BusinessId, start: datetime, end: datetime
+    ) -> tuple[CalendarEvent, ...]:
+        return self._events
+
+
+@pytest.mark.postgres
+async def test_switching_copies_existing_bookings_so_their_time_stays_taken(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock()
+    business_id, calendar = await engine_business(postgres_session_factory, clock)
+    router = SchedulerRouter(postgres_session_factory, calendar, None)
+    booked = FakeBookings(
+        (
+            CalendarEvent(
+                source=CalendarEventSource.BOOKING,
+                title="Estimate",
+                start=TUESDAY_10,
+                end=TUESDAY_10 + timedelta(hours=1),
+                invitee_name="Pat",
+            ),
+        )
+    )
+
+    assert await import_bookings(postgres_session_factory, booked, business_id, now=START) == (1, 0)
+    slots = await router.available_slots(business_id, START, START + timedelta(days=2))
+    assert TUESDAY_10 not in [slot.start for slot in slots]
+    # Running the switch again doesn't copy it twice.
+    assert await import_bookings(postgres_session_factory, booked, business_id, now=START) == (0, 1)

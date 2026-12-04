@@ -6,9 +6,11 @@ Gus, owner approval and blocks by text keep one interface whichever
 calendar a business is on."""
 
 from datetime import date, datetime, time, timedelta
+from typing import Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -23,6 +25,8 @@ from gvas.domain.intake import (
 )
 from gvas.domain.owner import CalendarEvent, CalendarEventSource
 from gvas.domain.ports import AvailabilityPort, BookedEventsPort, ScheduleBlockPort
+from gvas.infrastructure.calendly.calendar import CalendlyBookedEvents
+from gvas.infrastructure.calendly.config import CalendlySettings
 from gvas.infrastructure.models import Business
 from gvas.scheduling.core.engine import SchedulingEngine, owner_principal
 from gvas.scheduling.core.model import (
@@ -360,3 +364,66 @@ def build_engine_availability(
     return EngineAvailability(
         engine, FieldServiceScheduling(engine, session_factory), session_factory
     )
+
+
+class UpcomingBookings(Protocol):
+    def serves(self, business_id: BusinessId) -> bool: ...
+
+    async def upcoming(
+        self, business_id: BusinessId, start: datetime, end: datetime
+    ) -> tuple[CalendarEvent, ...]: ...
+
+
+async def import_bookings(
+    session_factory: async_sessionmaker[AsyncSession],
+    source: UpcomingBookings,
+    business_id: UUID,
+    *,
+    now: datetime,
+    horizon: timedelta = timedelta(days=400),
+) -> tuple[int, int]:
+    """Copy the business's upcoming bookings onto its engine calendar.
+
+    Returns (copied, skipped). A booking whose time is already taken (one
+    copied on an earlier run, or a visit already on the engine) is skipped.
+    """
+
+    bid = BusinessId(business_id)
+    if not source.serves(bid):
+        return 0, 0
+    scheduling = SchedulingEngine(session_factory)
+    service = await FieldServiceScheduling(scheduling, session_factory).default_service(business_id)
+    if service is None:
+        raise SystemExit("set the business up on the engine before switching")
+    copied = skipped = 0
+    for event in await source.upcoming(bid, now, now + horizon):
+        end = event.end or event.start + service.duration
+        if end <= now:
+            continue
+        try:
+            await scheduling.add_event(
+                business_id,
+                service.resource_id,
+                start=event.start,
+                end=end,
+                title=event.invitee_name or event.title,
+                by=owner_principal(business_id),
+            )
+        except SlotTakenError:
+            skipped += 1
+        else:
+            copied += 1
+    return copied, skipped
+
+
+async def copy_calendly_bookings(
+    session_factory: async_sessionmaker[AsyncSession],
+    settings: CalendlySettings,
+    business_id: UUID,
+    *,
+    now: datetime,
+) -> tuple[int, int]:
+    async with httpx.AsyncClient(follow_redirects=False) as client:
+        return await import_bookings(
+            session_factory, CalendlyBookedEvents(settings, client), business_id, now=now
+        )
