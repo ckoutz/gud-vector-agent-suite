@@ -25,7 +25,7 @@ from gvas.domain.intake import (
 )
 from gvas.domain.owner import CalendarEvent, CalendarEventSource
 from gvas.domain.ports import AvailabilityPort, BookedEventsPort, ScheduleBlockPort
-from gvas.infrastructure.calendly.calendar import CalendlyBookedEvents
+from gvas.infrastructure.calendly.calendar import MAX_EVENTS, CalendlyBookedEvents
 from gvas.infrastructure.calendly.config import CalendlySettings
 from gvas.infrastructure.models import Business
 from gvas.scheduling.core.engine import SchedulingEngine, owner_principal
@@ -49,6 +49,9 @@ _DAY_NOTE = "day:"
 
 def _minutes(value: datetime) -> int:
     return value.hour * 60 + value.minute
+
+
+APPROVAL_HORIZON = timedelta(days=3650)
 
 
 class EngineAvailability:
@@ -94,13 +97,20 @@ class EngineAvailability:
         uri = f"{SERVICE_URI_PREFIX}{service.service_id}"
         try:
             # The owner approved an earlier offer; a block or daily limit added
-            # since then must still close the time.
-            still_open = await self._scheduling.open_slots(
+            # since then must still close the time. Notice and horizon were met
+            # when it was offered, so they aren't checked again.
+            still_open = await self._engine.open_slots(
                 request.business_id,
-                service.service_id,
+                service.resource_id,
+                duration=service.duration,
+                buffer_before=service.buffer_before,
+                buffer_after=service.buffer_after,
+                min_notice=timedelta(0),
+                horizon=APPROVAL_HORIZON,
                 start=request.slot_start,
                 end=request.slot_end + timedelta(minutes=1),
-                requester=Actor.GUS,
+                requester=Actor.OWNER,
+                purpose="approval",
             )
             if not any(slot.start == request.slot_start for slot in still_open):
                 raise SlotTakenError("that time has closed since it was offered")
@@ -395,8 +405,13 @@ async def import_bookings(
     service = await FieldServiceScheduling(scheduling, session_factory).default_service(business_id)
     if service is None:
         raise SystemExit("set the business up on the engine before switching")
+    events = await source.upcoming(bid, now, now + horizon)
+    if len(events) >= MAX_EVENTS:
+        # The reader stops at MAX_EVENTS; switching on a partial copy would
+        # offer times that are already booked.
+        raise SystemExit(f"{len(events)}+ upcoming bookings: too many to copy safely")
     copied = skipped = 0
-    for event in await source.upcoming(bid, now, now + horizon):
+    for event in events:
         end = event.end or event.start + service.duration
         if end <= now:
             continue

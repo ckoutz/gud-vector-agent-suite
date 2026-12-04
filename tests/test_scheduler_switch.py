@@ -15,6 +15,7 @@ from gvas.domain.intake import (
     BookingResult,
 )
 from gvas.domain.owner import CalendarEvent, CalendarEventSource
+from gvas.infrastructure.calendly.calendar import MAX_EVENTS
 from gvas.infrastructure.models import Business
 from gvas.infrastructure.scheduler_switch import (
     ENGINE,
@@ -289,3 +290,35 @@ async def test_switching_copies_existing_bookings_so_their_time_stays_taken(
     assert TUESDAY_10 not in [slot.start for slot in slots]
     # Running the switch again doesn't copy it twice.
     assert await import_bookings(postgres_session_factory, booked, business_id, now=START) == (0, 1)
+
+
+@pytest.mark.postgres
+async def test_an_approval_inside_the_notice_window_still_books(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock()
+    business_id, calendar = await engine_business(postgres_session_factory, clock)
+    router = SchedulerRouter(postgres_session_factory, calendar, None)
+    clock.advance(TUESDAY_10 - START - timedelta(minutes=30))
+
+    booked = await router.book(request(business_id, "R-1"))
+    assert booked.kind is BookingKind.BOOKED
+
+
+@pytest.mark.postgres
+async def test_switching_refuses_a_partial_copy(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock()
+    business_id, _ = await engine_business(postgres_session_factory, clock)
+    many = tuple(
+        CalendarEvent(
+            source=CalendarEventSource.BOOKING,
+            title="Estimate",
+            start=TUESDAY_10 + timedelta(days=7 * n),
+            end=TUESDAY_10 + timedelta(days=7 * n, hours=1),
+        )
+        for n in range(MAX_EVENTS)
+    )
+    with pytest.raises(SystemExit, match="too many"):
+        await import_bookings(postgres_session_factory, FakeBookings(many), business_id, now=START)
