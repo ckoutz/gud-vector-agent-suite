@@ -7,9 +7,11 @@ calendar a business is on."""
 
 from collections.abc import Sequence
 from datetime import date, datetime, time, timedelta
+from typing import Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -24,6 +26,8 @@ from gvas.domain.intake import (
 )
 from gvas.domain.owner import CalendarEvent, CalendarEventSource, TeamMember, VisitEditError
 from gvas.domain.ports import AvailabilityPort, BookedEventsPort, ScheduleBlockPort
+from gvas.infrastructure.calendly.calendar import MAX_EVENTS, CalendlyBookedEvents
+from gvas.infrastructure.calendly.config import CalendlySettings
 from gvas.infrastructure.models import Business
 from gvas.scheduling.core.engine import SchedulingEngine, owner_principal
 from gvas.scheduling.core.model import (
@@ -48,6 +52,9 @@ _DAY_NOTE = "day:"
 
 def _minutes(value: datetime) -> int:
     return value.hour * 60 + value.minute
+
+
+APPROVAL_HORIZON = timedelta(days=3650)
 
 
 class EngineAvailability:
@@ -80,13 +87,37 @@ class EngineAvailability:
         slots = await self._scheduling.open_slots(
             business_id, service.service_id, start=start, end=end, requester=Actor.GUS
         )
-        return tuple(AvailableSlot(start=slot.start, end=slot.end) for slot in slots)
+        # Intake reads the weekday of each opening, so give them in the
+        # calendar's own zone: a Friday evening in Los Angeles is Saturday in UTC.
+        zone = ZoneInfo(await self._engine.resource_time_zone(business_id, service.resource_id))
+        return tuple(
+            AvailableSlot(start=slot.start.astimezone(zone), end=slot.end.astimezone(zone))
+            for slot in slots
+        )
 
     async def book(self, request: BookingRequest) -> BookingResult:
         service = await self._service(request.business_id)
         uri = f"{SERVICE_URI_PREFIX}{service.service_id}"
         try:
-            await self._scheduling.book_approved(
+            # The owner approved an earlier offer; a block or daily limit added
+            # since then must still close the time. Notice and horizon were met
+            # when it was offered, so they aren't checked again.
+            still_open = await self._engine.open_slots(
+                request.business_id,
+                service.resource_id,
+                duration=service.duration,
+                buffer_before=service.buffer_before,
+                buffer_after=service.buffer_after,
+                min_notice=timedelta(0),
+                horizon=APPROVAL_HORIZON,
+                start=request.slot_start,
+                end=request.slot_end + timedelta(minutes=1),
+                requester=Actor.OWNER,
+                purpose="approval",
+            )
+            if not any(slot.start == request.slot_start for slot in still_open):
+                raise SlotTakenError("that time has closed since it was offered")
+            event_id = await self._scheduling.book_approved(
                 request.business_id,
                 service.service_id,
                 start=request.slot_start,
@@ -109,7 +140,12 @@ class EngineAvailability:
             if not site_url:
                 raise AvailabilityError("that time is already booked") from None
             return BookingResult(kind=BookingKind.LINK, link=site_url, event_type_uri=uri)
-        return BookingResult(kind=BookingKind.BOOKED, event_type_uri=uri, sends_own_messages=True)
+        return BookingResult(
+            kind=BookingKind.BOOKED,
+            event_type_uri=uri,
+            sends_own_messages=True,
+            event_uri=f"{EVENT_URI_PREFIX}{event_id}",
+        )
 
     async def find_booking(self, request: BookingRequest) -> BookingResult | None:
         if request.reference is None:
@@ -117,7 +153,11 @@ class EngineAvailability:
         found = await self._scheduling.booking_by_reference(request.business_id, request.reference)
         if found is None:
             return None
-        return BookingResult(kind=BookingKind.BOOKED, event_type_uri=request.event_type_uri)
+        return BookingResult(
+            kind=BookingKind.BOOKED,
+            event_type_uri=request.event_type_uri,
+            event_uri=f"{EVENT_URI_PREFIX}{found}",
+        )
 
     async def booking_event_type_uri(self, business_id: BusinessId) -> str | None:
         service = await self._scheduling.default_service(business_id)
@@ -366,7 +406,7 @@ class SchedulerRouter:
         self,
         session_factory: async_sessionmaker[AsyncSession],
         engine: EngineAvailability,
-        fallback: AvailabilityPort,
+        fallback: AvailabilityPort | None,
         fallback_blocks: ScheduleBlockPort | None = None,
     ) -> None:
         self._session_factory = session_factory
@@ -382,7 +422,11 @@ class SchedulerRouter:
         return scheduler == ENGINE
 
     async def _calendar(self, business_id: BusinessId) -> AvailabilityPort:
-        return self._engine if await self._on_engine(business_id) else self._fallback
+        if await self._on_engine(business_id):
+            return self._engine
+        if self._fallback is None:
+            raise AvailabilityError("no calendar is connected for this business")
+        return self._fallback
 
     async def _blocks(self, business_id: BusinessId) -> ScheduleBlockPort:
         if await self._on_engine(business_id):
@@ -464,7 +508,10 @@ class SchedulerRouter:
     def serves(self, business_id: BusinessId) -> bool:
         # Synchronous by contract, so it can't read the switch; the async
         # calls below route by it.
-        return self._fallback_blocks is not None and self._fallback_blocks.serves(business_id)
+        # With no other calendar, only engine businesses get here at all.
+        if self._fallback_blocks is None:
+            return self._fallback is None
+        return self._fallback_blocks.serves(business_id)
 
     async def schedule_timezone(self, business_id: BusinessId) -> str | None:
         return await (await self._blocks(business_id)).schedule_timezone(business_id)
@@ -515,3 +562,71 @@ def build_engine_availability(
     return EngineAvailability(
         engine, FieldServiceScheduling(engine, session_factory), session_factory
     )
+
+
+class UpcomingBookings(Protocol):
+    def serves(self, business_id: BusinessId) -> bool: ...
+
+    async def upcoming(
+        self, business_id: BusinessId, start: datetime, end: datetime
+    ) -> tuple[CalendarEvent, ...]: ...
+
+
+async def import_bookings(
+    session_factory: async_sessionmaker[AsyncSession],
+    source: UpcomingBookings,
+    business_id: UUID,
+    *,
+    now: datetime,
+    horizon: timedelta = timedelta(days=400),
+) -> tuple[int, int]:
+    """Copy the business's upcoming bookings onto its engine calendar.
+
+    Returns (copied, skipped). A booking whose time is already taken (one
+    copied on an earlier run, or a visit already on the engine) is skipped.
+    """
+
+    bid = BusinessId(business_id)
+    if not source.serves(bid):
+        return 0, 0
+    scheduling = SchedulingEngine(session_factory)
+    service = await FieldServiceScheduling(scheduling, session_factory).default_service(business_id)
+    if service is None:
+        raise SystemExit("set the business up on the engine before switching")
+    events = await source.upcoming(bid, now, now + horizon)
+    if len(events) >= MAX_EVENTS:
+        # The reader stops at MAX_EVENTS; switching on a partial copy would
+        # offer times that are already booked.
+        raise SystemExit(f"{len(events)}+ upcoming bookings: too many to copy safely")
+    copied = skipped = 0
+    for event in events:
+        end = event.end or event.start + service.duration
+        if end <= now:
+            continue
+        try:
+            await scheduling.add_event(
+                business_id,
+                service.resource_id,
+                start=event.start,
+                end=end,
+                title=event.invitee_name or event.title,
+                by=owner_principal(business_id),
+            )
+        except SlotTakenError:
+            skipped += 1
+        else:
+            copied += 1
+    return copied, skipped
+
+
+async def copy_calendly_bookings(
+    session_factory: async_sessionmaker[AsyncSession],
+    settings: CalendlySettings,
+    business_id: UUID,
+    *,
+    now: datetime,
+) -> tuple[int, int]:
+    async with httpx.AsyncClient(follow_redirects=False) as client:
+        return await import_bookings(
+            session_factory, CalendlyBookedEvents(settings, client), business_id, now=now
+        )
