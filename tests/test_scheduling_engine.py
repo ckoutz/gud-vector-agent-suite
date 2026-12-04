@@ -683,3 +683,15 @@ async def test_the_owner_moves_a_visit_with_its_buffer_but_never_onto_another(
         await world.engine.move(
             world.business_id, first, start=TUESDAY_10, end=TUESDAY_10 + HOUR, by="stranger",
         )  # fmt: skip
+
+
+@pytest.mark.asyncio
+async def test_negative_buffers_are_refused(world: World) -> None:
+    with pytest.raises(ValueError, match="negative"):
+        await FieldServiceScheduling(world.engine, world.factory).create_service(
+            world.business_id,
+            world.resource,
+            name="Bad",
+            duration=timedelta(hours=1),
+            buffer_after=timedelta(minutes=-30),
+        )

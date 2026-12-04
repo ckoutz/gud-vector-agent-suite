@@ -1287,6 +1287,16 @@ def test_pick_offer_slots_anchors_the_day_window_on_the_slot_timezone() -> None:
     assert offered[0].start == start
 
 
+def test_pick_offer_slots_offers_a_saturday_the_business_opens() -> None:
+    pacific = ZoneInfo("America/Los_Angeles")
+    now = datetime(2026, 1, 15, 12, 0, tzinfo=pacific)  # Thursday
+    saturday = datetime(2026, 1, 17, 9, 0, tzinfo=pacific)
+    offered = pick_offer_slots(
+        (AvailableSlot(start=saturday, end=saturday + timedelta(hours=1)),), now=now
+    )
+    assert [slot.start for slot in offered] == [saturday]
+
+
 PROFILE_BRIEF = "Acme Web builds websites for plumbers; you book a free discovery call."
 PROFILE_QUESTIONS = "whether they want a website, automation, or both; their trade"
 PROFILE_OPENING = "Hi! Are you after a website, an automation, or both?"
