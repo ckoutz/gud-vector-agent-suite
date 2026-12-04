@@ -1285,6 +1285,9 @@ class BookingResult(IntakeModel):
     # The provider event type used for the booking, when the adapter knows
     # it — lets webhooks confirm they belong to this request.
     event_type_uri: str | None = None
+    # The booked event itself, when the adapter creates it directly (our
+    # engine); a provider that books through a webhook leaves it unset.
+    event_uri: str | None = None
 
 
 class BookingEventKind(StrEnum):

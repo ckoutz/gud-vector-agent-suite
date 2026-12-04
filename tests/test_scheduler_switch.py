@@ -166,6 +166,14 @@ async def test_an_engine_business_books_through_the_engine_once(
         (TUESDAY_10, "1 Oak St", "R-1")
     ]
 
+    # The booking carries its event, so a cancellation frees the time again.
+    assert booked.event_uri and booked.event_uri.startswith("engine:event:")
+    found = await router.find_booking(request(business_id, "R-1"))
+    assert found is not None and found.event_uri == booked.event_uri
+    await calendar.cancel_booking(business_id, booked.event_uri)
+    slots = await router.available_slots(business_id, START, START + timedelta(days=2))
+    assert TUESDAY_10 in [slot.start for slot in slots]
+
 
 @pytest.mark.postgres
 async def test_a_taken_time_sends_the_customer_back_to_pick_again(

@@ -83,7 +83,7 @@ class EngineAvailability:
         service = await self._service(request.business_id)
         uri = f"{SERVICE_URI_PREFIX}{service.service_id}"
         try:
-            await self._scheduling.book_approved(
+            event_id = await self._scheduling.book_approved(
                 request.business_id,
                 service.service_id,
                 start=request.slot_start,
@@ -100,7 +100,9 @@ class EngineAvailability:
             if not site_url:
                 raise AvailabilityError("that time is already booked") from None
             return BookingResult(kind=BookingKind.LINK, link=site_url, event_type_uri=uri)
-        return BookingResult(kind=BookingKind.BOOKED, event_type_uri=uri)
+        return BookingResult(
+            kind=BookingKind.BOOKED, event_type_uri=uri, event_uri=f"{EVENT_URI_PREFIX}{event_id}"
+        )
 
     async def find_booking(self, request: BookingRequest) -> BookingResult | None:
         if request.reference is None:
@@ -108,7 +110,11 @@ class EngineAvailability:
         found = await self._scheduling.booking_by_reference(request.business_id, request.reference)
         if found is None:
             return None
-        return BookingResult(kind=BookingKind.BOOKED, event_type_uri=request.event_type_uri)
+        return BookingResult(
+            kind=BookingKind.BOOKED,
+            event_type_uri=request.event_type_uri,
+            event_uri=f"{EVENT_URI_PREFIX}{found}",
+        )
 
     async def booking_event_type_uri(self, business_id: BusinessId) -> str | None:
         service = await self._scheduling.default_service(business_id)
