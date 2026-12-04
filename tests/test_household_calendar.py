@@ -359,7 +359,7 @@ async def test_display_key_opens_only_its_household_until_revoked(
             "/v1/household/display", params=week,
             headers={"Authorization": f"Bearer {issued.token}"},
         )  # fmt: skip
-        assert gone.status_code == 401
+        assert gone.status_code == 401 and gone.headers["www-authenticate"] == "Bearer"
     [listed] = await links.links(business_id)
     assert listed.revoked_at == clock() and listed.last_seen_at == clock()
     assert await links.links(other_id) == []

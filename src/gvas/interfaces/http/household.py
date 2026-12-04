@@ -70,7 +70,11 @@ def create_household_display_router(
         scheme, _, token = authorization.partition(" ")
         household = await links.household(token.strip()) if scheme.lower() == "bearer" else None
         if household is None:
-            raise HTTPException(401, "This screen's link was turned off.", headers=_NO_STORE)
+            raise HTTPException(
+                401,
+                "This screen's link was turned off.",
+                headers=_NO_STORE | {"WWW-Authenticate": "Bearer"},
+            )
         try:
             view = await calendar.view(household, start, end)
         except ValueError as error:
