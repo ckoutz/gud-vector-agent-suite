@@ -77,7 +77,13 @@ class EngineAvailability:
         slots = await self._scheduling.open_slots(
             business_id, service.service_id, start=start, end=end, requester=Actor.GUS
         )
-        return tuple(AvailableSlot(start=slot.start, end=slot.end) for slot in slots)
+        # Intake reads the weekday of each opening, so give them in the
+        # calendar's own zone: a Friday evening in Los Angeles is Saturday in UTC.
+        zone = ZoneInfo(await self._engine.resource_time_zone(business_id, service.resource_id))
+        return tuple(
+            AvailableSlot(start=slot.start.astimezone(zone), end=slot.end.astimezone(zone))
+            for slot in slots
+        )
 
     async def book(self, request: BookingRequest) -> BookingResult:
         service = await self._service(request.business_id)

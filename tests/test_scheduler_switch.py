@@ -148,6 +148,7 @@ async def test_an_engine_business_books_through_the_engine_once(
 
     slots = await router.available_slots(business_id, START, START + timedelta(days=2))
     assert TUESDAY_10 in [slot.start for slot in slots]
+    assert {str(slot.start.tzinfo) for slot in slots} == {"America/Los_Angeles"}
 
     booked = await router.book(request(business_id, "R-1"))
     assert booked.kind is BookingKind.BOOKED
