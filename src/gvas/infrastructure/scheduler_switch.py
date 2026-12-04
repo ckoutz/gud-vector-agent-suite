@@ -246,7 +246,7 @@ class SchedulerRouter:
         self,
         session_factory: async_sessionmaker[AsyncSession],
         engine: EngineAvailability,
-        fallback: AvailabilityPort,
+        fallback: AvailabilityPort | None,
         fallback_blocks: ScheduleBlockPort | None = None,
     ) -> None:
         self._session_factory = session_factory
@@ -262,7 +262,11 @@ class SchedulerRouter:
         return scheduler == ENGINE
 
     async def _calendar(self, business_id: BusinessId) -> AvailabilityPort:
-        return self._engine if await self._on_engine(business_id) else self._fallback
+        if await self._on_engine(business_id):
+            return self._engine
+        if self._fallback is None:
+            raise AvailabilityError("no calendar is connected for this business")
+        return self._fallback
 
     async def _blocks(self, business_id: BusinessId) -> ScheduleBlockPort:
         if await self._on_engine(business_id):
@@ -291,7 +295,10 @@ class SchedulerRouter:
     def serves(self, business_id: BusinessId) -> bool:
         # Synchronous by contract, so it can't read the switch; the async
         # calls below route by it.
-        return self._fallback_blocks is not None and self._fallback_blocks.serves(business_id)
+        # With no other calendar, only engine businesses get here at all.
+        if self._fallback_blocks is None:
+            return self._fallback is None
+        return self._fallback_blocks.serves(business_id)
 
     async def schedule_timezone(self, business_id: BusinessId) -> str | None:
         return await (await self._blocks(business_id)).schedule_timezone(business_id)
