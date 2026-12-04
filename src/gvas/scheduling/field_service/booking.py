@@ -93,6 +93,8 @@ class FieldServiceScheduling:
     ) -> Service:
         if duration <= timedelta(0):
             raise ValueError("a service needs a length")
+        if buffer_before < timedelta(0) or buffer_after < timedelta(0):
+            raise ValueError("buffers can't be negative")
         now = datetime.now(UTC)
         record = FieldServiceRecord(
             id=uuid4(),

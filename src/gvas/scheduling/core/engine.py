@@ -65,6 +65,12 @@ _OCCUPYING_VALUES = tuple(status.value for status in OCCUPYING)
 Hook = Callable[[AsyncSession, SchedulingEventRecord], Awaitable[None]]
 
 
+def _require_buffers(before: timedelta, after: timedelta) -> None:
+    # A negative buffer would reserve less than the visit itself.
+    if before < timedelta(0) or after < timedelta(0):
+        raise ValueError("buffers can't be negative")
+
+
 class ChangeListener(Protocol):
     async def changed(self, change: Change) -> None: ...
 
@@ -437,6 +443,7 @@ class SchedulingEngine:
         then: Hook | None = None,
     ) -> HeldTime:
         """Reserve one open slot for ``HOLD_FOR`` while the visitor decides."""
+        _require_buffers(buffer_before, buffer_after)
 
         now = self._clock()
         event_id = uuid4()
@@ -608,6 +615,7 @@ class SchedulingEngine:
     ) -> UUID:
         """An owner-made event (a phone-in visit): any hours the owner
         chooses, but never over another occupying event or hold."""
+        _require_buffers(buffer_before, buffer_after)
 
         if start >= end:
             raise ValueError("an event needs a start before its end")

@@ -594,3 +594,15 @@ async def test_sweep_lapses_old_holds(world: World) -> None:
     world.clock.advance(timedelta(minutes=11))
 
     assert (await world.engine.sweep()).holds_expired == (event_id,)
+
+
+@pytest.mark.asyncio
+async def test_negative_buffers_are_refused(world: World) -> None:
+    with pytest.raises(ValueError, match="negative"):
+        await FieldServiceScheduling(world.engine, world.factory).create_service(
+            world.business_id,
+            world.resource,
+            name="Bad",
+            duration=timedelta(hours=1),
+            buffer_after=timedelta(minutes=-30),
+        )
