@@ -50,6 +50,7 @@ def create_household_google_router(
         body = "Connected: " + ", ".join(result.found) + "."
         if result.missing:
             body += " Not found (name these exactly): " + ", ".join(result.missing) + "."
+        body += ' Titles that make rings: "Vacation: Tahoe", "Working".'
         return _page("Counter calendar connected", body + " You can close this page.")
 
     return router
