@@ -647,15 +647,17 @@ def build_production_ports(
         else None
     )
     # Every business is on Calendly unless its ``scheduler`` says engine.
-    availability: SchedulerRouter | None = None
-    booked_events: SchedulerBookedEvents | None = None
+    # Engine businesses work without Calendly keys.
+    engine_calendar = build_engine_availability(session_factory)
     if settings.calendly.is_configured:
-        engine_calendar = build_engine_availability(session_factory)
         calendly = CalendlyAvailability(settings.calendly, client)
         availability = SchedulerRouter(session_factory, engine_calendar, calendly, calendly)
         booked_events = SchedulerBookedEvents(
             session_factory, engine_calendar, CalendlyBookedEvents(settings.calendly, client)
         )
+    else:
+        availability = SchedulerRouter(session_factory, engine_calendar, None)
+        booked_events = SchedulerBookedEvents(session_factory, engine_calendar, None)
     intake_agent = (
         OpenAIIntakeAgent(settings.openai, client, usage_ledger=usage_ledger)
         if settings.openai.is_configured
