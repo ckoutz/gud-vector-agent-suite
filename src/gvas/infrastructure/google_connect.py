@@ -36,6 +36,39 @@ _NOT_SET_UP = "Google Calendar isn't set up yet."
 _REFUSED = "Google didn't accept the sign-in. Please try connecting again."
 
 
+class OAuthState:
+    """A signed, expiring ``state`` naming the business that started a
+    sign-in. ``purpose`` keeps one flow's state from finishing another."""
+
+    def __init__(self, token_key: str, purpose: bytes, clock: Callable[[], datetime]) -> None:
+        self._key = hashlib.sha256(purpose + token_key.encode()).digest()
+        self._clock = clock
+
+    def _sign(self, payload: str) -> str:
+        digest = hmac.new(self._key, payload.encode(), hashlib.sha256).digest()
+        return base64.urlsafe_b64encode(digest).decode().rstrip("=")
+
+    def make(self, business_id: UUID) -> str:
+        payload = f"{business_id}.{int((self._clock() + STATE_TTL).timestamp())}"
+        return f"{payload}.{self._sign(payload)}"
+
+    def business(self, state: str) -> UUID:
+        parts = state.split(".")
+        if len(parts) != 3:
+            raise CalendarConnectError(_REFUSED)
+        if not hmac.compare_digest(self._sign(f"{parts[0]}.{parts[1]}"), parts[2]):
+            raise CalendarConnectError(_REFUSED)
+        if not parts[1].isdigit():
+            raise CalendarConnectError(_REFUSED)
+        try:
+            business_id = UUID(parts[0])
+        except ValueError as error:
+            raise CalendarConnectError(_REFUSED) from error
+        if int(parts[1]) < self._clock().timestamp():
+            raise CalendarConnectError("That sign-in took too long. Please connect again.")
+        return business_id
+
+
 class GoogleCalendarConnect:
     def __init__(
         self,
@@ -54,9 +87,7 @@ class GoogleCalendarConnect:
         self._clock = clock
         self._timeout = timeout_seconds
         self._tokens = StoredRefreshTokens(session_factory, CalendarTokenCipher(settings.token_key))
-        self._state_key = hashlib.sha256(
-            b"gvas-google-oauth-state:" + settings.token_key.encode()
-        ).digest()
+        self._signed = OAuthState(settings.token_key, b"gvas-google-oauth-state:", clock)
 
     def _available(self) -> bool:
         return self._settings.is_configured and bool(self._settings.redirect_uri)
@@ -84,25 +115,12 @@ class GoogleCalendarConnect:
             available=self._available(), state=link.status, last_sync_at=link.last_sync_at
         )
 
-    def _sign(self, payload: str) -> str:
-        digest = hmac.new(self._state_key, payload.encode(), hashlib.sha256).digest()
-        return base64.urlsafe_b64encode(digest).decode().rstrip("=")
-
     def _state(self, business_id: UUID) -> str:
-        payload = f"{business_id}.{int((self._clock() + STATE_TTL).timestamp())}"
-        return f"{payload}.{self._sign(payload)}"
+        return self._signed.make(business_id)
 
     def _check_state(self, business_id: UUID, state: str) -> None:
-        parts = state.split(".")
-        if len(parts) != 3:
+        if self._signed.business(state) != business_id:
             raise CalendarConnectError(_REFUSED)
-        payload = f"{parts[0]}.{parts[1]}"
-        if not hmac.compare_digest(self._sign(payload), parts[2]):
-            raise CalendarConnectError(_REFUSED)
-        if parts[0] != str(business_id) or not parts[1].isdigit():
-            raise CalendarConnectError(_REFUSED)
-        if int(parts[1]) < self._clock().timestamp():
-            raise CalendarConnectError("That sign-in took too long. Please connect again.")
 
     async def _resource(self, business_id: UUID) -> UUID:
         service = await self._scheduling.default_service(business_id)

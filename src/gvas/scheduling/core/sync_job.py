@@ -1,6 +1,6 @@
 """One round of outside-calendar upkeep: re-read busy times for links not
-synced within ``every`` (the polling fallback) and push confirmed events to
-every write link. One link's failure never stops the others."""
+synced within ``every`` (the polling fallback), refresh display copies, and
+push confirmed events to every write link. One link's failure never stops the others."""
 
 import logging
 from collections.abc import Callable
@@ -17,11 +17,14 @@ from gvas.scheduling.core.sync import (
     RECONNECT,
     ExternalAccessRevokedError,
     ExternalCalendarPort,
+    ExternalEventsPort,
     ExternalEventWriterPort,
     ExternalWatchPort,
+    event_links_due,
     links_due,
     push_events,
     sync_busy,
+    sync_events,
 )
 
 logger = logging.getLogger(__name__)
@@ -36,6 +39,7 @@ class SyncRound:
     reconnect: int = 0
     failed: int = 0
     watched: int = 0
+    copied: int = 0
 
 
 async def run_sync_round(
@@ -46,8 +50,9 @@ async def run_sync_round(
     every: timedelta = POLL_EVERY,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     watcher: ExternalWatchPort | None = None,
+    events: ExternalEventsPort | None = None,
 ) -> SyncRound:
-    synced = pushed = reconnect = failed = watched = 0
+    synced = pushed = reconnect = failed = watched = copied = 0
     for link_id in await links_due(session_factory, every, clock):
         try:
             if await sync_busy(session_factory, link_id, provider, clock):
@@ -57,6 +62,16 @@ async def run_sync_round(
         except Exception:
             failed += 1
             logger.exception("outside calendar read failed link=%s; retrying next round", link_id)
+    if events is not None:
+        for link_id in await event_links_due(session_factory, every, clock):
+            try:
+                if await sync_events(session_factory, link_id, events, clock):
+                    copied += 1
+                else:
+                    reconnect += 1
+            except Exception:
+                failed += 1
+                logger.exception("outside events copy failed link=%s; retrying next round", link_id)
     async with session_factory() as session:
         writers = list(
             await session.scalars(
@@ -86,7 +101,7 @@ async def run_sync_round(
             except Exception:
                 failed += 1
                 logger.exception("outside calendar watch failed link=%s; polling instead", link_id)
-    return SyncRound(synced, pushed, reconnect, failed, watched)
+    return SyncRound(synced, pushed, reconnect, failed, watched, copied)
 
 
 async def _mark_reconnect(session_factory: async_sessionmaker[AsyncSession], link_id: UUID) -> None:

@@ -1,0 +1,264 @@
+import base64
+import json
+from datetime import UTC, date, datetime, timedelta
+from uuid import UUID
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from gvas.config import GoogleCalendarSettings
+from gvas.infrastructure.google_calendar import GoogleEventsCalendar
+from gvas.infrastructure.household_google import HouseholdGoogleConnect
+from gvas.interfaces.http.household import create_household_google_router
+from gvas.scheduling.core.records import SchedulingExternalLinkRecord
+from gvas.scheduling.core.sync import ExternalAccessRevokedError, ExternalEvent
+from gvas.scheduling.core.sync_job import run_sync_round
+from gvas.scheduling.household.calendar import HouseholdCalendar
+from gvas.scheduling.household.rules import VACATION, WORKING, block_kind, block_title
+from scheduling_fixtures import START, Clock, seed_business
+
+KEY = base64.b64encode(bytes(range(32))).decode()
+SETTINGS = GoogleCalendarSettings(
+    _env_file=None,
+    oauth_client_id="client",
+    oauth_client_secret="secret",  # noqa: S106 (a test value)
+    household_redirect_uri="https://api.example/v1/household/google/callback",
+).model_copy(update={"token_key": KEY})
+
+
+def test_title_rule() -> None:
+    assert block_kind("Vacation: Tahoe", all_day=True, work_blocks=False) == VACATION
+    assert block_kind("  vacation", all_day=True, work_blocks=False) == VACATION
+    assert block_kind("WORKING", all_day=True, work_blocks=True) == WORKING
+    assert block_kind("Working", all_day=True, work_blocks=False) is None
+    assert block_kind("Emily's birthday", all_day=True, work_blocks=True) is None
+    assert block_kind("Vacation call", all_day=False, work_blocks=False) is None
+    for kind, detail in ((VACATION, "Tahoe"), (WORKING, ""), (VACATION, "")):
+        assert block_kind(block_title(kind, detail), all_day=True, work_blocks=True) == kind
+
+
+class FakeEvents:
+    def __init__(self) -> None:
+        self.by_calendar: dict[str, list[ExternalEvent]] = {}
+        self.revoked: set[str] = set()
+
+    async def events(
+        self, credentials_ref: str, calendar_id: str, start: datetime, end: datetime
+    ) -> list[ExternalEvent]:
+        if calendar_id in self.revoked:
+            raise ExternalAccessRevokedError()
+        return self.by_calendar.get(calendar_id, [])
+
+
+class Unused:
+    async def busy(self, *_: object) -> list[object]:
+        return []
+
+    async def upsert(self, *_: object, **__: object) -> None:
+        raise AssertionError("household links never write")
+
+    async def delete(self, *_: object, **__: object) -> None:
+        raise AssertionError("household links never write")
+
+
+async def household(
+    factory: async_sessionmaker[AsyncSession], clock: Clock
+) -> tuple[UUID, dict[str, UUID]]:
+    business_id = await seed_business(factory, "household")
+    calendar = HouseholdCalendar(factory, clock=clock)
+    zone = "America/Los_Angeles"
+    ids = {
+        "Cam": await calendar.add_member(
+            business_id, name="Cam", time_zone=zone, color="#1d6b8f", ring_rank=2,
+            work_blocks=True,
+        ),
+        "Emily": await calendar.add_member(business_id, name="Emily", time_zone=zone, ring_rank=1),
+        "Murphy": await calendar.add_member(
+            business_id, name="Murphy", time_zone=zone, ring_rank=3
+        ),
+        "Family": await calendar.add_member(
+            business_id, name="Family", time_zone=zone, is_group=True, ring_rank=0
+        ),
+    }  # fmt: skip
+    async with factory() as session, session.begin():
+        for name, resource_id in ids.items():
+            session.add(
+                SchedulingExternalLinkRecord(
+                    id=resource_id, business_id=business_id, resource_id=resource_id,
+                    provider="google", read_busy=False, write_events=False, read_events=True,
+                    read_calendar_id=name.lower(), credentials_ref="family", status="active",
+                    created_at=clock(),
+                )
+            )  # fmt: skip
+    return business_id, ids
+
+
+@pytest.mark.asyncio
+async def test_copy_and_view_tag_blocks_and_order_rings(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, Clock()
+    business_id, ids = await household(factory, clock)
+    google = FakeEvents()
+    google.by_calendar = {
+        "cam": [
+            ExternalEvent("w1", "Working", True, starts_on=date(2026, 10, 26),
+                          ends_on=date(2026, 11, 2)),
+            ExternalEvent("v1", "Vacation: Tahoe", True, starts_on=date(2026, 10, 30),
+                          ends_on=date(2026, 11, 3)),
+            ExternalEvent("l1", "Lunch with Sam", False,
+                          starts_at=datetime(2026, 10, 27, 19, tzinfo=UTC),
+                          ends_at=datetime(2026, 10, 27, 20, tzinfo=UTC)),
+        ],
+        "emily": [
+            ExternalEvent("e1", "Working", True, starts_on=date(2026, 10, 27),
+                          ends_on=date(2026, 10, 28)),
+            ExternalEvent("bad", "Ends first", True, starts_on=date(2026, 10, 28),
+                          ends_on=date(2026, 10, 27)),
+        ],
+        "family": [
+            ExternalEvent("f1", "vacation", True, starts_on=date(2026, 10, 31),
+                          ends_on=date(2026, 11, 1)),
+            ExternalEvent("b1", "Emily's birthday", True, starts_on=date(2026, 10, 29),
+                          ends_on=date(2026, 10, 30)),
+        ],
+    }  # fmt: skip
+    result = await run_sync_round(factory, Unused(), Unused(), clock=clock, events=google)  # type: ignore[arg-type]
+    assert result.copied == 4 and result.failed == 0
+
+    view = await HouseholdCalendar(factory, clock=clock).view(
+        business_id, date(2026, 10, 25), date(2026, 11, 1)
+    )
+    assert [member.name for member in view.members] == ["Cam", "Emily", "Murphy", "Family"]
+    blocks = {(event.title, event.member_id): event.block for event in view.events}
+    assert blocks[("Working", ids["Cam"])] == WORKING
+    assert blocks[("Working", ids["Emily"])] is None  # Emily has no work blocks
+    assert blocks[("vacation", ids["Family"])] == VACATION
+    assert blocks[("Emily's birthday", ids["Family"])] is None
+    assert ("Ends first", ids["Emily"]) not in blocks
+    lunch = next(event for event in view.events if event.title == "Lunch with Sam")
+    assert lunch.start == datetime(2026, 10, 27, 19, tzinfo=UTC)
+    assert isinstance(lunch.start, datetime) and lunch.start.hour == 12
+    assert [(ring.member_id, ring.block) for ring in view.rings] == [
+        (ids["Family"], VACATION), (ids["Emily"], VACATION), (ids["Cam"], VACATION),
+        (ids["Murphy"], VACATION), (ids["Cam"], WORKING),
+    ]  # fmt: skip
+    assert view.synced_at == clock() and not view.stale and not view.needs_reconnect
+
+    # A later copy replaces the earlier one; nothing older lingers.
+    google.by_calendar["cam"] = []
+    clock.advance(timedelta(minutes=5))
+    await run_sync_round(factory, Unused(), Unused(), clock=clock, events=google)  # type: ignore[arg-type]
+    view = await HouseholdCalendar(factory, clock=clock).view(
+        business_id, date(2026, 10, 25), date(2026, 11, 1)
+    )
+    assert all(event.member_id != ids["Cam"] for event in view.events)
+
+    google.revoked.add("emily")
+    clock.advance(timedelta(minutes=20))
+    result = await run_sync_round(factory, Unused(), Unused(), clock=clock, events=google)  # type: ignore[arg-type]
+    assert result.reconnect == 1
+    view = await HouseholdCalendar(factory, clock=clock).view(
+        business_id, date(2026, 10, 25), date(2026, 11, 1)
+    )
+    assert view.needs_reconnect and view.stale
+
+    other, _ = await household(factory, clock)
+    assert all(
+        event.member_id not in ids.values()
+        for event in (
+            await HouseholdCalendar(factory).view(other, START.date(), date(2026, 11, 1))
+        ).events
+    )
+    with pytest.raises(ValueError, match="range"):
+        await HouseholdCalendar(factory).view(business_id, date(2026, 10, 1), date(2026, 12, 31))
+
+
+def _google(handler: object) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_google_events_are_read_as_dates_or_times() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if "pageToken" not in request.url.params:
+            return httpx.Response(200, json={"nextPageToken": "p2", "items": [
+                {"id": "a", "summary": "Vacation: Tahoe",
+                 "start": {"date": "2026-12-25"}, "end": {"date": "2027-01-01"}},
+                {"id": "gone", "status": "cancelled", "start": {}, "end": {}},
+            ]})  # fmt: skip
+        return httpx.Response(200, json={"items": [
+            {"id": "b", "start": {"dateTime": "2026-12-04T12:00:00-08:00"},
+             "end": {"dateTime": "2026-12-04T13:00:00-08:00"}},
+            {"id": "odd", "start": {"date": "2026-12-04"}},
+        ]})  # fmt: skip
+
+    async def token(_: str) -> str:
+        return "access"
+
+    async with _google(handler) as client:
+        events = await GoogleEventsCalendar(client, token).events(
+            "ref", "family@group.calendar.google.com", START, START + timedelta(days=30)
+        )
+    assert [(event.external_id, event.title, event.all_day) for event in events] == [
+        ("a", "Vacation: Tahoe", True), ("b", "Busy", False),
+    ]  # fmt: skip
+    assert events[0].ends_on == date(2027, 1, 1)
+    assert seen[0].url.params["singleEvents"] == "true"
+    assert "family%40group.calendar.google.com" in str(seen[0].url)
+
+    async with _google(lambda _: httpx.Response(401)) as client:
+        with pytest.raises(ExternalAccessRevokedError):
+            await GoogleEventsCalendar(client, token).events("ref", "x", START, START)
+
+
+@pytest.mark.asyncio
+async def test_family_sign_in_links_each_calendar_by_name(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, Clock()
+    business_id = await seed_business(factory, "household")
+    calendar = HouseholdCalendar(factory, clock=clock)
+    for name in ("Cam", "Emily", "Murphy"):
+        await calendar.add_member(business_id, name=name, time_zone="America/Los_Angeles")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/token":
+            assert b"redirect_uri=https%3A%2F%2Fapi.example" in request.content
+            return httpx.Response(200, json={"access_token": "a", "refresh_token": "r"})
+        return httpx.Response(200, json={"items": [
+            {"id": "cam-id", "summary": "cam"}, {"id": "emily-id", "summary": "Emily "},
+            {"id": "primary", "summary": "family@example.com"},
+        ]})  # fmt: skip
+
+    async with _google(handler) as client:
+        connect = HouseholdGoogleConnect(SETTINGS, client, factory, clock=clock)
+        url = await connect.start_url(business_id)
+        assert "calendar.events.readonly" in url and "calendar.app.created" not in url
+        state = httpx.URL(url).params["state"]
+        app = FastAPI()
+        app.include_router(create_household_google_router(connect))
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://api"
+        ) as api:
+            forged = await api.get(
+                "/v1/household/google/callback", params={"code": "c", "state": state + "x"}
+            )
+            assert forged.status_code == 400
+            page = await api.get(
+                "/v1/household/google/callback", params={"code": "c", "state": state}
+            )
+    assert page.status_code == 200
+    assert "Connected: Cam, Emily." in page.text and "Murphy" in page.text
+    async with factory() as session:
+        links = list(await session.scalars(select(SchedulingExternalLinkRecord)))
+    assert sorted(link.read_calendar_id or "" for link in links) == ["cam-id", "emily-id"]
+    assert all(link.read_events and not link.read_busy and not link.write_events for link in links)
+    assert all(link.refresh_token_sealed and "r" != link.refresh_token_sealed for link in links)
+    assert json.dumps([link.last_sync_at for link in links]) == "[null, null]"

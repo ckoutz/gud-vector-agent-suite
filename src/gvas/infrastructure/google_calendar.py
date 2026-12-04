@@ -7,12 +7,18 @@ reconnect."""
 import hashlib
 import hmac
 from collections.abc import Awaitable, Callable, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from urllib.parse import quote
 
 import httpx
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from gvas.scheduling.core.sync import BusyBlock, ExternalAccessRevokedError, WatchChannel
+from gvas.scheduling.core.sync import (
+    BusyBlock,
+    ExternalAccessRevokedError,
+    ExternalEvent,
+    WatchChannel,
+)
 
 FREEBUSY_URL = "https://www.googleapis.com/calendar/v3/freeBusy"
 
@@ -154,6 +160,132 @@ class GoogleVisitWriter:
         response = await self._call("DELETE", url, credentials_ref)
         if response.status_code >= 400 and response.status_code not in (404, 410):
             raise GoogleCalendarError(f"google calendar returned http {response.status_code}")
+
+
+CALENDAR_LIST_URL = "https://www.googleapis.com/calendar/v3/users/me/calendarList"
+#: One household's calendars stay far below this; a runaway is cut off.
+MAX_PAGES = 20
+
+
+class _When(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    day: date | None = Field(default=None, alias="date")
+    moment: datetime | None = Field(default=None, alias="dateTime")
+
+
+class _Event(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    status: str = "confirmed"
+    summary: str = ""
+    start: _When
+    end: _When
+
+
+class _Page(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    items: list[dict[str, object]] = []
+    nextPageToken: str | None = None  # noqa: N815
+
+
+class GoogleEventsCalendar:
+    """Reads a Google calendar's events (titles and dates) for read-only
+    display, with repeats expanded by Google into one item each. Needs the
+    ``calendar.events.readonly`` scope; lists calendars with
+    ``calendar.calendarlist.readonly``."""
+
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        access_token: Callable[[str], Awaitable[str]],
+        *,
+        timeout_seconds: float = 10.0,
+    ) -> None:
+        self._client = client
+        self._access_token = access_token
+        self._timeout = timeout_seconds
+
+    async def _pages(self, url: str, token: str, params: dict[str, str]) -> list[dict[str, object]]:
+        items: list[dict[str, object]] = []
+        page_token: str | None = None
+        for _ in range(MAX_PAGES):
+            query = dict(params, pageToken=page_token) if page_token else params
+            try:
+                response = await self._client.get(
+                    url,
+                    params=query,
+                    headers={"Authorization": f"Bearer {token}"},
+                    timeout=self._timeout,
+                )
+            except httpx.HTTPError as error:
+                raise GoogleCalendarError("google calendar was unreachable") from error
+            if response.status_code in (401, 403):
+                raise ExternalAccessRevokedError()
+            if response.status_code >= 400:
+                raise GoogleCalendarError(f"google calendar returned http {response.status_code}")
+            try:
+                page = _Page.model_validate(response.json())
+            except (ValueError, ValidationError) as error:
+                raise GoogleCalendarError(
+                    "google calendar returned an unreadable answer"
+                ) from error
+            items.extend(page.items)
+            page_token = page.nextPageToken
+            if not page_token:
+                return items
+        raise GoogleCalendarError("google calendar returned too many pages")
+
+    async def events(
+        self, credentials_ref: str, calendar_id: str, start: datetime, end: datetime
+    ) -> list[ExternalEvent]:
+        token = await self._access_token(credentials_ref)
+        raw = await self._pages(
+            EVENTS_URL.format(calendar=quote(calendar_id, safe="")),
+            token,
+            {
+                "singleEvents": "true",
+                "timeMin": start.isoformat(),
+                "timeMax": end.isoformat(),
+                "maxResults": "2500",
+                "fields": "items(id,status,summary,start,end),nextPageToken",
+            },
+        )
+        events: list[ExternalEvent] = []
+        for item in raw:
+            try:
+                event = _Event.model_validate(item)
+            except ValidationError:
+                continue
+            if event.status == "cancelled":
+                continue
+            title = event.summary.strip() or "Busy"
+            start_, end_ = event.start, event.end
+            if start_.day is not None and end_.day is not None:
+                events.append(
+                    ExternalEvent(event.id, title, True, starts_on=start_.day, ends_on=end_.day)
+                )
+            elif start_.moment is not None and end_.moment is not None:
+                events.append(
+                    ExternalEvent(
+                        event.id, title, False, starts_at=start_.moment, ends_at=end_.moment
+                    )
+                )
+        return events
+
+    async def calendars(self, access_token: str) -> dict[str, str]:
+        """The signed-in account's calendars, name to id."""
+
+        raw = await self._pages(
+            CALENDAR_LIST_URL,
+            access_token,
+            {"minAccessRole": "reader", "fields": "items(id,summary),nextPageToken"},
+        )
+        found: dict[str, str] = {}
+        for item in raw:
+            calendar_id, summary = item.get("id"), item.get("summary")
+            if isinstance(calendar_id, str) and isinstance(summary, str):
+                found.setdefault(summary.strip(), calendar_id)
+        return found
 
 
 TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105 (an address, not a secret)

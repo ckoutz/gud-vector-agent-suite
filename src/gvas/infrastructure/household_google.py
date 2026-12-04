@@ -1,0 +1,159 @@
+"""The household's "Connect Google Calendar": the family account signs in
+once (read-only), and each member's calendar is found by name and copied
+for the counter display. Google sends the browser straight back to the
+backend; the signed, expiring state is what proves which household it is."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from urllib.parse import urlencode
+from uuid import UUID, uuid4
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from gvas.config import GoogleCalendarSettings
+from gvas.domain.owner import CalendarConnectError
+from gvas.infrastructure.calendar_credentials import CalendarTokenCipher, StoredRefreshTokens
+from gvas.infrastructure.google_calendar import TOKEN_URL, GoogleEventsCalendar
+from gvas.infrastructure.google_connect import AUTH_URL, OAuthState
+from gvas.scheduling.core.records import SchedulingExternalLinkRecord
+from gvas.scheduling.core.sync import ACTIVE
+from gvas.scheduling.household.calendar import HouseholdCalendar
+
+HOUSEHOLD_SCOPES = (
+    "https://www.googleapis.com/auth/calendar.events.readonly",
+    "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+)
+_NOT_SET_UP = "Google Calendar isn't set up for the household yet."
+_REFUSED = "Google didn't accept the sign-in. Please try connecting again."
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectResult:
+    found: list[str]
+    missing: list[str]
+
+
+class HouseholdGoogleConnect:
+    def __init__(
+        self,
+        settings: GoogleCalendarSettings,
+        client: httpx.AsyncClient,
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        timeout_seconds: float = 10.0,
+    ) -> None:
+        self._settings = settings
+        self._client = client
+        self._sessions = session_factory
+        self._clock = clock
+        self._timeout = timeout_seconds
+        self._household = HouseholdCalendar(session_factory, clock=clock)
+        self._tokens = StoredRefreshTokens(session_factory, CalendarTokenCipher(settings.token_key))
+        self._state = OAuthState(settings.token_key, b"gvas-household-oauth-state:", clock)
+
+    def available(self) -> bool:
+        return self._settings.is_configured and bool(self._settings.household_redirect_uri)
+
+    async def start_url(self, business_id: UUID) -> str:
+        if not self.available():
+            raise CalendarConnectError(_NOT_SET_UP)
+        if not await self._household.members(business_id):
+            raise CalendarConnectError("Add the household's members first.")
+        query = {
+            "client_id": self._settings.oauth_client_id,
+            "redirect_uri": self._settings.household_redirect_uri,
+            "response_type": "code",
+            "scope": " ".join(HOUSEHOLD_SCOPES),
+            "access_type": "offline",
+            "prompt": "consent",
+            "state": self._state.make(business_id),
+        }
+        return f"{AUTH_URL}?{urlencode(query)}"
+
+    async def finish(self, *, code: str, state: str) -> ConnectResult:
+        if not self.available():
+            raise CalendarConnectError(_NOT_SET_UP)
+        business_id = self._state.business(state)
+        members = await self._household.members(business_id)
+        try:
+            response = await self._client.post(
+                TOKEN_URL,
+                data={
+                    "grant_type": "authorization_code",
+                    "code": code,
+                    "client_id": self._settings.oauth_client_id,
+                    "client_secret": self._settings.oauth_client_secret,
+                    "redirect_uri": self._settings.household_redirect_uri,
+                },
+                timeout=self._timeout,
+            )
+            grant = response.json()
+        except (httpx.HTTPError, ValueError) as error:
+            raise CalendarConnectError(_REFUSED) from error
+        if response.status_code >= 400 or not isinstance(grant, dict):
+            raise CalendarConnectError(_REFUSED)
+        refresh, access = grant.get("refresh_token"), grant.get("access_token")
+        if not isinstance(refresh, str) or not refresh or not isinstance(access, str):
+            raise CalendarConnectError(_REFUSED)
+
+        async def _unused(_: str) -> str:
+            return access
+
+        reader = GoogleEventsCalendar(self._client, _unused, timeout_seconds=self._timeout)
+        try:
+            calendars = {
+                name.casefold(): calendar_id
+                for name, calendar_id in (await reader.calendars(access)).items()
+            }
+        except Exception as error:
+            raise CalendarConnectError(_REFUSED) from error
+        found: list[str] = []
+        missing: list[str] = []
+        for member in members:
+            calendar_id = calendars.get(member.name.strip().casefold())
+            if calendar_id is None:
+                missing.append(member.name)
+                continue
+            link_id = await self._upsert_link(business_id, member.id, calendar_id)
+            await self._tokens.store(link_id, refresh)
+            found.append(member.name)
+        return ConnectResult(found, missing)
+
+    async def _upsert_link(self, business_id: UUID, resource_id: UUID, calendar_id: str) -> UUID:
+        async with self._sessions() as session, session.begin():
+            link = await session.scalar(
+                select(SchedulingExternalLinkRecord).where(
+                    SchedulingExternalLinkRecord.business_id == business_id,
+                    SchedulingExternalLinkRecord.resource_id == resource_id,
+                    SchedulingExternalLinkRecord.provider == "google",
+                    SchedulingExternalLinkRecord.read_events,
+                )
+            )
+            if link is None:
+                link = SchedulingExternalLinkRecord(
+                    id=uuid4(), business_id=business_id, resource_id=resource_id,
+                    provider="google", read_busy=False, write_events=False,
+                    read_events=True, created_at=self._clock(),
+                )  # fmt: skip
+                session.add(link)
+            link.read_calendar_id = calendar_id
+            link.status = ACTIVE
+            link.last_sync_at = None
+            return link.id
+
+
+async def household_connect_url(
+    settings: GoogleCalendarSettings,
+    session_factory: async_sessionmaker[AsyncSession],
+    business_id: UUID,
+) -> str:
+    """The sign-in address for the family account (the setup command)."""
+
+    async with httpx.AsyncClient() as client:
+        return await HouseholdGoogleConnect(settings, client, session_factory).start_url(
+            business_id
+        )

@@ -30,6 +30,7 @@ from gvas.infrastructure.google_calendar import (
     GoogleAccessTokens,
     GoogleBusyCalendar,
     GoogleChangeWatch,
+    GoogleEventsCalendar,
     GoogleVisitWriter,
 )
 from gvas.infrastructure.visit_messages import VisitMessenger
@@ -89,7 +90,9 @@ async def _sweep_schedules(scheduling: SchedulingEngine, messenger: VisitMesseng
         )
 
 
-CalendarSync = tuple[GoogleBusyCalendar, GoogleVisitWriter, GoogleChangeWatch | None]
+CalendarSync = tuple[
+    GoogleBusyCalendar, GoogleVisitWriter, GoogleChangeWatch | None, GoogleEventsCalendar
+]
 
 
 def build_calendar_sync(
@@ -121,6 +124,7 @@ def build_calendar_sync(
         GoogleBusyCalendar(runtime.http_client, tokens),
         GoogleVisitWriter(runtime.http_client, tokens),
         watcher,
+        GoogleEventsCalendar(runtime.http_client, tokens),
     )
 
 
@@ -128,8 +132,8 @@ async def _sync_calendars(
     sessions: async_sessionmaker[AsyncSession], calendar_sync: CalendarSync
 ) -> None:
     try:
-        provider, writer, watcher = calendar_sync
-        result = await run_sync_round(sessions, provider, writer, watcher=watcher)
+        provider, writer, watcher, events = calendar_sync
+        result = await run_sync_round(sessions, provider, writer, watcher=watcher, events=events)
     except Exception:
         logger.exception("outside calendar sync failed; retrying next round")
         return
