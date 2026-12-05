@@ -122,3 +122,24 @@ class HouseholdTextConsentRecord(Base):
     source: Mapped[str] = mapped_column(String(40), nullable=False)
     consented_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HouseholdChoreRecord(Base):
+    """A to-do on a person's sticky. Crossed off on the counter screen (by a
+    display link) or by text; it leaves the board at the next local midnight."""
+
+    __tablename__ = "household_chores"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    member_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("scheduling_resources.id", ondelete="SET NULL")
+    )
+    text: Mapped[str] = mapped_column(String(120), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: Who crossed it off: a display link's label, or "text".
+    done_by: Mapped[str | None] = mapped_column(String(80))
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -161,6 +161,7 @@ from gvas.interfaces.logging_setup import configure_logging
 from gvas.scheduling.core.engine import SchedulingEngine
 from gvas.scheduling.field_service.booking import FieldServiceScheduling
 from gvas.scheduling.household.calendar import HouseholdCalendar
+from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 
 if TYPE_CHECKING:
@@ -824,7 +825,9 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
         )
     routers.append(
         create_household_display_router(
-            HouseholdDisplayLinks(session_factory), HouseholdCalendar(session_factory)
+            HouseholdDisplayLinks(session_factory),
+            HouseholdCalendar(session_factory),
+            HouseholdChores(session_factory),
         )
     )
     if resolved.google.is_configured and resolved.google.household_redirect_uri:
