@@ -37,6 +37,8 @@ BACK_OF = re.compile(r"\bback (?:side )?of (.+)", re.IGNORECASE)
 SIDES = re.compile(r"\b(front|back|both sides|two sides)\b", re.IGNORECASE)
 # A lone picture this soon after an invitation: Oma asks if it's the back.
 PAIR_WINDOW = timedelta(minutes=5)
+# Words that say what a card is, not which one.
+VAGUE = {"flyer", "invitation", "invite", "party", "card", "picture", "photo", "letter", "of"}
 
 
 class PictureError(Exception):
@@ -227,11 +229,16 @@ class HouseholdPictures:
         failed = 0
         unread = 0
         named: Card | None = None
+        ask: str | None = None
         if match := BACK_OF.search(caption):
             try:
                 named = await self.find(business_id, match.group(1))
             except PictureError:
                 named = None
+            said = {fold_name(w) for w in match.group(1).split()} - FILLER - VAGUE
+            if named is not None and not any(w and w in fold_name(named.title) for w in said):
+                # Only "the flyer" or "the party": Oma asks which card first.
+                ask, named = (named.title or None), None
         first: tuple[UUID, str, str] | None = None
         made: list[UUID] = []
         for index, picture_id in enumerate(ids):
@@ -367,9 +374,16 @@ class HouseholdPictures:
                 + ("its back" if len(backs) == 1 else "their backs")
                 + "."
             )
-        pair = None
+        pair = ask if ask and len(made) == 1 else None
         if len(ids) == 1 and len(made) == 1 and not caption.strip():
-            pair = await self._recent_front(business_id, made[0])
+            recent = await self._recent_front(business_id, made[0])
+            if recent is not None and recent[1]:
+                # Its add-an-event offer may still be waiting for YES; don't replace it.
+                reply += (
+                    f" If it's the back of {recent[0]}, text \"that's the back of {recent[0]}\"."
+                )
+            elif recent is not None:
+                pair = recent[0]
         if unread:
             count = "one picture" if unread == 1 else f"{unread} pictures"
             reply += f" I couldn't read {count} just now; please send it again in a bit."
@@ -380,9 +394,9 @@ class HouseholdPictures:
             return Processed(reply, None, f"Put the newest picture on the back of {pair}.")
         return Processed(reply, requests[0] if requests else None)
 
-    async def _recent_front(self, business_id: UUID, newest: UUID) -> str | None:
+    async def _recent_front(self, business_id: UUID, newest: UUID) -> tuple[str, bool] | None:
         """The invitation pinned just before ``newest`` (within PAIR_WINDOW)
-        that has no back yet, named for the question."""
+        that has no back yet: its title, and whether it has an event date."""
 
         async with self._sessions() as session:
             row = await session.get(HouseholdPictureRecord, newest)
@@ -407,7 +421,10 @@ class HouseholdPictures:
             and r.title
             and timedelta(0) <= row.created_at - r.created_at <= PAIR_WINDOW
         ]
-        return max(earlier, key=lambda r: r.created_at).title if earlier else None
+        if not earlier:
+            return None
+        front = max(earlier, key=lambda r: r.created_at)
+        return front.title, front.event_day is not None
 
     async def pair(self, business_id: UUID, front_id: UUID, back_id: UUID) -> Card:
         """Puts the card ``back_id`` on the back of ``front_id``."""

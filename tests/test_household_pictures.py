@@ -321,7 +321,7 @@ async def test_flyers_have_a_front_and_a_back(
 
     # A lone picture just after an invitation: Oma asks, YES pairs them.
     clock.advance(timedelta(hours=1))
-    reader.next.append(PictureReading("invite", "Bake sale", event=party))
+    reader.next.append(PictureReading("invite", "Bake sale"))
     [sale] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
     await pictures.process(business_id, [sale], "")
     clock.advance(timedelta(minutes=2))
@@ -341,3 +341,37 @@ async def test_flyers_have_a_front_and_a_back(
     assert front not in {c.id for c in await pictures.cards(business_id)}
     await pictures.undelete(business_id, front)
     assert {c.id: c.back for c in await pictures.cards(business_id)}[front] == back
+
+
+@pytest.mark.asyncio
+async def test_unsure_backs_ask_and_dont_replace_an_event_offer(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
+    business_id, _ = await _household(postgres_session_factory, clock)
+    pictures, _, reader = _service(postgres_session_factory, clock)
+    party = PictureEvent(date(2026, 12, 19), time(14), time(16), "45 Oak Street, Concord")
+
+    reader.next.append(PictureReading("invite", "Maya's birthday", event=party))
+    [maya] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    await pictures.process(business_id, [maya], "")
+    # A picture two minutes later: the event offer stays; Oma only says how.
+    clock.advance(timedelta(minutes=2))
+    [other] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    done = await pictures.process(business_id, [other], "")
+    assert done.pair_request is None
+    assert done.reply.endswith("text \"that's the back of Maya's birthday\".")
+
+    # "the back of the party flyer" names no card: Oma asks first.
+    clock.advance(timedelta(hours=1))
+    [vague] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    done = await pictures.process(business_id, [vague], "this is the back of the party flyer")
+    assert done.pair_request == "Put the newest picture on the back of Maya's birthday."
+    assert vague in {c.id for c in await pictures.cards(business_id)}
+
+    # A card with a back gets no second one.
+    await pictures.pair(business_id, maya, vague)
+    assert (await pictures.find(business_id, "maya")).back == vague
+    [more] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    done = await pictures.process(business_id, [more], "the back of Maya's party")
+    assert more in {c.id for c in await pictures.cards(business_id)}
