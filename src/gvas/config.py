@@ -247,6 +247,16 @@ class HouseholdScreenSettings(BaseSettings):
         )
 
 
+class FlightAwareSettings(BaseSettings):
+    """FlightAware AeroAPI for Cam's flight route, under ``GVAS_FLIGHTAWARE_*``."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="GVAS_FLIGHTAWARE_", env_file=".env", extra="ignore"
+    )
+
+    aeroapi_key: str = Field(default="", repr=False)
+
+
 class WorkerSettings(BaseSettings):
     """Runtime knobs for the continuously running outbox worker service."""
 
