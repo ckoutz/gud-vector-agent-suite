@@ -222,4 +222,18 @@ async def test_free_adsb_feeds_answer_in_opensky_rows_and_fall_back_in_order() -
             await first_answer(readsb(client, "https://down.test/{}", "https://down.test/{}"))(
                 None, "EJA846"
             )
-    assert callsign("eja 0846") == "EJA846" and callsign("N123AB") == "N123AB"
+    assert callsign("eja 0846") == "EJA0846" and callsign("AHY008") == "AHY008"
+
+
+@pytest.mark.asyncio
+async def test_a_typed_leading_zero_still_finds_the_broadcast_callsign(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    start = datetime(2026, 12, 1, 9, tzinfo=LA)
+    business_id, _ = await _household(factory, Clock(start))
+    flights = HouseholdFlights(factory, Sky(), clock=lambda: start)
+    await flights.set(business_id, "eja 0917", start.date(), by="Screen")
+    flight, seen = await flights.live(business_id, start.date())
+    assert flight is not None and flight.callsign == "EJA0917"
+    assert seen is not None and flight.icao24 == "a77ec5" and flights.reachable

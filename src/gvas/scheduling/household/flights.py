@@ -47,7 +47,6 @@ def callsign(text: str) -> str:
     """EJA917 from 'eja 917' or 'EJA-917'; raises FlightError if it isn't one."""
 
     sign = re.sub(r"[\s-]", "", text).upper()
-    sign = re.sub(r"^([A-Z]{3})0+(?=\d)", r"\1", sign)  # EJA0846 is EJA846
     if not CALLSIGN.match(sign):
         raise FlightError("That doesn't look like a flight number; try one like EJA917.")
     return sign
@@ -74,6 +73,12 @@ class Position:
 def _num(row: list[Any], i: int) -> float | None:
     v = row[i] if len(row) > i else None
     return float(v) if isinstance(v, int | float) else None
+
+
+def _bare(sign: str) -> str:
+    """EJA846 for EJA0846, to match a typed number to a broadcast one either way."""
+
+    return re.sub(r"^([A-Z]{3})0+(?=\d)", r"\1", sign)
 
 
 def _sign(row: list[Any]) -> str:
@@ -169,7 +174,8 @@ class HouseholdFlights:
                 if not self._afford(now):
                     return flight, cached[1] if cached else None
                 rows = await self._fetch(flight.icao24, flight.callsign)
-                if rows and _sign(rows[0]) in ("", flight.callsign):  # a blank callsign is still it
+                # a blank callsign is still it
+                if rows and _bare(_sign(rows[0])) in ("", _bare(flight.callsign)):
                     found = position(rows[0])
                 elif rows:  # the plane flies another callsign now: look for Cam's again
                     flight = Flight(flight.callsign, flight.day, None)
@@ -181,7 +187,10 @@ class HouseholdFlights:
                 self._searched[flight.callsign] = now
                 self._afford(now)
                 sky = await self._fetch(None, flight.callsign)
-                row = next((r for r in sky if _sign(r) == flight.callsign), None)
+                row = next((r for r in sky if _bare(_sign(r)) == _bare(flight.callsign)), None)
+                if row is None and _bare(flight.callsign) != flight.callsign:
+                    sky = await self._fetch(None, _bare(flight.callsign))
+                    row = next((r for r in sky if _bare(_sign(r)) == _bare(flight.callsign)), None)
                 if row:
                     found = position(row)
                     flight = Flight(flight.callsign, flight.day, str(row[0]).lower())
