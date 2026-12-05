@@ -176,6 +176,9 @@ async def test_add_event_for_a_person_goes_on_their_calendar(
     await AddChore(reminders, chores).apply(business, offered[1].arguments)
     [todo] = [c for c in await chores.board(business_id, LA) if c.text.startswith("RSVP")]
     assert (todo.text, todo.due_on) == ("RSVP for Maya's birthday party", date(2030, 12, 14))
+    party = await flyer.prepare(business, {**dentist, "about": "everyone", "rsvp": "2030-12-14"})
+    offered = await flyer.follow_up(business, party.arguments)
+    assert offered is not None and offered[0] == "change_add_chore"
     plain = await flyer.prepare(business, dentist)
     assert await flyer.follow_up(business, plain.arguments) is None
 

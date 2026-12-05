@@ -796,11 +796,13 @@ class AddEvent:
         if day < datetime.now(zone).date():
             return None
         about = arguments.get("about")
-        plan = await self._todo.prepare(
-            business,
-            {"what": f'RSVP for {arguments["title"]}', "due": day.isoformat(),
-             "about": about if isinstance(about, str) and about.strip() else "Family"},
-        )  # fmt: skip
+        todo = {"what": f"RSVP for {arguments['title']}", "due": day.isoformat()}
+        try:
+            plan = await self._todo.prepare(
+                business, {**todo, "about": about if isinstance(about, str) else None}
+            )
+        except OwnerChangeRefusedError:  # nobody named, or "everyone" / "us"
+            plan = await self._todo.prepare(business, {**todo, "about": "Family"})
         return self._todo.spec.name, OwnerChangePlan(
             summary=f"Also remind you to RSVP by {day:%a %b} {day.day}?",
             arguments=plan.arguments,
