@@ -564,7 +564,7 @@ class OwnerAssistant:
                 if is_yes(text) or is_no(text):
                     return cancelled
                 cancelled += "\n\n"
-        elif is_yes(text):
+        elif is_yes(text) and not _just_asked(history):
             return NOTHING_PENDING_REPLY
         if self._ceilings is not None and await self._ceilings.is_reached(
             business_id, UsageKind.REVIEW_TOKENS, now=now
@@ -780,3 +780,9 @@ class OwnerAssistant:
             business, next_change, offered[1], "", command.conversation_ref, keyed=True
         )
         return f"{done}\n\n{proposal}"
+
+
+def _just_asked(history: tuple[tuple[str, str], ...]) -> bool:
+    """Whether the last reply asked a question, so a bare YES answers it (nothing is applied)."""
+
+    return bool(history) and history[-1][0] == "assistant" and history[-1][1].rstrip().endswith("?")

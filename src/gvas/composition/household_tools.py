@@ -55,6 +55,10 @@ member is texting you. Today and the household's name are in the first message.
   reminder or event up with the tools to get its id and time). If a change
   still needs something the member didn't give (a day or time), ask for just
   that, in one short question.
+- Members may use other names (see `people`, like Cameron for Cam). If a name
+  is unknown or could mean two people, ask one short question (like "Did you
+  mean Cam?"). If your last text asked a question and the member answers Yes
+  or with the right name, carry on with that request as if said in full.
 - Write plain sentences with commas and periods; no dashes.
 - For calendar questions, list each event once with its days (a multi-day
   event as a range, like "Dec 6 through 12: Cam, Working"), and say when
@@ -81,6 +85,9 @@ READ_TOOLS: tuple[OwnerAssistantTool, ...] = (
         "The family calendar (copied from Google) from start_day for `days` days (1-31).",
         {"start_day": {"type": "string", "description": "YYYY-MM-DD"},
          "days": {"type": "integer"}},
+    ),
+    OwnerAssistantTool(
+        "people", "Household members with the other names texts may use for them."
     ),
     OwnerAssistantTool("reminders", "Mom Bot's active reminders, soonest first."),
     OwnerAssistantTool("chores", "Chores on the stickies today, with ids and whether done."),
@@ -150,6 +157,11 @@ class MomBotReadTools:
         zone = await self._reminders.zone(household)
         if name == "calendar":
             return await self._read_calendar(household, zone, args)
+        if name == "people":
+            return [
+                {"name": member, "also_called": aliases}
+                for member, aliases in await self._reminders.people(household)
+            ]
         if name == "reminders":
             return [
                 {"id": str(item.id), "what": item.title, "about": item.member,
@@ -412,6 +424,46 @@ class AddChore(_Change):
         return f'Added the chore "{arguments["what"]}".'
 
 
+class AddAlias(_Change):
+    spec = OwnerAssistantTool(
+        "change_add_alias",
+        'Propose another name texts may use for a member (like "Call Emily babe").',
+        {"about": {**_WHO, "type": "string"}, "alias": {"type": "string"}},
+    )  # fmt: skip
+
+    async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
+        household, _ = await self.household(business)
+        alias = " ".join(str(args.get("alias") or "").replace(",", " ").split())
+        if not alias or len(alias) > 40:
+            raise OwnerChangeRefusedError("Say the other name in a word or two.")
+        try:
+            member = await self._reminders.member_id(household, args.get("about"))
+        except ReminderError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+        if member is None:
+            raise OwnerChangeRefusedError("Say who goes by that name (like Emily).")
+        try:
+            await self._reminders.member_id(household, alias)
+        except ReminderError:
+            pass
+        else:
+            raise OwnerChangeRefusedError(f"{alias} already means someone in the household.")
+        return OwnerChangePlan(
+            summary=f'Let texts call {args.get("about")} "{alias}" too?',
+            arguments={"alias": alias, "member": str(member)},
+        )
+
+    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+        household, _ = await self.household(business)
+        try:
+            await self._reminders.add_alias(
+                household, UUID(str(arguments["member"])), str(arguments["alias"])
+            )
+        except ReminderError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+        return f'Done: "{arguments["alias"]}" works as a name now.'
+
+
 class DoneChore(_Change):
     spec = OwnerAssistantTool(
         "change_done_chore",
@@ -557,6 +609,7 @@ def mom_bot_change_tools(
     return (
         AddReminder(reminders),
         AddChore(reminders, chores),
+        AddAlias(reminders),
         DoneChore(reminders, chores),
         LogDone(reminders),
         CancelReminder(reminders),

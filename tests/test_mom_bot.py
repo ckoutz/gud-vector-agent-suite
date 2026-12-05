@@ -9,6 +9,7 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from gvas.application.owner_assistant import _just_asked
 from gvas.composition.household_tools import (
     AddEvent,
     HouseholdAwareAnswering,
@@ -50,7 +51,7 @@ from gvas.scheduling.household.records import (
     HouseholdReminderRecord,
     HouseholdReminderSendRecord,
 )
-from gvas.scheduling.household.reminders import HouseholdReminders
+from gvas.scheduling.household.reminders import HouseholdReminders, ReminderError, fold_name
 from scheduling_fixtures import Clock, seed_business
 
 LA = ZoneInfo("America/Los_Angeles")
@@ -303,6 +304,19 @@ async def test_mom_bot_sees_the_last_few_texts_of_its_thread(
                                             correlation_id=f"r{n}"))  # fmt: skip
     reminders = HouseholdReminders(factory, clock=clock)
     cam = await reminders.member_id(household, "Cam")
+    assert cam is not None
+    with pytest.raises(ReminderError):
+        await reminders.member_id(household, "Cameron")
+    assert await reminders.set_aliases(household, cam, ["Cameron", " cameron", "Dad"]) == (
+        "Cameron, Dad"
+    )
+    assert await reminders.member_id(household, "CAMERON") == cam
+    assert await reminders.member_id(household, "dad.") == cam
+    assert await reminders.add_alias(household, cam, "Cam-Cam") == "Cameron, Dad, Cam-Cam"
+    assert await reminders.member_id(household, "cam cam") == cam
+    with pytest.raises(ReminderError):
+        await reminders.add_alias(household, uuid4(), "dad")
+    assert ("Cam", ["Cameron", "Dad", "Cam-Cam"]) in await reminders.people(household)
     trash = await reminders.add(household, title="trash", repeat="weekly", zone=LA,
                                 member_id=cam, due_at=now + timedelta(days=1))  # fmt: skip
     async with factory() as session, session.begin():
@@ -389,3 +403,14 @@ def test_calendar_spans_and_plain_text() -> None:
         'Sure, what day? It\'s Dec 6 to 12 "Working"'
     )
     assert plain_text("about \u2014 an event") == "about, an event"
+
+
+def test_a_bare_yes_answers_a_question_only() -> None:
+    assert _just_asked((("user", "todo for cameron"), ("assistant", "Did you mean Cam?")))
+    assert not _just_asked((("assistant", "Done: added it."),))
+    assert not _just_asked(())
+
+
+def test_names_fold_case_spaces_and_punctuation() -> None:
+    assert fold_name(" Em. ") == fold_name("em") == "em"
+    assert fold_name("Cam-Cam") == fold_name("cam cam")

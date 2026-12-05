@@ -63,6 +63,17 @@ async def _run(arguments: argparse.Namespace) -> None:
             )
             print(f"member {arguments.name}: {member_id}")
             return
+        if arguments.command == "aliases":
+            reminders = HouseholdReminders(sessions)
+            try:
+                member = await reminders.member_id(household_id, arguments.member)
+                if member is None:
+                    raise ReminderError("Say which member.")
+                saved = await reminders.set_aliases(household_id, member, arguments.names)
+            except ReminderError as error:
+                raise SystemExit(str(error)) from error
+            print(f"{arguments.member} is also: {saved or '(no other names)'}")
+            return
         if arguments.command == "consent":
             reminders = HouseholdReminders(sessions)
             try:
@@ -144,6 +155,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     revoke = commands.add_parser("revoke")
     revoke.add_argument("--household", required=True)
     revoke.add_argument("--link", required=True)
+    aliases = commands.add_parser("aliases", help="replace a member's other names")
+    aliases.add_argument("--household", required=True)
+    aliases.add_argument("--member", required=True)
+    aliases.add_argument("names", nargs="*")
     consent = commands.add_parser("consent")
     consent.add_argument("--household", required=True)
     consent.add_argument("--member", required=True)

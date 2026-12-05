@@ -27,6 +27,8 @@ class HouseholdMemberRecord(Base):
     ring_rank: Mapped[int] = mapped_column(Integer, nullable=False)
     #: Whether "Working ..." all-day events are work blocks for this member.
     work_blocks: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    #: Other names texts may use for this member, comma separated (e.g. "Cameron").
+    aliases: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
 
 
 class HouseholdDisplayLinkRecord(Base):
