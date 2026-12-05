@@ -105,3 +105,26 @@ The worker runs `sweep()` every minute.
 - A date's hours set by text can only narrow the weekly hours on the engine, not
   widen them as Calendly date overrides can. `ScheduleBlockPort.serves` is
   synchronous, so it follows the fallback calendar's answer.
+
+## Outside calendars (V1c, in progress)
+
+- `scheduling_external_links` connects a resource to an outside calendar.
+  `scheduling_external_busy` is a times-only mirror of that calendar's busy blocks
+  (never titles). Busy blocks hide slots like time off.
+- A read link whose last good sync is older than 15 minutes (`STALE_AFTER`)
+  stops every offer for that resource (FS-25). A revoked grant marks the link
+  `reconnect` (FS-26 prompt), and offers stay stopped until the owner reconnects.
+- `sync_busy` replaces the mirror from an `ExternalCalendarPort`.
+  `GoogleBusyCalendar` implements it with Google's freeBusy API. A 401 or 403
+  means reconnect; other errors retry.
+- `push_events` sends confirmed events to the link's dedicated calendar
+  (`write_calendar_id`) once per event version, and removes them once they're
+  cancelled. `GoogleVisitWriter` derives the Google event id from ours, so a
+  retry updates the same entry instead of making a second one.
+- Refresh tokens are sealed with AES-GCM (`CalendarTokenCipher`, key in
+  `GVAS_CALENDAR_TOKEN_KEY`), bound to the link id. `GoogleAccessTokens` exchanges
+  a refresh token for an access token, and `invalid_grant` means reconnect.
+- Still to build: the OAuth connect/reconnect screen (V1d owner tools), the
+  worker job (5-minute polling plus push after each change), and Google watch
+  channels with renewal. All of it needs a Google Cloud OAuth client before it
+  can run against a real account.
