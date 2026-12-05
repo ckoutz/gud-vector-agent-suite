@@ -160,7 +160,7 @@ class HouseholdFlights:
                 if not self._afford(now):
                     return flight, cached[1] if cached else None
                 rows = await self._fetch(flight.icao24)
-                if rows and _sign(rows[0]) == flight.callsign:
+                if rows and _sign(rows[0]) in ("", flight.callsign):  # a blank callsign is still it
                     found = position(rows[0])
                 elif rows:  # the plane flies another callsign now: look for Cam's again
                     flight = Flight(flight.callsign, flight.day, None)
