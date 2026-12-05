@@ -81,6 +81,7 @@ from gvas.infrastructure.demo import (
     NoAttachments,
 )
 from gvas.infrastructure.google_connect import GoogleCalendarConnect
+from gvas.infrastructure.household_google import HouseholdGoogleConnect
 from gvas.infrastructure.object_storage import R2ObjectStorage
 from gvas.infrastructure.openai_checklist_evidence import OpenAIChecklistEvidenceAnnotator
 from gvas.infrastructure.openai_contradiction_guard import OpenAIContradictionGuard
@@ -146,6 +147,7 @@ from gvas.infrastructure.usage_ledger import SqlUsageLedger
 from gvas.infrastructure.visit_links import VisitLinkService
 from gvas.interfaces.http.app import create_app
 from gvas.interfaces.http.google_calendar import create_google_notify_router
+from gvas.interfaces.http.household import create_household_google_router
 from gvas.interfaces.http.owner import create_owner_router
 from gvas.interfaces.http.portal import create_portal_router
 from gvas.interfaces.http.public import PerIpRateLimiter, create_public_router
@@ -763,6 +765,12 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
     if resolved.google.is_configured and resolved.google.notify_url:
         routers.append(
             create_google_notify_router(session_factory, resolved.google.oauth_client_secret)
+        )
+    if resolved.google.is_configured and resolved.google.household_redirect_uri:
+        routers.append(
+            create_household_google_router(
+                HouseholdGoogleConnect(resolved.google, client, session_factory)
+            )
         )
     routers.append(
         create_public_router(

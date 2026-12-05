@@ -1,0 +1,85 @@
+"""Set up a household for the counter display.
+
+    gvas-household-setup create --name "Cam & Emily"           # prints the id
+    gvas-household-setup member --household <uuid> --name Cam --color "#1d6b8f" \
+        --work-blocks --ring-rank 2
+    gvas-household-setup member --household <uuid> --name Family --group --ring-rank 0
+    gvas-household-setup connect-url --household <uuid>        # family account signs in
+
+Members are named exactly like the family account's Google calendars; the
+sign-in finds each calendar by that name. Vacation rings nest outer to
+inner by --ring-rank (lowest outermost); work rings sit inside them.
+"""
+
+import argparse
+import asyncio
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+from gvas.config import GoogleCalendarSettings, Settings
+from gvas.domain.owner import CalendarConnectError
+from gvas.infrastructure.db import create_engine, create_session_factory
+from gvas.infrastructure.household_google import household_connect_url
+from gvas.infrastructure.models import Business
+from gvas.scheduling.household.calendar import HouseholdCalendar
+
+
+async def _run(arguments: argparse.Namespace) -> None:
+    engine = create_engine(Settings().database_url)
+    try:
+        sessions = create_session_factory(engine)
+        if arguments.command == "create":
+            now = datetime.now(UTC)
+            household_id = uuid4()
+            async with sessions() as session, session.begin():
+                session.add(
+                    Business(
+                        id=household_id, slug=f"household-{household_id.hex[:12]}",
+                        name=arguments.name, created_at=now, updated_at=now,
+                    )
+                )  # fmt: skip
+            print(f"household {household_id}")
+            return
+        household_id = UUID(arguments.household)
+        if arguments.command == "member":
+            member_id = await HouseholdCalendar(sessions).add_member(
+                household_id,
+                name=arguments.name,
+                time_zone=arguments.time_zone,
+                color=arguments.color,
+                is_group=arguments.group,
+                ring_rank=arguments.ring_rank,
+                work_blocks=arguments.work_blocks,
+            )
+            print(f"member {arguments.name}: {member_id}")
+            return
+        try:
+            print(await household_connect_url(GoogleCalendarSettings(), sessions, household_id))
+        except CalendarConnectError as refused:
+            raise SystemExit(str(refused)) from refused
+    finally:
+        await engine.dispose()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    create = commands.add_parser("create")
+    create.add_argument("--name", required=True)
+    member = commands.add_parser("member")
+    member.add_argument("--household", required=True)
+    member.add_argument("--name", required=True)
+    member.add_argument("--time-zone", default="America/Los_Angeles")
+    member.add_argument("--color")
+    member.add_argument("--group", action="store_true")
+    member.add_argument("--work-blocks", action="store_true")
+    member.add_argument("--ring-rank", type=int)
+    connect = commands.add_parser("connect-url")
+    connect.add_argument("--household", required=True)
+    asyncio.run(_run(parser.parse_args(argv)))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

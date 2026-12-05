@@ -1,11 +1,12 @@
 """Keeping an outside calendar's busy times mirrored (times only, never
-titles). The provider is behind ``ExternalCalendarPort``; a revoked or
+titles), and, for links that ask for it, a read-only copy of its events for
+display. The provider is behind ``ExternalCalendarPort``; a revoked or
 expired grant marks the link ``reconnect`` so the owner is asked to
 reconnect, and offers stop until then (the stale rule in the engine)."""
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Protocol
 from uuid import UUID, uuid4
 
@@ -16,11 +17,16 @@ from gvas.scheduling.core.model import EventStatus
 from gvas.scheduling.core.records import (
     SchedulingEventRecord,
     SchedulingExternalBusyRecord,
+    SchedulingExternalEventRecord,
     SchedulingExternalLinkRecord,
     SchedulingExternalPushRecord,
 )
 
 SYNC_AHEAD = timedelta(days=60)
+#: The display copy reaches back a month (last month's view) and ahead 13.
+EVENTS_BEHIND = timedelta(days=31)
+EVENTS_AHEAD = timedelta(days=400)
+TITLE_LENGTH = 255
 ACTIVE = "active"
 RECONNECT = "reconnect"
 
@@ -40,6 +46,39 @@ class ExternalCalendarPort(Protocol):
     async def busy(
         self, credentials_ref: str, start: datetime, end: datetime
     ) -> Sequence[BusyBlock]: ...
+
+
+@dataclass(frozen=True)
+class ExternalEvent:
+    """One outside event (one repeat of a repeating one). All-day events
+    carry dates, end exclusive; timed events carry instants."""
+
+    external_id: str
+    title: str
+    all_day: bool
+    starts_on: date | None = None
+    ends_on: date | None = None
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+
+    @property
+    def valid(self) -> bool:
+        if self.all_day:
+            return (
+                self.starts_on is not None and self.ends_on is not None
+                and self.starts_on < self.ends_on
+            )  # fmt: skip
+        return (
+            self.starts_at is not None
+            and self.ends_at is not None
+            and (self.starts_at < self.ends_at)
+        )
+
+
+class ExternalEventsPort(Protocol):
+    async def events(
+        self, credentials_ref: str, calendar_id: str, start: datetime, end: datetime
+    ) -> Sequence[ExternalEvent]: ...
 
 
 class ExternalEventWriterPort(Protocol):
@@ -169,6 +208,86 @@ async def sync_busy(
                 )
         link.last_sync_at = now
     return True
+
+
+async def sync_events(
+    session_factory: async_sessionmaker[AsyncSession],
+    link_id: UUID,
+    provider: ExternalEventsPort,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> bool:
+    """Replace the link's display copy with the provider's current events.
+    False when the link needs reconnecting (or is gone)."""
+
+    now = clock()
+    async with session_factory() as session:
+        link = await session.get(SchedulingExternalLinkRecord, link_id)
+        if (
+            link is None
+            or link.status != ACTIVE
+            or not link.read_events
+            or not link.credentials_ref
+            or not link.read_calendar_id
+        ):
+            return False
+        credentials, calendar_id = link.credentials_ref, link.read_calendar_id
+    try:
+        events = await provider.events(
+            credentials, calendar_id, now - EVENTS_BEHIND, now + EVENTS_AHEAD
+        )
+    except ExternalAccessRevokedError:
+        async with session_factory() as session, session.begin():
+            link = await session.get(SchedulingExternalLinkRecord, link_id)
+            # A reconnect may have pointed the link elsewhere meanwhile.
+            if link is not None and link.read_calendar_id == calendar_id:
+                link.status = RECONNECT
+        return False
+    async with session_factory() as session, session.begin():
+        link = await session.get(SchedulingExternalLinkRecord, link_id, with_for_update=True)
+        if link is None:
+            return False
+        if link.read_calendar_id != calendar_id:
+            return True
+        await session.execute(
+            delete(SchedulingExternalEventRecord).where(
+                SchedulingExternalEventRecord.link_id == link_id
+            )
+        )
+        for item in events:
+            if not item.valid:
+                continue
+            session.add(
+                SchedulingExternalEventRecord(
+                    id=uuid4(), link_id=link_id, external_id=item.external_id[:1024],
+                    title=item.title[:TITLE_LENGTH], all_day=item.all_day,
+                    starts_on=item.starts_on if item.all_day else None,
+                    ends_on=item.ends_on if item.all_day else None,
+                    starts_at=None if item.all_day else item.starts_at,
+                    ends_at=None if item.all_day else item.ends_at,
+                )
+            )  # fmt: skip
+        link.last_sync_at = now
+    return True
+
+
+async def event_links_due(
+    session_factory: async_sessionmaker[AsyncSession],
+    every: timedelta,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> list[UUID]:
+    """Active display-copy links not copied within ``every``."""
+
+    now = clock()
+    async with session_factory() as session:
+        rows = await session.scalars(
+            select(SchedulingExternalLinkRecord).where(
+                SchedulingExternalLinkRecord.status == ACTIVE,
+                SchedulingExternalLinkRecord.read_events,
+            )
+        )
+        return [
+            row.id for row in rows if row.last_sync_at is None or now - row.last_sync_at >= every
+        ]
 
 
 async def links_due(

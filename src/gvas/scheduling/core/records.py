@@ -319,6 +319,11 @@ class SchedulingExternalLinkRecord(Base):
     provider: Mapped[str] = mapped_column(String(16), nullable=False)
     read_busy: Mapped[bool] = mapped_column(Boolean, nullable=False)
     write_events: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    #: Copy the outside calendar's events (titles and dates) for read-only
+    #: display; never used for offering times.
+    read_events: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: The outside calendar events are copied from.
+    read_calendar_id: Mapped[str | None] = mapped_column(String(255))
     credentials_ref: Mapped[str | None] = mapped_column(String(255))
     #: The dedicated outside calendar confirmed events are written to.
     write_calendar_id: Mapped[str | None] = mapped_column(String(255))
@@ -348,6 +353,26 @@ class SchedulingExternalBusyRecord(Base):
     external_id: Mapped[str] = mapped_column(String(255), nullable=False)
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class SchedulingExternalEventRecord(Base):
+    """A read-only copy of one outside event (one row per repeat), for
+    display only. All-day events keep their dates, end exclusive; timed
+    events keep their instants. The engine never books against these."""
+
+    __tablename__ = "scheduling_external_events"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    link_id: Mapped[UUID] = mapped_column(
+        ForeignKey("scheduling_external_links.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    external_id: Mapped[str] = mapped_column(String(1024), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    all_day: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    starts_on: Mapped[date | None] = mapped_column(Date)
+    ends_on: Mapped[date | None] = mapped_column(Date)
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SchedulingExternalPushRecord(Base):
