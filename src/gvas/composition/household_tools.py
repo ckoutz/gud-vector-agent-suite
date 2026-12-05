@@ -12,9 +12,10 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.application.owner_assistant import business_zone
-from gvas.domain.identifiers import JsonValue
+from gvas.domain.identifiers import BusinessId, JsonValue
 from gvas.domain.owner_assistant import (
     OWNER_ASSISTANT_REPLY_MAX_CHARS,
+    OwnerAnswering,
     OwnerAssistantTool,
     OwnerChangePlan,
     OwnerChangeRefusedError,
@@ -282,3 +283,29 @@ def mom_bot_change_tools(
 ) -> tuple[OwnerChangeTool, ...]:
     reminders = HouseholdReminders(sessions, clock=now)
     return (AddReminder(reminders), LogDone(reminders), CancelReminder(reminders))
+
+
+class HouseholdAwareAnswering:
+    """Sends a household's messages to Mom Bot and every other business's to Gus."""
+
+    def __init__(
+        self,
+        owner: OwnerAnswering,
+        mom_bot: OwnerAnswering,
+        sessions: async_sessionmaker[AsyncSession],
+    ) -> None:
+        self._owner = owner
+        self._mom_bot = mom_bot
+        self._calendar = HouseholdCalendar(sessions)
+
+    async def answer(
+        self,
+        business_id: BusinessId,
+        text: str,
+        history: tuple[tuple[str, str], ...] = (),
+        *,
+        conversation_ref: str = "",
+    ) -> str:
+        household = bool(await self._calendar.members(UUID(str(business_id))))
+        assistant = self._mom_bot if household else self._owner
+        return await assistant.answer(business_id, text, history, conversation_ref=conversation_ref)

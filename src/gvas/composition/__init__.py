@@ -62,6 +62,13 @@ from gvas.application.workflow_conflicts import WorkflowConflictHandler
 from gvas.composition.dispatcher import OutboxCommandDispatcher, OutboxWorker
 from gvas.composition.failure_notices import NotifyExhaustedCommandService
 from gvas.composition.field_note_workflow import FieldNoteWorkflowHandler
+from gvas.composition.household_tools import (
+    MOM_BOT_PROMPT,
+    HouseholdAwareAnswering,
+    MomBotReadTools,
+    mom_bot_change_tools,
+)
+from gvas.composition.household_tools import READ_TOOLS as MOM_BOT_READ_TOOLS
 from gvas.composition.intents import DeterministicIntentResolver
 from gvas.composition.owner_change_tools import (
     calendar_change_tools,
@@ -84,6 +91,7 @@ from gvas.config import IntakeSettings, Settings
 from gvas.domain.completeness import CompletenessReviewPort
 from gvas.domain.identifiers import BusinessId
 from gvas.domain.owner_assistant import (
+    OwnerAnswering,
     OwnerAssistantAlertPort,
     OwnerAssistantPort,
     OwnerChangeTool,
@@ -375,6 +383,20 @@ def build_application(
         if ports.owner_assistant is not None
         else None
     )
+    answering: OwnerAnswering | None = owner_assistant
+    if owner_assistant is not None and ports.owner_assistant is not None:
+        mom_bot = OwnerAssistant(
+            unit_of_work_factory,
+            ports.owner_assistant,
+            MomBotReadTools(sessions, now=now),
+            ceilings=ceiling_guard,
+            alerts=ports.owner_assistant_alerts,
+            changes=mom_bot_change_tools(sessions, now=now),
+            read_tools=MOM_BOT_READ_TOOLS,
+            system_prompt=MOM_BOT_PROMPT,
+            now=now,
+        )
+        answering = HouseholdAwareAnswering(owner_assistant, mom_bot, sessions)
     router = WorkflowRouter(
         [
             quote_handler,
@@ -382,7 +404,7 @@ def build_application(
             calendar_block_handler,
             field_note_handler,
             WorkflowConflictHandler(),
-            UnmatchedMessageHandler(owner_assistant),
+            UnmatchedMessageHandler(answering),
             *(ChannelUnsupportedMessageHandler(policy) for policy in ports.channel_policies),
         ]
     )
