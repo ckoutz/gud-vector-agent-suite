@@ -28,6 +28,7 @@ from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import Chore, HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import DisplayEventError, HouseholdDisplayEvents
+from gvas.scheduling.household.groceries import Grocery, GroceryError, HouseholdGroceries
 from gvas.scheduling.household.pictures import Card, HouseholdPictures, PictureError
 from gvas.scheduling.household.routines import ChoreDay, HouseholdChoreRules
 from gvas.scheduling.household.screen import (
@@ -314,6 +315,20 @@ class TimerOut(BaseModel):
         )
 
 
+class GroceryOut(BaseModel):
+    id: str
+    text: str
+    done_at: datetime | None
+
+    @classmethod
+    def of(cls, item: Grocery) -> "GroceryOut":
+        return cls(id=str(item.id), text=item.text, done_at=item.done_at)
+
+
+class GroceryIn(BaseModel):
+    text: str = Field(max_length=200)
+
+
 class TimerIn(BaseModel):
     label: str = Field(default="", max_length=60)
     seconds: int
@@ -338,6 +353,8 @@ class DisplayOut(BaseModel):
     layout: BoardLayout = BoardLayout()
     #: Kitchen timers counting down or ringing, soonest first.
     timers: list[TimerOut] = []
+    #: The shared grocery list: open lines, then today's checked ones.
+    groceries: list[GroceryOut] = []
 
 
 def create_household_display_router(
@@ -355,6 +372,7 @@ def create_household_display_router(
     pictures: HouseholdPictures | None = None,
     screen: HouseholdScreen | None = None,
     timers: HouseholdTimers | None = None,
+    groceries: HouseholdGroceries | None = None,
     changes_per_hour: int = 120,
     editable_members: frozenset[str] = frozenset(),
     monotonic: Callable[[], float] = time.monotonic,
@@ -476,6 +494,9 @@ def create_household_display_router(
             screen=await screen.values(link_id) if screen else ScreenValues(),
             layout=await screen.layout(household) if screen else BoardLayout(),
             timers=[TimerOut.of(t) for t in await timers.running(household)] if timers else [],
+            groceries=[GroceryOut.of(g) for g in await groceries.items(household)]
+            if groceries
+            else [],
         )
 
     adds: dict[UUID, deque[float]] = {}
@@ -512,6 +533,60 @@ def create_household_display_router(
             id=str(chore_id), member_id=str(body.member_id), text=text, done_at=None,
             added_here=True, due_on=body.due_on,
         )  # fmt: skip
+
+    grocery_adds: dict[UUID, deque[float]] = {}
+
+    def grocery_list() -> HouseholdGroceries:
+        if groceries is None:
+            raise HTTPException(404, "The grocery list isn't set up.", headers=_NO_STORE)
+        return groceries
+
+    @router.post(path + "/groceries", response_model=list[GroceryOut], status_code=201)
+    async def add_grocery(
+        body: GroceryIn, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> list[GroceryOut]:
+        """The screen adds a line (or "milk, eggs"); lines already on the list are skipped."""
+
+        response.headers.update(_NO_STORE)
+        household, label = await opened(authorization)
+        items = grocery_list()
+        now = monotonic()
+        recent = grocery_adds.setdefault(household, deque())
+        while recent and now - recent[0] > 3600:
+            recent.popleft()
+        if len(recent) >= adds_per_hour * 2:
+            raise HTTPException(429, "That's a lot of adds; try again later.", headers=_NO_STORE)
+        recent.append(now)
+        try:
+            added = await items.add(household, body.text.split(","), by=label)
+        except GroceryError as error:
+            recent.remove(now)
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        return [GroceryOut.of(g) for g in added]
+
+    @router.post(path + "/groceries/clear", status_code=204)
+    async def clear_groceries(
+        response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> None:
+        """Takes the checked lines off the list."""
+
+        response.headers.update(_NO_STORE)
+        household, _ = await opened(authorization)
+        await grocery_list().clear_checked(household)
+
+    @router.post(path + "/groceries/{item_id}", response_model=GroceryOut)
+    async def tick_grocery(
+        item_id: UUID, body: ChoreTick, response: Response,
+        authorization: Annotated[str, Header()] = "",
+    ) -> GroceryOut:  # fmt: skip
+        """Checks a line off, or back on."""
+
+        response.headers.update(_NO_STORE)
+        household, _ = await opened(authorization)
+        item = await grocery_list().tick(household, item_id, done=body.done)
+        if item is None:
+            raise HTTPException(404, "That's not on the list.", headers=_NO_STORE)
+        return GroceryOut.of(item)
 
     timer_starts: dict[UUID, deque[float]] = {}
 

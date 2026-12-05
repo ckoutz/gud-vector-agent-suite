@@ -175,6 +175,7 @@ from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import HouseholdDisplayEvents
+from gvas.scheduling.household.groceries import HouseholdGroceries
 from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.routines import HouseholdChoreRules
 from gvas.scheduling.household.screen import HouseholdScreen
@@ -907,6 +908,7 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
             pictures=household_pictures(resolved, client, session_factory),
             screen=HouseholdScreen(session_factory),
             timers=HouseholdTimers(session_factory),
+            groceries=HouseholdGroceries(session_factory),
             editable_members=HouseholdScreenSettings().editable,
         )
     )
