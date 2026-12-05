@@ -133,6 +133,16 @@ async def test_texted_yes_and_number_from_the_members_own_phone(
     again = await approvals.request(business_id, ids["Cam"], "Test", source="text")
     said = await approvals.decide_by_text(business_id, CAM_PHONE, f"YES {again.number}.")
     assert said == "Approved: Test."
+    first = await approvals.request(business_id, ids["Cam"], "First", source="text")
+    second = await approvals.request(business_id, ids["Cam"], "Second", source="text")
+    others = {first.number, second.number}
+    stray = next(n for n in range(10, 100) if n not in others)
+    said = await approvals.decide_by_text(business_id, CAM_PHONE, f"YES {stray}")
+    assert said == "No waiting request has that number; nothing was approved."
+    if first.number != second.number:
+        said = await approvals.decide_by_text(business_id, CAM_PHONE, f"NO {first.number}")
+        assert said == "Denied: First."
+        assert await approvals.outcome(business_id, second.id) == "pending"
     assert await approvals.member_by_phone(business_id, CAM_PHONE) == ids["Cam"]
 
 

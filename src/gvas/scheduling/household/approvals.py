@@ -362,24 +362,33 @@ class HouseholdApprovals:
             )
             if member_id is None:
                 return None
-            row = await session.scalar(
-                select(HouseholdApprovalRecord)
-                .where(
-                    HouseholdApprovalRecord.business_id == business_id,
-                    HouseholdApprovalRecord.member_id == member_id,
-                    HouseholdApprovalRecord.decided_at.is_(None),
-                    HouseholdApprovalRecord.expires_at > self._clock(),
+            waiting = list(
+                await session.scalars(
+                    select(HouseholdApprovalRecord)
+                    .where(
+                        HouseholdApprovalRecord.business_id == business_id,
+                        HouseholdApprovalRecord.member_id == member_id,
+                        HouseholdApprovalRecord.decided_at.is_(None),
+                        HouseholdApprovalRecord.expires_at > self._clock(),
+                    )
+                    .order_by(HouseholdApprovalRecord.created_at.desc())
+                    .with_for_update()
                 )
-                .order_by(HouseholdApprovalRecord.created_at.desc())
-                .limit(1)
-                .with_for_update()
             )
-            if row is None:
+            if not waiting:
                 return None
-            outcome = self._settle(row, number if said.group(1).lower() == "yes" else None, "text")
+            yes = said.group(1).lower() == "yes"
+            # The number picks the request; a wrong one denies only when a
+            # single request is waiting, so it can't settle another one.
+            row = next((r for r in waiting if r.number == number), None)
+            if row is None:
+                if len(waiting) > 1:
+                    return "No waiting request has that number; nothing was approved."
+                row = waiting[0]
+            outcome = self._settle(row, number if yes else None, "text")
             if outcome == "approved":
                 return f"Approved: {row.what}."
-            if said.group(1).lower() == "yes":
+            if yes:
                 return "That number didn't match, so it was denied."
             return f"Denied: {row.what}."
 
