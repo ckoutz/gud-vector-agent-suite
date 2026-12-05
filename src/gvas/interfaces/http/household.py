@@ -190,6 +190,8 @@ class NewEventOut(BaseModel):
 class ChoreIn(BaseModel):
     member_id: UUID
     text: str
+    #: A to-do due that day shows under Due soon.
+    due_on: date | None = None
 
 
 class RoutineOut(BaseModel):
@@ -464,14 +466,21 @@ def create_household_display_router(
             raise HTTPException(429, "That's a lot of adds; try again later.", headers=_NO_STORE)
         recent.append(now)  # held before the save, so overlapping adds can't pass the cap
         text = " ".join(body.text.split())
+        today = clock().astimezone(ZoneInfo(await calendar.time_zone(household))).date()
         try:
-            chore_id = await chores.add(household, text, member_id=body.member_id, added_by=label)
+            if body.due_on and not today - timedelta(days=1) <= body.due_on <= today + timedelta(
+                days=366
+            ):
+                raise ValueError("Pick a due day within the next year.")
+            chore_id = await chores.add(
+                household, text, member_id=body.member_id, added_by=label, due_on=body.due_on
+            )
         except ValueError as error:
             recent.remove(now)
             raise HTTPException(422, str(error), headers=_NO_STORE) from error
         return ChoreOut(
             id=str(chore_id), member_id=str(body.member_id), text=text, done_at=None,
-            added_here=True,
+            added_here=True, due_on=body.due_on,
         )  # fmt: skip
 
     event_adds: dict[UUID, deque[float]] = {}
