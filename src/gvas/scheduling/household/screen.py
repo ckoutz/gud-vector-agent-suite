@@ -189,7 +189,7 @@ class HouseholdScreen:
 
     async def add_tag(
         self, business_id: UUID, *, name: str, trigger: str, member_id: UUID | None,
-        color: str, away: bool, link_id: UUID, by: str,
+        color: str, away: bool, link_id: UUID, by: str, enabled: bool = True,
     ) -> StatusTag:  # fmt: skip
         tags = await self.tags(business_id)
         if len(tags) >= MAX_TAGS:
@@ -201,7 +201,7 @@ class HouseholdScreen:
             whose = await self._check_member(session, business_id, member_id)
             row = HouseholdStatusTagRecord(
                 id=uuid4(), business_id=business_id, name=name, trigger=trigger,
-                member_id=member_id, color=color, enabled=True, away=away,
+                member_id=member_id, color=color, enabled=enabled, away=away,
                 position=max((t.position for t in tags), default=-1) + 1,
                 updated_at=self._clock(),
             )  # fmt: skip

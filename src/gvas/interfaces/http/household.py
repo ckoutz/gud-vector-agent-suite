@@ -633,6 +633,7 @@ def create_household_display_router(
             await settings_allowed(household).add_tag(
                 household, name=body.name, trigger=body.trigger, member_id=body.member_id,
                 color=body.color, away=body.away, link_id=link_id, by=label,
+                enabled=body.enabled,
             )  # fmt: skip
         except ScreenError as error:
             raise refused(error) from error
