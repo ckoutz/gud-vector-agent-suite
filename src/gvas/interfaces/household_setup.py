@@ -77,9 +77,7 @@ async def _run(arguments: argparse.Namespace) -> None:
                 return
             if not arguments.phone or not arguments.source:
                 raise SystemExit("--phone and --source are needed to record a yes")
-            await reminders.consent(
-                household_id, member_id, arguments.phone, source=arguments.source
-            )
+            await reminders.consent(household_id, texted, arguments.phone, source=arguments.source)
             print(f"Mom Bot may text {arguments.member} at {arguments.phone}")
             return
         links = HouseholdDisplayLinks(sessions)
