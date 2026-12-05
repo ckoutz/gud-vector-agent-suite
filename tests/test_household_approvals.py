@@ -30,6 +30,18 @@ LA = ZoneInfo("America/Los_Angeles")
 APPLE = "https://web.push.apple.com/QAbc"
 
 
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+P256DH = _b64(
+    ec.generate_private_key(ec.SECP256R1())
+    .public_key()
+    .public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+)
+AUTH = _b64(b"0123456789abcdef")
+
+
 class Pusher:
     def __init__(self, result: bool | None = True) -> None:
         self.result = result
@@ -58,7 +70,9 @@ async def test_phone_approves_only_with_the_matching_number(
     assert phone is not None and phone.member_id == ids["Cam"]
     with pytest.raises(ApprovalError):
         await approvals.subscribe(phone, PushSubscription("https://evil.example/x", "k", "a"))
-    await approvals.subscribe(phone, PushSubscription(APPLE, "k", "a"))
+    with pytest.raises(ApprovalError, match="keys"):
+        await approvals.subscribe(phone, PushSubscription(APPLE, "k", "a"))
+    await approvals.subscribe(phone, PushSubscription(APPLE, P256DH, AUTH))
 
     asked = await approvals.request(business_id, ids["Cam"], "Read Cam's bills", source="text")
     assert asked.number == 47 and asked.pushed
@@ -142,11 +156,15 @@ async def test_push_is_encrypted_to_the_phone_and_signed() -> None:
         subscription = PushSubscription(APPLE, b64(raw), b64(auth))
         assert await pusher.push(subscription, {"title": "Oma needs your OK", "body": "Test"})
         assert await pusher.push(subscription, {"title": "x", "body": "y"}) is False
+        broken = PushSubscription(APPLE, "k", "a")
+        assert await pusher.push(broken, {"title": "x", "body": "y"}) is False
+        assert len(seen) == 2
     request = seen[0]
     assert request.headers["Content-Encoding"] == "aes128gcm"
     assert request.headers["Authorization"].startswith("vapid t=")
     assert f"k={public}" in request.headers["Authorization"]
-    body = http_ece.decrypt(request.content, private_key=receiver, auth_secret=auth,
+    body = http_ece.decrypt(  # type: ignore[no-untyped-call]
+        request.content, private_key=receiver, auth_secret=auth,
                             version="aes128gcm")  # fmt: skip
     assert json.loads(body) == {"title": "Oma needs your OK", "body": "Test"}
 
@@ -193,7 +211,7 @@ async def test_approval_routes_answer_only_the_paired_phone(
         assert bad.status_code == 422
         ok = await api.post(
             "/v1/household/approve/subscription", headers=key,
-            json={"endpoint": APPLE, "keys": {"p256dh": "k", "auth": "a"}},
+            json={"endpoint": APPLE, "keys": {"p256dh": P256DH, "auth": AUTH}},
         )  # fmt: skip
         assert ok.status_code == 204
         assert (

@@ -8,6 +8,7 @@ without push can text "YES 47" (or "NO 47") from the member's own number
 instead. A request lasts five minutes. The push says only what is asked,
 never the private thing itself."""
 
+import base64
 import re
 import secrets
 from collections.abc import Callable
@@ -17,6 +18,7 @@ from typing import Protocol
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
+from cryptography.hazmat.primitives.asymmetric import ec
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -108,6 +110,18 @@ def push_endpoint_allowed(endpoint: str) -> bool:
     )
 
 
+def push_keys_valid(subscription: PushSubscription) -> bool:
+    """The phone's P-256 key (65-byte point) and 16-byte auth secret, base64url."""
+
+    try:
+        raw = base64.urlsafe_b64decode(subscription.p256dh + "=" * (-len(subscription.p256dh) % 4))
+        auth = base64.urlsafe_b64decode(subscription.auth + "=" * (-len(subscription.auth) % 4))
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), raw)
+    except (ValueError, TypeError):
+        return False
+    return len(raw) == 65 and len(auth) == 16
+
+
 class HouseholdApprovals:
     def __init__(
         self,
@@ -196,6 +210,8 @@ class HouseholdApprovals:
 
         if subscription is not None and not push_endpoint_allowed(subscription.endpoint):
             raise ApprovalError("That isn't a browser push address.")
+        if subscription is not None and not push_keys_valid(subscription):
+            raise ApprovalError("Those aren't a browser's push keys.")
         async with self._sessions() as session, session.begin():
             row = await session.get(HouseholdApprovalDeviceRecord, device.id, with_for_update=True)
             if row is None or row.revoked_at is not None:

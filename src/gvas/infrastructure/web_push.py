@@ -52,14 +52,18 @@ class WebPusher:
 
     async def push(self, subscription: PushSubscription, payload: dict[str, str]) -> bool | None:
         sender = ec.generate_private_key(ec.SECP256R1())
-        body = http_ece.encrypt(
-            json.dumps(payload).encode(),
-            salt=os.urandom(16),
-            private_key=sender,
-            dh=_unb64(subscription.p256dh),
-            auth_secret=_unb64(subscription.auth),
-            version="aes128gcm",
-        )
+        try:
+            body = http_ece.encrypt(
+                json.dumps(payload).encode(),
+                salt=os.urandom(16),
+                private_key=sender,
+                dh=_unb64(subscription.p256dh),
+                auth_secret=_unb64(subscription.auth),
+                version="aes128gcm",
+            )
+        except (ValueError, TypeError, http_ece.ECEException):
+            logger.warning("approval push skipped: the phone's keys are unusable")
+            return False
         parts = urlsplit(subscription.endpoint)
         headers = self._vapid.sign(
             {
