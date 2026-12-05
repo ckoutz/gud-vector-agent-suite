@@ -20,6 +20,7 @@ from gvas.infrastructure.household_google import HouseholdGoogleConnect
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import Chore, HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
+from gvas.scheduling.household.routines import ChoreDay, HouseholdChoreRules
 from gvas.scheduling.household.weather import HouseholdWeather, Weather
 
 _NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
@@ -58,6 +59,24 @@ class ChoreOut(BaseModel):
     def of(cls, chore: Chore) -> "ChoreOut":
         member = str(chore.member_id) if chore.member_id else None
         return cls(id=str(chore.id), member_id=member, text=chore.text, done_at=chore.done_at)
+
+
+class RoutineOut(BaseModel):
+    """Today's recurring chore, for the side column."""
+
+    id: str
+    member_id: str | None
+    text: str
+    note: str
+    done_at: datetime | None
+
+    @classmethod
+    def of(cls, chore: ChoreDay) -> "RoutineOut":
+        member = str(chore.member_id) if chore.member_id else None
+        return cls(
+            id=str(chore.id), member_id=member, text=chore.text, note=chore.note,
+            done_at=chore.done_at,
+        )  # fmt: skip
 
 
 class ChoreTick(BaseModel):
@@ -123,6 +142,7 @@ class DisplayOut(BaseModel):
     events: list[EventOut]
     rings: list[RingOut]
     chores: list[ChoreOut]
+    routines: list[RoutineOut] = []
     synced_at: datetime | None
     stale: bool
     needs_reconnect: bool
@@ -135,6 +155,7 @@ def create_household_display_router(
     chores: HouseholdChores,
     *,
     weather: HouseholdWeather | None = None,
+    routines: HouseholdChoreRules | None = None,
     path: str = "/v1/household/display",
     pair_misses_per_minute: int = 10,
     monotonic: Callable[[], float] = time.monotonic,
@@ -210,6 +231,9 @@ def create_household_display_router(
             chores=[
                 ChoreOut.of(c) for c in await chores.board(household, ZoneInfo(view.time_zone))
             ],
+            routines=[RoutineOut.of(c) for c in await routines.today(household)]
+            if routines
+            else [],
             synced_at=view.synced_at,
             stale=view.stale,
             needs_reconnect=view.needs_reconnect,
@@ -231,6 +255,24 @@ def create_household_display_router(
         if chore is None:
             raise HTTPException(404, "That chore isn't on the board.", headers=_NO_STORE)
         return ChoreOut.of(chore)
+
+    @router.post(path + "/routines/{chore_day_id}", response_model=RoutineOut)
+    async def tick_routine(
+        chore_day_id: UUID,
+        body: ChoreTick,
+        response: Response,
+        authorization: Annotated[str, Header()] = "",
+    ) -> RoutineOut:
+        response.headers.update(_NO_STORE)
+        household, label = await opened(authorization)
+        chore = (
+            await routines.mark(household, chore_day_id, done=body.done, by=label)
+            if routines
+            else None
+        )
+        if chore is None:
+            raise HTTPException(404, "That chore isn't on today's list.", headers=_NO_STORE)
+        return RoutineOut.of(chore)
 
     return router
 
