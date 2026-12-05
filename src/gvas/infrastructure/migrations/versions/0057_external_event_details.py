@@ -1,15 +1,15 @@
 """outside events keep their location and description (the screen's detail card);
 the screen's edits and deletes are logged
 
-Revision ID: 0056_external_event_details
-Revises: 0055_household_screen_settings
+Revision ID: 0057_external_event_details
+Revises: 0056_household_picture_backs
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0056_external_event_details"
-down_revision = "0055_household_screen_settings"
+revision = "0057_external_event_details"
+down_revision = "0056_household_picture_backs"
 branch_labels = None
 depends_on = None
 

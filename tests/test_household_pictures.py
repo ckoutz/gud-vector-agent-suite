@@ -1,5 +1,6 @@
 import io
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -280,3 +281,126 @@ async def test_invites_keep_their_address_and_bars_come_off_on_request(
     other, _ = await _household(postgres_session_factory, clock)
     with pytest.raises(PictureError):
         await pictures.uncover(other, bill)
+
+
+@pytest.mark.asyncio
+async def test_flyers_have_a_front_and_a_back(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
+    business_id, _ = await _household(postgres_session_factory, clock)
+    pictures, store, reader = _service(postgres_session_factory, clock)
+    party = PictureEvent(date(2026, 12, 19), time(14), time(16), "45 Oak Street, Concord")
+
+    # Two pictures in one text: one card, the RSVP date read off the back.
+    reader.next += [
+        PictureReading("invite", "Maya's birthday", event=party),
+        PictureReading("invite", "", event=replace(party, rsvp=date(2026, 12, 14))),
+    ]
+    front, back = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")] * 2)
+    done = await pictures.process(business_id, [front, back], "")
+    assert done.reply == "Pinned Maya's birthday on the board, with its back."
+    assert done.event_request is not None and "RSVP by 2026-12-14" in done.event_request
+    [card] = await pictures.cards(business_id)
+    assert (card.id, card.back) == (front, back)
+    assert await pictures.image(business_id, back, "large")
+    with pytest.raises(PictureError):
+        await pictures.pin(business_id, back)
+
+    # The back later, by name; the back of a card with a back is refused.
+    clock.advance(timedelta(hours=1))
+    reader.next.append(PictureReading("invite", "Soccer party", event=party))
+    [soccer] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    await pictures.process(business_id, [soccer], "")
+    clock.advance(timedelta(hours=1))
+    [later] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    reader.next.append(PictureReading("mail", "", cover=()))
+    done = await pictures.process(business_id, [later], "this is the back of the soccer party")
+    assert done.reply == "Put that on the back of Soccer party; tap the card to flip it."
+    assert {c.id: c.back for c in await pictures.cards(business_id)}[soccer] == later
+
+    # A lone picture just after an invitation: Oma asks, YES pairs them.
+    clock.advance(timedelta(hours=1))
+    reader.next.append(PictureReading("invite", "Bake sale"))
+    [sale] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    await pictures.process(business_id, [sale], "")
+    clock.advance(timedelta(minutes=2))
+    [other] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    done = await pictures.process(business_id, [other], "")
+    assert done.pair_request == "Put the newest picture on the back of Bake sale."
+    newest = await pictures.newest(business_id, besides=sale)
+    assert newest.id == other
+    card = await pictures.pair(business_id, sale, other)
+    assert card.back == other
+    with pytest.raises(PictureError):
+        await pictures.pair(business_id, sale, front)
+    assert other not in {c.id for c in await pictures.cards(business_id)}
+
+    # Taking down the front takes the back with it, and undo brings both back.
+    await pictures.delete(business_id, front, by="text")
+    assert front not in {c.id for c in await pictures.cards(business_id)}
+    await pictures.undelete(business_id, front)
+    assert {c.id: c.back for c in await pictures.cards(business_id)}[front] == back
+
+
+@pytest.mark.asyncio
+async def test_unsure_backs_ask_and_dont_replace_an_event_offer(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
+    business_id, _ = await _household(postgres_session_factory, clock)
+    pictures, _, reader = _service(postgres_session_factory, clock)
+    party = PictureEvent(date(2026, 12, 19), time(14), time(16), "45 Oak Street, Concord")
+
+    reader.next.append(PictureReading("invite", "Maya's birthday", event=party))
+    [maya] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    await pictures.process(business_id, [maya], "")
+    # A picture two minutes later: the event offer stays; Oma only says how.
+    clock.advance(timedelta(minutes=2))
+    [other] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    done = await pictures.process(business_id, [other], "")
+    assert done.pair_request is None
+    assert done.reply.endswith("text \"that's the back of Maya's birthday\".")
+
+    # "the back of the party flyer" names no card: Oma asks first.
+    clock.advance(timedelta(hours=1))
+    [vague] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    done = await pictures.process(business_id, [vague], "this is the back of the party flyer")
+    assert done.pair_request == "Put the newest picture on the back of Maya's birthday."
+    assert vague in {c.id for c in await pictures.cards(business_id)}
+
+    # A card with a back gets no second one.
+    await pictures.pair(business_id, maya, vague)
+    assert (await pictures.find(business_id, "maya")).back == vague
+    [more] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    done = await pictures.process(business_id, [more], "the back of Maya's party")
+    assert more in {c.id for c in await pictures.cards(business_id)}
+
+
+@pytest.mark.asyncio
+async def test_a_back_with_the_date_offers_the_event_and_lends_its_date(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
+    business_id, _ = await _household(postgres_session_factory, clock)
+    pictures, _, reader = _service(postgres_session_factory, clock)
+    sale = PictureEvent(date(2026, 12, 12), time(10), None, "Oak School")
+
+    reader.next.append(PictureReading("invite", "Bake sale"))
+    [front] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    await pictures.process(business_id, [front], "")
+    clock.advance(timedelta(hours=1))
+    # The back reads like the front (same title) and carries the date.
+    reader.next.append(PictureReading("invite", "Bake sale", event=sale))
+    [back] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    done = await pictures.process(business_id, [back], "this is the back of the flyer")
+    assert done.pair_request is None
+    assert done.event_request is not None and "Bake sale" in done.event_request
+    assert done.reply.endswith('text "that\'s the back of Bake sale".')
+
+    # "that's the back of the bake sale": the newest card is the back.
+    newest = await pictures.newest(business_id)
+    assert newest.id == back
+    assert (await pictures.find(business_id, "bake sale", besides=newest.id)).id == front
+    card = await pictures.pair(business_id, front, back)
+    assert card.event_day == date(2026, 12, 12)
