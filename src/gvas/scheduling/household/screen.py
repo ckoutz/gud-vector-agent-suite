@@ -141,13 +141,15 @@ class HouseholdScreen:
         ]
 
     async def tags(self, business_id: UUID) -> list[StatusTag]:
-        """Outer to inner. A household's first read makes today's rings into
-        tags: a Vacation tag per person by ring rank, then Working for anyone
-        with work blocks (away for chores)."""
+        """Outer to inner. Anyone without tags yet (the first read, or a person
+        added later) gets today's rings as tags: Vacation by ring rank, then
+        Working for anyone with work blocks (away for chores)."""
 
         async with self._sessions() as session:
             rows = list(await session.scalars(self._tag_query(business_id)))
-        if rows:
+            members = await self._members(session, business_id)
+        tagged = {row.member_id for row in rows}
+        if all(m[0] in tagged for m in members):
             return [_tag(row) for row in rows]
         async with self._sessions() as session, session.begin():
             # One screen at a time sets them up.
@@ -155,11 +157,14 @@ class HouseholdScreen:
                 select(func.pg_advisory_xact_lock(func.hashtext(f"tags:{business_id}")))
             )
             rows = list(await session.scalars(self._tag_query(business_id)))
-            if rows:
-                return [_tag(row) for row in rows]
-            ranked = sorted(await self._members(session, business_id), key=lambda m: m[2])
+            tagged = {row.member_id for row in rows}
+            ranked = sorted(
+                (m for m in await self._members(session, business_id) if m[0] not in tagged),
+                key=lambda m: m[2],
+            )
             first = [(m[0], VACATION) for m in ranked] + [(m[0], WORKING) for m in ranked if m[3]]
-            for i, (member_id, kind) in enumerate(first):
+            start = max((row.position for row in rows), default=-1) + 1
+            for i, (member_id, kind) in enumerate(first, start=start):
                 row = HouseholdStatusTagRecord(
                     id=uuid4(), business_id=business_id,
                     name="Vacation" if kind == VACATION else "Working",
