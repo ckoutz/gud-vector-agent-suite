@@ -31,7 +31,7 @@ from gvas.scheduling.household.approvals import ApprovalError, HouseholdApproval
 from gvas.scheduling.household.calendar import DisplayEvent, HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display_events import DisplayEventError, HouseholdDisplayEvents
-from gvas.scheduling.household.groceries import GroceryError, HouseholdGroceries
+from gvas.scheduling.household.groceries import Grocery, GroceryError, HouseholdGroceries
 from gvas.scheduling.household.pictures import (
     PICTURE_PREFIX,
     HouseholdPictures,
@@ -630,7 +630,15 @@ class CheckGroceries(_Change):
             " ".join(str(i).lower().split()) for i in (raw if isinstance(raw, list) else [raw])
         ]
         open_items = [g for g in await self._groceries.items(household) if not g.done_at]
-        found = [g for g in open_items if any(w and w in g.text.lower() for w in words)]
+        found: list[Grocery] = []
+        for word in filter(None, words):
+            # "milk" means milk, not oat milk, when milk itself is on the list.
+            exact = [g for g in open_items if g.text.lower() == word]
+            found += [
+                g
+                for g in exact or [g for g in open_items if word in g.text.lower()]
+                if g not in found
+            ]
         if not found:
             raise OwnerChangeRefusedError("That's not on the grocery list.")
         return OwnerChangePlan(

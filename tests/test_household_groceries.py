@@ -72,7 +72,7 @@ async def test_one_shared_list_ticks_like_chores_and_clears_checked(
         assert await lines(hall) == [("milk", False), ("2 lemons", False), ("eggs", False)]
         assert await lines(theirs) == []
 
-        milk = added.json()[0]["id"]
+        milk, lemons = added.json()[0]["id"], added.json()[1]["id"]
         tick = await api.post(PATH + f"/groceries/{milk}", json={"done": True}, headers=key(hall))
         assert tick.status_code == 200 and tick.json()["done_at"]
         assert (
@@ -80,11 +80,16 @@ async def test_one_shared_list_ticks_like_chores_and_clears_checked(
         ).status_code == 404
         assert await lines(kitchen) == [("2 lemons", False), ("eggs", False), ("milk", True)]
         # Checked milk is off the open list, so adding it again is a new line.
+        now[0] = start + timedelta(seconds=2)
         await api.post(PATH + "/groceries", json={"text": "milk"}, headers=key(kitchen))
+        reopened = await api.post(
+            PATH + f"/groceries/{milk}", json={"done": False}, headers=key(hall)
+        )
+        assert reopened.json()["id"] != milk and reopened.json()["done_at"] is None
+        assert await lines(kitchen) == [("2 lemons", False), ("eggs", False), ("milk", False)]
         assert (await api.post(PATH + "/groceries/clear", headers=key(kitchen))).status_code == 204
         assert await lines(kitchen) == [("2 lemons", False), ("eggs", False), ("milk", False)]
 
-        lemons = added.json()[1]["id"]
         await api.post(PATH + f"/groceries/{lemons}", json={"done": True}, headers=key(hall))
         now[0] = start + timedelta(days=1, minutes=1)
         assert await lines(kitchen) == [("eggs", False), ("milk", False)]
@@ -111,10 +116,12 @@ async def test_oma_adds_and_checks_off_groceries_after_yes(
 
     with pytest.raises(OwnerChangeRefusedError, match="not on the grocery list"):
         await check.prepare(business, {"items": ["bread"]})
+    await groceries.add(business_id, ["oat milk"], by="Text")
     got = await check.prepare(business, {"items": ["milk"]})
     assert got.summary == "Check off milk?"
     assert await check.apply(business, got.arguments) == "Checked off."
-    assert [(g.text, g.done_at is not None) for g in await groceries.items(business_id)] == [
-        ("eggs", False),
-        ("milk", True),
+    assert sorted((g.done_at is not None, g.text) for g in await groceries.items(business_id)) == [
+        (False, "eggs"),
+        (False, "oat milk"),
+        (True, "milk"),
     ]

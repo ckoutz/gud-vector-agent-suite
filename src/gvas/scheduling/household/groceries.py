@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.scheduling.household.records import HouseholdGroceryItemRecord
@@ -108,7 +108,19 @@ class HouseholdGroceries:
                 return None
             if done and row.done_at is None:
                 row.done_at = self._clock()
-            elif not done:
+            elif not done and row.done_at is not None:
+                # Re-added since it was checked: keep the one open copy.
+                twin = await session.scalar(
+                    select(HouseholdGroceryItemRecord).where(
+                        HouseholdGroceryItemRecord.business_id == business_id,
+                        HouseholdGroceryItemRecord.cleared_at.is_(None),
+                        HouseholdGroceryItemRecord.done_at.is_(None),
+                        func.lower(HouseholdGroceryItemRecord.text) == row.text.lower(),
+                    )
+                )
+                if twin is not None:
+                    row.cleared_at = self._clock()
+                    return _of(twin)
                 row.done_at = None
             return _of(row)
 
