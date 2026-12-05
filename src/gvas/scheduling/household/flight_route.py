@@ -127,7 +127,9 @@ def pick(flights: list[dict[str, Any]], now: datetime) -> dict[str, Any] | None:
         t = _when(f.get("actual_off") or f.get("estimated_off") or f.get("scheduled_out"))
         return abs((t - now).total_seconds()) if t else math.inf
 
-    return sorted(legs, key=gap)[0] if legs else None
+    # A leg that already landed only counts when nothing is still to fly.
+    ahead = [f for f in legs if not f.get("actual_on")]
+    return sorted(ahead or legs, key=gap)[0] if legs else None
 
 
 class HouseholdFlightRoutes:
