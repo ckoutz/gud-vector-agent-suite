@@ -1,10 +1,10 @@
 """Household tables. A member is a scheduling resource (a person or the
 whole family) with how the counter display shows it."""
 
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from gvas.infrastructure.models import Base
@@ -150,6 +150,53 @@ class HouseholdChoreRecord(Base):
     #: Who crossed it off: a display link's label, or "text".
     done_by: Mapped[str | None] = mapped_column(String(80))
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HouseholdChoreRuleRecord(Base):
+    """A recurring chore for the side column: on some weekdays, given to one
+    person by a rule (fixed, first person home, or taking turns)."""
+
+    __tablename__ = "household_chore_rules"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    text: Mapped[str] = mapped_column(String(120), nullable=False)
+    #: "fixed", "home" (first person in order who is home) or "turns".
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    #: Member ids in order, comma separated.
+    people: Mapped[str] = mapped_column(String(400), nullable=False)
+    #: Bit 0 is Monday ... bit 6 is Sunday.
+    weekdays: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: For "turns": index into ``people`` of whose turn is next.
+    turn: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HouseholdChoreDayRecord(Base):
+    """Who has a recurring chore on one day. Made the first time that day is
+    read and then left alone, so a late calendar change doesn't move it."""
+
+    __tablename__ = "household_chore_days"
+    __table_args__ = (UniqueConstraint("rule_id", "day"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    rule_id: Mapped[UUID] = mapped_column(
+        ForeignKey("household_chore_rules.id", ondelete="CASCADE"), nullable=False
+    )
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    member_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("scheduling_resources.id", ondelete="SET NULL")
+    )
+    #: Why it went to this person, e.g. "Cam is working".
+    note: Mapped[str] = mapped_column(String(80), nullable=False, default="", server_default="")
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    done_by: Mapped[str | None] = mapped_column(String(80))
 
 
 class HouseholdSettingsRecord(Base):
