@@ -35,10 +35,10 @@ def _clean(title: str, location: str, notes: str) -> tuple[str, str, str]:
     if not title or len(title) > 120:
         raise DisplayEventError("Give the event a short name.")
     location = " ".join(location.split())
-    if len(location) > 300:
+    if len(location) > 1024:
         raise DisplayEventError("Make the address shorter.")
     notes = notes.strip()
-    if len(notes) > 2000:
+    if len(notes) > 8000:
         raise DisplayEventError("Make the notes shorter.")
     return title, location, notes
 
@@ -193,7 +193,7 @@ class HouseholdDisplayEvents:
 
         title, location, notes = _clean(title, location, notes)
         zone = await self._reminders.zone(business_id)
-        start, end, when = self._span(zone, day, at, minutes)
+        start, end, when = self._span(zone, day, at, minutes, past=True)
         was = await self._copied(business_id, member_id, ref)
         try:
             await self._writer.change(
@@ -265,12 +265,13 @@ class HouseholdDisplayEvents:
             )  # fmt: skip
 
     def _span(
-        self, zone: ZoneInfo, day: date, at: time | None, minutes: int
+        self, zone: ZoneInfo, day: date, at: time | None, minutes: int, *, past: bool = False
     ) -> tuple[date | datetime, date | datetime, str]:
         if at is not None and not 5 <= minutes <= 24 * 60:
             raise DisplayEventError("Pick how long it lasts.")
         today = self._clock().astimezone(zone).date()
-        if not today - timedelta(days=1) <= day <= today + timedelta(days=366):
+        # An edit may keep an event's own past day; new events start from yesterday.
+        if not (past or today - timedelta(days=1) <= day) or day > today + timedelta(days=366):
             raise DisplayEventError("Pick a day within the next year.")
         if at is None:
             return day, day + timedelta(days=1), f"{day:%a %b} {day.day}, all day"
