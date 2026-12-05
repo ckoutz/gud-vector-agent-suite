@@ -188,6 +188,18 @@ class _Page(BaseModel):
     nextPageToken: str | None = None  # noqa: N815
 
 
+_RATE_LIMITS = frozenset({"rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"})
+
+
+def _rate_limited(response: httpx.Response) -> bool:
+    """Google answers a quota hit with 403 too; that one is retried, not a revoked grant."""
+    try:
+        errors = response.json()["error"]["errors"]
+        return any(error.get("reason") in _RATE_LIMITS for error in errors)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 class GoogleEventsCalendar:
     """Reads a Google calendar's events (titles and dates) for read-only
     display, with repeats expanded by Google into one item each. Needs the
@@ -219,6 +231,8 @@ class GoogleEventsCalendar:
                 )
             except httpx.HTTPError as error:
                 raise GoogleCalendarError("google calendar was unreachable") from error
+            if response.status_code == 403 and _rate_limited(response):
+                raise GoogleCalendarError("google calendar is rate limiting; retrying later")
             # 404: the calendar was deleted or is no longer shared.
             if response.status_code in (401, 403, 404):
                 raise ExternalAccessRevokedError()

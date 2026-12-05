@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.config import GoogleCalendarSettings
 from gvas.domain.owner import CalendarConnectError
-from gvas.infrastructure.google_calendar import GoogleEventsCalendar
+from gvas.infrastructure.google_calendar import GoogleCalendarError, GoogleEventsCalendar
 from gvas.infrastructure.household_google import HOUSEHOLD_SCOPES, HouseholdGoogleConnect
 from gvas.interfaces.http.household import (
     create_household_display_router,
@@ -223,6 +223,14 @@ async def test_google_events_are_read_as_dates_or_times() -> None:
         async with _google(lambda _, status=status: httpx.Response(status)) as client:
             with pytest.raises(ExternalAccessRevokedError):
                 await GoogleEventsCalendar(client, token).events("ref", "x", START, START)
+
+    quota = {"error": {"errors": [{"reason": "rateLimitExceeded"}]}}
+    async with _google(lambda _: httpx.Response(403, json=quota)) as client:
+        with pytest.raises(GoogleCalendarError, match="rate limiting"):
+            await GoogleEventsCalendar(client, token).events("ref", "x", START, START)
+    async with _google(lambda _: httpx.Response(403)) as client:
+        with pytest.raises(ExternalAccessRevokedError):
+            await GoogleEventsCalendar(client, token).events("ref", "x", START, START)
 
 
 @pytest.mark.asyncio
