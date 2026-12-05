@@ -22,6 +22,7 @@ from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import Chore, HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import DisplayEventError, HouseholdDisplayEvents
+from gvas.scheduling.household.pictures import Card, HouseholdPictures, PictureError
 from gvas.scheduling.household.routines import ChoreDay, HouseholdChoreRules
 from gvas.scheduling.household.weather import HouseholdWeather, Weather
 
@@ -167,7 +168,32 @@ class WeatherOut(BaseModel):
         )  # fmt: skip
 
 
+class CardOut(BaseModel):
+    id: str
+    member_id: str | None
+    kind: str
+    title: str
+    note: str
+    has_image: bool
+    width: int
+    height: int
+    event_day: date | None
+    pinned: bool
+    on_shelf: bool
+    created_at: datetime
+
+    @classmethod
+    def of(cls, card: Card) -> "CardOut":
+        return cls(
+            id=str(card.id), member_id=str(card.member_id) if card.member_id else None,
+            kind=card.kind, title=card.title, note=card.note, has_image=card.has_image,
+            width=card.width, height=card.height, event_day=card.event_day,
+            pinned=card.pinned, on_shelf=card.on_shelf, created_at=card.created_at,
+        )  # fmt: skip
+
+
 class DisplayOut(BaseModel):
+    cards: list[CardOut] = []
     time_zone: str
     members: list[MemberOut]
     events: list[EventOut]
@@ -192,6 +218,7 @@ def create_household_display_router(
     adds_per_hour: int = 30,
     display_events: HouseholdDisplayEvents | None = None,
     events_per_hour: int = 10,
+    pictures: HouseholdPictures | None = None,
     monotonic: Callable[[], float] = time.monotonic,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> APIRouter:
@@ -274,6 +301,7 @@ def create_household_display_router(
             routines=[RoutineOut.of(c) for c in await routines.today(household)]
             if routines
             else [],
+            cards=[CardOut.of(c) for c in await pictures.cards(household)] if pictures else [],
             synced_at=view.synced_at,
             stale=view.stale,
             needs_reconnect=view.needs_reconnect,
@@ -356,6 +384,51 @@ def create_household_display_router(
         if not undone:
             raise HTTPException(404, "That can't be undone any more.", headers=_NO_STORE)
         return Response(status_code=204, headers=_NO_STORE)
+
+    def _pictures() -> HouseholdPictures:
+        if pictures is None:
+            raise HTTPException(503, "Pictures aren't set up.", headers=_NO_STORE)
+        return pictures
+
+    @router.get(path + "/pictures/{picture_id}/{size}")
+    async def picture(
+        picture_id: UUID, size: str, authorization: Annotated[str, Header()] = ""
+    ) -> Response:
+        household, _ = await opened(authorization)
+        try:
+            content = await _pictures().image(household, picture_id, size)
+        except PictureError as error:
+            raise HTTPException(404, str(error), headers=_NO_STORE) from error
+        return Response(
+            content,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "private, max-age=600", "X-Robots-Tag": "noindex"},
+        )
+
+    @router.post(path + "/pictures/{picture_id}/{action}", response_model=CardOut)
+    async def card_action(
+        picture_id: UUID,
+        action: str,
+        response: Response,
+        authorization: Annotated[str, Header()] = "",
+    ) -> CardOut:
+        response.headers.update(_NO_STORE)
+        household, label = await opened(authorization)
+        service = _pictures()
+        try:
+            if action == "pin":
+                card = await service.pin(household, picture_id)
+            elif action == "unpin":
+                card = await service.unpin(household, picture_id)
+            elif action == "delete":
+                card = await service.delete(household, picture_id, by=label)
+            elif action == "undelete":
+                card = await service.undelete(household, picture_id)
+            else:
+                raise HTTPException(404, "Not found.", headers=_NO_STORE)
+        except PictureError as error:
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        return CardOut.of(card)
 
     @router.delete(path + "/chores/{chore_id}", status_code=204)
     async def remove_todo(

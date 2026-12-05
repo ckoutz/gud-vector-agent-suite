@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+import httpx
 from fastapi import APIRouter
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -15,7 +16,7 @@ from gvas.infrastructure.telnyx.delivery import (
     TelnyxMessageSender,
     TelnyxOwnerReplyAdapter,
 )
-from gvas.infrastructure.telnyx.ingress import TelnyxMessagingIngress
+from gvas.infrastructure.telnyx.ingress import PictureSink, TelnyxMessagingIngress
 from gvas.infrastructure.telnyx.installations import (
     TELNYX_SOURCE_NAMESPACE,
     StaticTelnyxInstallationDirectory,
@@ -56,9 +57,14 @@ def sms_quotes_only_policy(
 
 
 def build_telnyx_ingress(
-    ingest_service: IngestOwnerMessageService, settings: TelnyxSettings | None = None
+    ingest_service: IngestOwnerMessageService,
+    settings: TelnyxSettings | None = None,
+    *,
+    pictures: PictureSink | None = None,
+    media_client: httpx.AsyncClient | None = None,
 ) -> TelnyxMessagingIngress:
     resolved = settings or TelnyxSettings()
+    households = parse_telnyx_installations(resolved.household_installations)
     return TelnyxMessagingIngress(
         ingest_service,
         StaticTelnyxInstallationDirectory(
@@ -67,17 +73,28 @@ def build_telnyx_ingress(
         ),
         public_key=resolved.public_key,
         request_max_age=timedelta(seconds=resolved.request_max_age_seconds),
+        pictures=pictures,
+        picture_businesses=frozenset(str(h.business_id) for h in households),
+        media_client=media_client,
     )
 
 
 def build_telnyx_webhook_router(
-    ingest_service: IngestOwnerMessageService, settings: TelnyxSettings | None = None
+    ingest_service: IngestOwnerMessageService,
+    settings: TelnyxSettings | None = None,
+    *,
+    pictures: PictureSink | None = None,
+    media_client: httpx.AsyncClient | None = None,
 ) -> APIRouter:
-    """HTTP route that verifies, normalizes, ingests and enqueues only."""
+    """HTTP route that verifies, normalizes, ingests and enqueues only (and
+    keeps a household text's pictures before the carrier's links expire)."""
 
     resolved = settings or TelnyxSettings()
     return create_telnyx_router(
-        build_telnyx_ingress(ingest_service, resolved), path=resolved.webhook_path
+        build_telnyx_ingress(
+            ingest_service, resolved, pictures=pictures, media_client=media_client
+        ),
+        path=resolved.webhook_path,
     )
 
 

@@ -22,6 +22,7 @@ from gvas.composition.dispatcher import OutboxWorker, WorkerBatchReport
 from gvas.composition.production import (
     ProductionRuntime,
     build_production_runtime,
+    household_pictures,
     worker_identity,
 )
 from gvas.infrastructure.calendar_credentials import CalendarTokenCipher, StoredRefreshTokens
@@ -42,6 +43,7 @@ from gvas.interfaces.logging_setup import configure_logging
 from gvas.scheduling.core.engine import SchedulingEngine
 from gvas.scheduling.core.sync_job import run_sync_round
 from gvas.scheduling.household.chores import HouseholdChores
+from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.reminders import HouseholdReminders
 from gvas.scheduling.household.routines import HouseholdChoreRules
 
@@ -190,6 +192,16 @@ async def _decide_chores(rules: HouseholdChoreRules) -> None:
         logger.exception("household chores failed; retrying next round")
 
 
+async def _sweep_pictures(pictures: HouseholdPictures) -> None:
+    try:
+        purged = await pictures.sweep()
+    except Exception:
+        logger.exception("household pictures sweep failed; retrying next round")
+        return
+    if purged:
+        logger.info("household pictures: %d deleted for good", purged)
+
+
 async def run_worker(runtime: ProductionRuntime, stopping: asyncio.Event) -> int:
     worker = build_worker(runtime)
     schedule_sessions = create_session_factory(runtime.engine)
@@ -204,6 +216,7 @@ async def run_worker(runtime: ProductionRuntime, stopping: asyncio.Event) -> int
     household_texter = build_household_texter(runtime, schedule_sessions)
     reminders = HouseholdReminders(schedule_sessions)
     chore_rules = HouseholdChoreRules(schedule_sessions)
+    pictures = household_pictures(runtime.settings, runtime.http_client, schedule_sessions)
     todos = HouseholdChores(schedule_sessions)
     poll_seconds = runtime.settings.worker.poll_seconds
     sweep_every = runtime.settings.demo.sandbox_sweep_minutes * 60
@@ -222,6 +235,8 @@ async def run_worker(runtime: ProductionRuntime, stopping: asyncio.Event) -> int
                 await _send_reminders(reminders, household_texter)
                 await _send_todo_notices(todos, household_texter)
             await _decide_chores(chore_rules)
+            if pictures is not None:
+                await _sweep_pictures(pictures)
             next_schedule_sweep = time.monotonic() + SCHEDULE_SWEEP_SECONDS
         report: WorkerBatchReport = await worker.run_once()
         batches += 1

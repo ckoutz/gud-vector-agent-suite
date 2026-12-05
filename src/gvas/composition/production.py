@@ -84,6 +84,11 @@ from gvas.infrastructure.demo import (
 from gvas.infrastructure.google_calendar import GoogleAccessTokens
 from gvas.infrastructure.google_connect import GoogleCalendarConnect
 from gvas.infrastructure.household_google import HouseholdEventWriter, HouseholdGoogleConnect
+from gvas.infrastructure.household_pictures import (
+    OpenAIPictureReader,
+    PillowPictureCleaner,
+    R2PictureStore,
+)
 from gvas.infrastructure.object_storage import R2ObjectStorage
 from gvas.infrastructure.open_meteo import open_meteo
 from gvas.infrastructure.openai_checklist_evidence import OpenAIChecklistEvidenceAnnotator
@@ -165,6 +170,7 @@ from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import HouseholdDisplayEvents
+from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.routines import HouseholdChoreRules
 from gvas.scheduling.household.weather import HouseholdWeather
 
@@ -642,6 +648,23 @@ def _household_events(
     return HouseholdEventWriter(client, session_factory, tokens)
 
 
+def household_pictures(
+    settings: ProductionSettings,
+    client: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> HouseholdPictures | None:
+    """Cork board pictures need private storage and the picture reader."""
+
+    if not (settings.storage.is_configured and settings.openai.is_configured):
+        return None
+    return HouseholdPictures(
+        session_factory,
+        R2PictureStore(settings.storage),
+        OpenAIPictureReader(settings.openai, client),
+        PillowPictureCleaner(),
+    )
+
+
 def build_production_ports(
     settings: ProductionSettings,
     client: httpx.AsyncClient,
@@ -745,6 +768,7 @@ def build_production_ports(
         calendar_feed=IcsCalendarFeed(client),
         household_events=_household_events(settings, client, session_factory),
         household_forecast=open_meteo(client),
+        household_pictures=household_pictures(settings, client, session_factory),
         intake_agent=intake_agent,
         owner_assistant=owner_assistant,
         owner_assistant_alerts=EmailOwnerAssistantAlerts(
@@ -810,7 +834,14 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
         else [build_slack_event_router(application.ingest_service, resolved.slack)]
     )
     if resolved.telnyx.is_configured:
-        routers.append(build_telnyx_webhook_router(application.ingest_service, resolved.telnyx))
+        routers.append(
+            build_telnyx_webhook_router(
+                application.ingest_service,
+                resolved.telnyx,
+                pictures=household_pictures(resolved, client, session_factory),
+                media_client=client,
+            )
+        )
     if resolved.calendly.webhook_signing_key:
         routers.append(
             build_calendly_webhook_router(application.intake_booking_events, resolved.calendly)
@@ -840,6 +871,7 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
                 if (writer := _household_events(resolved, client, session_factory))
                 else None
             ),
+            pictures=household_pictures(resolved, client, session_factory),
         )
     )
     if resolved.google.is_configured and resolved.google.household_redirect_uri:

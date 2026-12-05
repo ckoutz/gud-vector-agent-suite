@@ -133,6 +133,7 @@ from gvas.infrastructure.unit_of_work import (
     SqlUnitOfWorkFactory,
 )
 from gvas.infrastructure.usage_ledger import SqlUsageLedger
+from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.weather import FetchForecast
 
 
@@ -184,6 +185,8 @@ class ApplicationPorts:
     household_events: HouseholdEventPort | None = None
     # Mom Bot's weather answers; absent means it says there's no forecast.
     household_forecast: FetchForecast | None = None
+    # Pictures texted to the household number, pinned on the cork board.
+    household_pictures: HouseholdPictures | None = None
     availability: AvailabilityPort | None = None
     customer_email: CustomerQuoteDeliveryPort | None = None
     # The ledger the metered adapters write to; the ceiling guard reads the same
@@ -397,12 +400,16 @@ def build_application(
             MomBotReadTools(sessions, now=now, forecast=ports.household_forecast),
             ceilings=ceiling_guard,
             alerts=ports.owner_assistant_alerts,
-            changes=mom_bot_change_tools(sessions, events=ports.household_events, now=now),
+            changes=mom_bot_change_tools(
+                sessions, events=ports.household_events, pictures=ports.household_pictures, now=now
+            ),
             read_tools=MOM_BOT_READ_TOOLS,
             system_prompt=MOM_BOT_PROMPT,
             now=now,
         )
-        answering = HouseholdAwareAnswering(owner_assistant, mom_bot, sessions)
+        answering = HouseholdAwareAnswering(
+            owner_assistant, mom_bot, sessions, pictures=ports.household_pictures
+        )
     router = WorkflowRouter(
         [
             quote_handler,

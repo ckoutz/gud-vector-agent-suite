@@ -19,4 +19,7 @@ def resolve_level(name: str) -> int:
 def configure_logging(level_name: str) -> int:
     level = resolve_level(level_name)
     logging.basicConfig(level=level, format=FORMAT, stream=sys.stderr, force=True)
+    # httpx logs every request URL at INFO; carrier picture links are bearer
+    # links and must never reach the logs.
+    logging.getLogger("httpx").setLevel(max(level, logging.WARNING))
     return level

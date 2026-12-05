@@ -240,3 +240,34 @@ class HouseholdDisplayEventRecord(Base):
     #: The display link's label.
     created_by: Mapped[str] = mapped_column(String(80), nullable=False)
     undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HouseholdPictureRecord(Base):
+    """A picture texted to the household number, pinned on the cork board.
+    ``state``: new (not read yet), board, shelf. Bytes live in object storage;
+    after ``deleted_at`` + 24 hours they are deleted and ``purged_at`` is set."""
+
+    __tablename__ = "household_pictures"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    member_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("scheduling_resources.id", ondelete="SET NULL")
+    )
+    state: Mapped[str] = mapped_column(String(10), nullable=False)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False, default="photo")
+    title: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    note: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    media_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    has_image: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    height: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    event_day: Mapped[date | None] = mapped_column(Date)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    shelved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by: Mapped[str | None] = mapped_column(String(80))
+    purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
