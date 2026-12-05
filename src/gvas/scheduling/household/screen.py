@@ -128,6 +128,9 @@ class BoardLayout(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     boxes: dict[str, tuple[float, float, float, float]] = Field(default_factory=dict)
+    #: Items tapped to the front, front-most last; the rest keep their own stacking.
+    #: Left out (an older screen), the saved stacking stays.
+    order: list[str] | None = None
 
     def checked(self) -> "BoardLayout":
         if len(self.boxes) > BOARD_ITEMS:
@@ -145,7 +148,12 @@ class BoardLayout(BaseModel):
                 round(width, 4),
                 round(height, 4),
             )
-        return BoardLayout(boxes=boxes)
+        order = self.order
+        if order is not None:
+            if len(order) > BOARD_ITEMS or not all(map(BOARD_KEY.fullmatch, order)):
+                raise ScreenError("That isn't something on the board.")
+            order = list(dict.fromkeys(reversed(order)))[::-1]
+        return BoardLayout(boxes=boxes, order=order)
 
 
 class HouseholdScreen:
@@ -327,11 +335,12 @@ class HouseholdScreen:
         async with self._sessions() as session:
             row = await session.get(HouseholdBoardLayoutRecord, business_id)
         if row is None:
-            return BoardLayout()
+            return BoardLayout(order=[])
         try:
-            return BoardLayout.model_validate(json.loads(row.boxes))
+            layout = BoardLayout.model_validate(json.loads(row.boxes))
         except (ValueError, ValidationError):
-            return BoardLayout()
+            return BoardLayout(order=[])
+        return layout.model_copy(update={"order": layout.order or []})
 
     async def save_layout(self, business_id: UUID, layout: BoardLayout) -> BoardLayout:
         """Replaces the whole arrangement; a key left out goes back to its
@@ -344,6 +353,12 @@ class HouseholdScreen:
                     business_id=business_id, boxes="{}", updated_at=self._clock()
                 )
                 session.add(row)
+            if layout.order is None:
+                try:
+                    kept = BoardLayout.model_validate(json.loads(row.boxes)).order
+                except (ValueError, ValidationError):
+                    kept = None
+                layout = layout.model_copy(update={"order": kept or []})
             row.boxes = layout.model_dump_json()
             row.updated_at = self._clock()
         return layout

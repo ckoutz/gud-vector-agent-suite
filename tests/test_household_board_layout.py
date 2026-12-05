@@ -42,7 +42,7 @@ async def test_moved_cards_keep_their_spot_on_every_screen_of_the_household(
     ) as api:
         assert (await api.put(PATH, json={"boxes": {}})).status_code == 401
         first = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
-        assert first.json()["layout"] == {"boxes": {}}
+        assert first.json()["layout"] == {"boxes": {}, "order": []}
 
         boxes = {"s-abc-0": [0.1, 0.2, 0.3, 0.3], "c-1f2e": [0.95, -0.2, 0.2, 0.4]}
         saved = await api.put(PATH, json={"boxes": boxes}, headers=key(kitchen))
@@ -56,13 +56,15 @@ async def test_moved_cards_keep_their_spot_on_every_screen_of_the_household(
         hall_view = await api.get("/v1/household/display", params=WEEK, headers=key(hall))
         assert hall_view.json()["layout"] == saved.json()
         their_view = await api.get("/v1/household/display", params=WEEK, headers=key(theirs))
-        assert their_view.json()["layout"] == {"boxes": {}}
+        assert their_view.json()["layout"] == {"boxes": {}, "order": []}
 
         for bad in (
             {"boxes": {"<script>": [0, 0, 0.1, 0.1]}},
             {"boxes": {"s-x": [0, 0, 0.1]}},
             {"boxes": {f"c-{i}": [0, 0, 0.1, 0.1] for i in range(61)}},
             {"boxes": {}, "extra": 1},
+            {"boxes": {}, "order": ["<script>"]},
+            {"boxes": {}, "order": [f"c-{i}" for i in range(61)]},
         ):
             assert (await api.put(PATH, json=bad, headers=key(hall))).status_code == 422
         again = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
@@ -71,4 +73,18 @@ async def test_moved_cards_keep_their_spot_on_every_screen_of_the_household(
         # Saving leaves out a key: that item goes back to its automatic spot.
         await api.put(PATH, json={"boxes": {"s-abc-0": [0, 0, 0.5, 0.5]}}, headers=key(hall))
         last = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
-        assert last.json()["layout"] == {"boxes": {"s-abc-0": [0.0, 0.0, 0.5, 0.5]}}
+        assert last.json()["layout"] == {"boxes": {"s-abc-0": [0.0, 0.0, 0.5, 0.5]}, "order": []}
+
+        # Tapped to the front: the stacking is kept for every screen, a repeat counting once.
+        order = ["c-1f2e", "s-abc-0", "c-1f2e"]
+        await api.put(PATH, json={"boxes": {}, "order": order}, headers=key(kitchen))
+        stacked = await api.get("/v1/household/display", params=WEEK, headers=key(hall))
+        assert stacked.json()["layout"] == {"boxes": {}, "order": ["s-abc-0", "c-1f2e"]}
+        # An older screen saves spots without a stacking: the stacking stays.
+        await api.put(PATH, json={"boxes": {"s-abc-0": [0, 0, 0.5, 0.5]}}, headers=key(hall))
+        kept = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
+        assert kept.json()["layout"]["order"] == ["s-abc-0", "c-1f2e"]
+        # Put everything back sends an empty stacking.
+        await api.put(PATH, json={"boxes": {}, "order": []}, headers=key(hall))
+        back = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
+        assert back.json()["layout"] == {"boxes": {}, "order": []}
