@@ -78,6 +78,13 @@ async def test_screen_adds_events_and_undoes_only_its_own_within_five_minutes(
         )  # fmt: skip
         assert party.json()["calendar"] == "the Family calendar (Emily's isn't connected yet)"
         assert writer.added[-1]["member_id"] is None
+
+        shown = await api.get(
+            "/v1/household/display", params={"start": "2026-12-05", "end": "2026-12-06"},
+            headers=key,
+        )  # fmt: skip
+        own = {m["name"]: m["own_calendar"] for m in shown.json()["members"]}
+        assert (own["Cam"], own["Emily"]) == (True, False)
         assert (writer.added[-1]["start"], writer.added[-1]["end"]) == (
             date(2026, 12, 19), date(2026, 12, 20),
         )  # fmt: skip

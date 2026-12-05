@@ -37,6 +37,7 @@ class Member:
     position: int
     ring_rank: int
     work_blocks: bool
+    own_calendar: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +145,7 @@ class HouseholdCalendar:
                     member.position,
                     member.ring_rank,
                     member.work_blocks,
+                    member.text_events and not member.is_group,
                 )  # fmt: skip
                 for member, resource in rows.tuples()
             ]
