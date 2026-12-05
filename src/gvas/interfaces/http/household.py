@@ -30,6 +30,7 @@ from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import Chore, HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import DisplayEventError, HouseholdDisplayEvents
+from gvas.scheduling.household.flights import FlightError, HouseholdFlights
 from gvas.scheduling.household.groceries import Grocery, GroceryError, HouseholdGroceries
 from gvas.scheduling.household.pictures import Card, HouseholdPictures, PictureError
 from gvas.scheduling.household.routines import ChoreDay, HouseholdChoreRules
@@ -314,6 +315,30 @@ class CardOut(BaseModel):
         )  # fmt: skip
 
 
+class FlightIn(BaseModel):
+    flight: str = Field(min_length=2, max_length=20)
+
+
+class FlightOut(BaseModel):
+    callsign: str
+    day: date
+
+
+class LiveFlightOut(BaseModel):
+    """Where Cam's plane is, from free OpenSky data; route and arrival aren't in it."""
+
+    flight: FlightOut | None = None
+    #: False when OpenSky can't see the plane right now (not up yet, or out of range).
+    found: bool = False
+    airborne: bool = False
+    altitude_ft: int | None = None
+    speed_kt: int | None = None
+    heading: int | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    seen_at: datetime | None = None
+
+
 class TimerOut(BaseModel):
     id: str
     label: str
@@ -378,6 +403,8 @@ class DisplayOut(BaseModel):
     timers: list[TimerOut] = []
     #: The shared grocery list: open lines, then today's checked ones.
     groceries: list[GroceryOut] = []
+    #: Cam's flight today, if one was set.
+    flight: FlightOut | None = None
 
 
 def create_household_display_router(
@@ -396,6 +423,7 @@ def create_household_display_router(
     screen: HouseholdScreen | None = None,
     timers: HouseholdTimers | None = None,
     groceries: HouseholdGroceries | None = None,
+    flights: HouseholdFlights | None = None,
     voice: HouseholdVoice | None = None,
     changes_per_hour: int = 120,
     editable_members: frozenset[str] = frozenset(),
@@ -521,6 +549,14 @@ def create_household_display_router(
             groceries=[GroceryOut.of(g) for g in await groceries.items(household)]
             if groceries
             else [],
+            flight=FlightOut(callsign=f.callsign, day=f.day)
+            if flights
+            and (
+                f := await flights.today(
+                    household, clock().astimezone(ZoneInfo(view.time_zone)).date()
+                )
+            )
+            else None,
         )
 
     adds: dict[UUID, deque[float]] = {}
@@ -706,6 +742,67 @@ def create_household_display_router(
         if item is None:
             raise HTTPException(404, "That's not on the list.", headers=_NO_STORE)
         return GroceryOut.of(item)
+
+    async def local_today(household: UUID) -> date:
+        return clock().astimezone(ZoneInfo(await calendar.time_zone(household))).date()
+
+    @router.get(path + "/flight", response_model=LiveFlightOut)
+    async def live_flight(
+        response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> LiveFlightOut:
+        """Today's flight and where the plane is; cached a minute on the server."""
+
+        response.headers.update(_NO_STORE)
+        household, _ = await opened(authorization)
+        if flights is None:
+            return LiveFlightOut()
+        flight, where = await flights.live(household, await local_today(household))
+        out = FlightOut(callsign=flight.callsign, day=flight.day) if flight else None
+        if where is None:
+            return LiveFlightOut(flight=out)
+        return LiveFlightOut(
+            flight=out, found=True, airborne=where.airborne, altitude_ft=where.altitude_ft,
+            speed_kt=where.speed_kt, heading=where.heading, latitude=where.latitude,
+            longitude=where.longitude, seen_at=where.seen_at,
+        )  # fmt: skip
+
+    flight_sets: dict[UUID, deque[float]] = {}
+
+    @router.put(path + "/flight", response_model=FlightOut)
+    async def set_flight(
+        body: FlightIn, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> FlightOut:
+        """The flight number typed on the screen; it replaces today's."""
+
+        response.headers.update(_NO_STORE)
+        household, label = await opened(authorization)
+        if flights is None:
+            raise HTTPException(404, "Flights aren't set up.", headers=_NO_STORE)
+        now = monotonic()
+        recent = flight_sets.setdefault(household, deque())
+        while recent and now - recent[0] > 3600:
+            recent.popleft()
+        if len(recent) >= adds_per_hour:
+            raise HTTPException(429, "That's a lot of changes; try again later.", headers=_NO_STORE)
+        try:
+            flight = await flights.set(
+                household, body.flight, await local_today(household), by=label
+            )
+        except FlightError as error:
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        recent.append(now)
+        return FlightOut(callsign=flight.callsign, day=flight.day)
+
+    @router.delete(path + "/flight", status_code=204)
+    async def clear_flight(
+        response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> None:
+        """Takes today's flight off the screen."""
+
+        response.headers.update(_NO_STORE)
+        household, _ = await opened(authorization)
+        if flights is not None:
+            await flights.clear(household)
 
     timer_starts: dict[UUID, deque[float]] = {}
 

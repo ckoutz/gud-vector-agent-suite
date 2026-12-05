@@ -481,3 +481,23 @@ class HouseholdGroceryItemRecord(Base):
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: Set by "Clear checked"; the line is gone from the list.
     cleared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class HouseholdFlightRecord(Base):
+    """The flight Cam is on today, set by a text (after YES) or typed on the screen."""
+
+    __tablename__ = "household_flights"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    #: Radio callsign as flown, like EJA917 (NetJets) or a tail number.
+    callsign: Mapped[str] = mapped_column(String(10), nullable=False)
+    #: The household's local day it's for; it drops off the next day.
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    #: The plane's ICAO hex once OpenSky has seen it, so later looks are cheap.
+    icao24: Mapped[str | None] = mapped_column(String(6), nullable=True)
+    set_by: Mapped[str] = mapped_column(String(80), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    cleared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

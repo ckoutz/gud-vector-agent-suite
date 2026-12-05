@@ -103,6 +103,7 @@ from gvas.infrastructure.openai_owner_assistant import OpenAIOwnerAssistant
 from gvas.infrastructure.openai_quote_drafting import OpenAIFreeTextQuoteDrafter
 from gvas.infrastructure.openai_transcription import OpenAITranscriber
 from gvas.infrastructure.openai_voice import OpenAIVoice
+from gvas.infrastructure.opensky import opensky
 from gvas.infrastructure.owner_assistant_alerts import EmailOwnerAssistantAlerts
 from gvas.infrastructure.owner_reply_routing import ChannelOwnerReplyRouter
 from gvas.infrastructure.portal import PortalQuoteDelivery, PortalSettings, SqlPortalHandoffLedger
@@ -179,6 +180,7 @@ from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import HouseholdDisplayEvents
+from gvas.scheduling.household.flights import HouseholdFlights
 from gvas.scheduling.household.groceries import HouseholdGroceries
 from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.routines import HouseholdChoreRules
@@ -914,6 +916,7 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
             screen=HouseholdScreen(session_factory),
             timers=HouseholdTimers(session_factory),
             groceries=HouseholdGroceries(session_factory),
+            flights=HouseholdFlights(session_factory, opensky(client)),
             voice=_voice(application, resolved.openai, client),
             editable_members=HouseholdScreenSettings().editable,
         )
