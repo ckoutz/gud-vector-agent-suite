@@ -308,18 +308,18 @@ class AddChore(_Change):
             member = await self._reminders.member_id(household, args.get("about"))
         except ReminderError as error:
             raise OwnerChangeRefusedError(str(error)) from error
-        who = f" for {args.get('about')}" if member else ""
+        if member is None:
+            raise OwnerChangeRefusedError("Say whose sticky it goes on (like Cam).")
         return OwnerChangePlan(
-            summary=f'Add the chore "{what}"{who}?',
-            arguments={"what": what, "member": str(member) if member else None},
+            summary=f'Add the chore "{what}" for {args.get("about")}?',
+            arguments={"what": what, "member": str(member)},
         )
 
     async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
         household, _ = await self.household(business)
-        member = arguments.get("member")
         try:
             await self._chores.add(
-                household, str(arguments["what"]), member_id=UUID(str(member)) if member else None
+                household, str(arguments["what"]), member_id=UUID(str(arguments["member"]))
             )
         except ValueError as error:
             raise OwnerChangeRefusedError(str(error)) from error

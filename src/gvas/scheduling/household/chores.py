@@ -18,6 +18,7 @@ from gvas.scheduling.household.reminders import HouseholdReminders
 @dataclass(frozen=True, slots=True)
 class Chore:
     id: UUID
+    #: None only when the person was removed from the household.
     member_id: UUID | None
     text: str
     done_at: datetime | None
@@ -33,15 +34,14 @@ class HouseholdChores:
         self._sessions = sessions
         self._clock = clock
 
-    async def add(self, business_id: UUID, text: str, *, member_id: UUID | None) -> UUID:
+    async def add(self, business_id: UUID, text: str, *, member_id: UUID) -> UUID:
         text = " ".join(text.split())
         if not text or len(text) > 120:
             raise ValueError("A chore needs a short description (up to 120 characters).")
         chore_id = uuid4()
         async with self._sessions() as session, session.begin():
             if (
-                member_id is not None
-                and await session.scalar(
+                await session.scalar(
                     select(HouseholdMemberRecord.resource_id).where(
                         HouseholdMemberRecord.resource_id == member_id,
                         HouseholdMemberRecord.business_id == business_id,
