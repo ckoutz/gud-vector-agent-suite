@@ -4,6 +4,7 @@ added, within UNDO_FOR, and never edit or delete anything else. Each add and
 undo is kept with the display link and the time."""
 
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Protocol
@@ -110,10 +111,8 @@ class HouseholdDisplayEvents:
         except Exception as error:
             # Google may have saved it before the reply was lost: take back
             # this one id (gone already is fine), so a retry can't double it.
-            try:
+            with suppress(Exception):
                 await self._writer.delete(business_id, event_id=event_id, member_id=target)
-            except Exception:
-                pass
             async with self._sessions() as session, session.begin():
                 row = await session.get(HouseholdDisplayEventRecord, event_id)
                 if row is not None:
