@@ -191,7 +191,8 @@ class HouseholdReminders:
             return [(row.name, _aliases(row.aliases)) for row in rows]
 
     async def set_aliases(self, business_id: UUID, member_id: UUID, aliases: list[str]) -> str:
-        """Replace a member's other names; returns them as saved."""
+        """Replace a member's other names, refusing one another member goes by;
+        returns them as saved."""
 
         kept: dict[str, str] = {}
         for alias in aliases:
@@ -205,33 +206,31 @@ class HouseholdReminders:
             member = await session.get(HouseholdMemberRecord, member_id)
             if member is None or member.business_id != business_id:
                 raise ReminderError("That member isn't in this household.")
+            rows = await session.execute(
+                select(SchedulingResourceRecord.name, HouseholdMemberRecord.aliases)
+                .join(
+                    HouseholdMemberRecord,
+                    HouseholdMemberRecord.resource_id == SchedulingResourceRecord.id,
+                )
+                .where(HouseholdMemberRecord.business_id == business_id)
+                .where(HouseholdMemberRecord.resource_id != member_id)
+            )
+            for row in rows:
+                taken = {fold_name(row.name), *(fold_name(a) for a in _aliases(row.aliases))}
+                for folded, alias in kept.items():
+                    if folded in taken:
+                        raise ReminderError(f"{row.name} already goes by {alias}.")
             member.aliases = saved
         return saved
 
     async def add_alias(self, business_id: UUID, member_id: UUID, alias: str) -> str:
-        """Add one other name for a member, refusing one another member already uses."""
+        """Add one other name for a member."""
 
-        wanted = fold_name(alias)
-        if not wanted:
+        if not fold_name(alias):
             raise ReminderError("Say the name.")
         async with self._sessions() as session:
-            rows = await session.execute(
-                select(HouseholdMemberRecord.resource_id, SchedulingResourceRecord.name,
-                       HouseholdMemberRecord.aliases)
-                .join(
-                    SchedulingResourceRecord,
-                    HouseholdMemberRecord.resource_id == SchedulingResourceRecord.id,
-                )
-                .where(HouseholdMemberRecord.business_id == business_id)
-            )  # fmt: skip
-            members = rows.all()
-        current: list[str] = []
-        for row in members:
-            names = {fold_name(row.name), *(fold_name(a) for a in _aliases(row.aliases))}
-            if row.resource_id == member_id:
-                current = _aliases(row.aliases)
-            elif wanted in names:
-                raise ReminderError(f"{row.name} already goes by {alias.strip()}.")
+            member = await session.get(HouseholdMemberRecord, member_id)
+        current = _aliases(member.aliases) if member is not None else []
         return await self.set_aliases(business_id, member_id, [*current, alias])
 
     async def add(

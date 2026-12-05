@@ -317,6 +317,13 @@ async def test_mom_bot_sees_the_last_few_texts_of_its_thread(
     with pytest.raises(ReminderError):
         await reminders.add_alias(household, uuid4(), "dad")
     assert ("Cam", ["Cameron", "Dad", "Cam-Cam"]) in await reminders.people(household)
+    emily = await HouseholdCalendar(factory, clock=clock).add_member(
+        household, name="Emily", time_zone="America/Los_Angeles"
+    )
+    with pytest.raises(ReminderError, match="Cam already goes by"):
+        await reminders.set_aliases(household, emily, ["Em", "cameron"])
+    with pytest.raises(ReminderError, match="Cam already goes by"):
+        await reminders.add_alias(household, emily, "CAM")
     trash = await reminders.add(household, title="trash", repeat="weekly", zone=LA,
                                 member_id=cam, due_at=now + timedelta(days=1))  # fmt: skip
     async with factory() as session, session.begin():
