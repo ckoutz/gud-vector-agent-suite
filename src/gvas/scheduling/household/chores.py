@@ -12,6 +12,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.scheduling.household.records import HouseholdChoreRecord, HouseholdMemberRecord
+from gvas.scheduling.household.reminders import HouseholdReminders
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +61,7 @@ class HouseholdChores:
     async def board(self, business_id: UUID, zone: ZoneInfo) -> list[Chore]:
         """Open chores, plus ones crossed off since local midnight."""
 
-        midnight = datetime.combine(self._clock().astimezone(zone).date(), time(), zone)
+        midnight = self._midnight(zone)
         async with self._sessions() as session:
             rows = await session.scalars(
                 select(HouseholdChoreRecord)
@@ -80,15 +81,21 @@ class HouseholdChores:
         """Cross a chore off (or back on). None when it isn't on this
         household's board any more."""
 
+        midnight = self._midnight(await HouseholdReminders(self._sessions).zone(business_id))
         async with self._sessions() as session, session.begin():
             row = await session.get(HouseholdChoreRecord, chore_id, with_for_update=True)
             if row is None or row.business_id != business_id or row.removed_at is not None:
                 return None
+            if row.done_at is not None and row.done_at < midnight:
+                return None  # already off the board; a stale screen can't revive it
             if done and row.done_at is None:
                 row.done_at, row.done_by = self._clock(), by[:80]
             elif not done:
                 row.done_at = row.done_by = None
             return Chore(row.id, row.member_id, row.text, row.done_at)
+
+    def _midnight(self, zone: ZoneInfo) -> datetime:
+        return datetime.combine(self._clock().astimezone(zone).date(), time(), zone)
 
     async def remove(self, business_id: UUID, chore_id: UUID) -> bool:
         async with self._sessions() as session, session.begin():

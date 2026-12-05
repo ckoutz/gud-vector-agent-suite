@@ -64,4 +64,6 @@ async def test_display_link_crosses_off_only_its_households_chores(
         assert (await api.get("/v1/household/display", params=day, headers=key)).json()[
             "chores"
         ] == []
+        stale = await api.post(url, json={"done": False}, headers=key)
+        assert stale.status_code == 404
     assert [c.text for c in await chores.board(other_id, LA)] == ["Not yours"]
