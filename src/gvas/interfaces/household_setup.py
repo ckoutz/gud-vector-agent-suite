@@ -87,6 +87,12 @@ async def _run(arguments: argparse.Namespace) -> None:
             print(f"{arguments.site.rstrip('/')}/display#key={issued.token}")
             print("Open that address once on the screen; it isn't shown again.")
             return
+        if arguments.command == "display-code":
+            issued = await links.issue_code(household_id, arguments.label)
+            print(f"link {issued.id}")
+            print(f"code {issued.token}")
+            print("Type it on the screen's 'not linked' page within 30 minutes; it works once.")
+            return
         if arguments.command == "links":
             for link in await links.links(household_id):
                 state = "revoked" if link.revoked_at else "live"
@@ -130,6 +136,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     issue.add_argument("--household", required=True)
     issue.add_argument("--label", default="Counter")
     issue.add_argument("--site", default="https://gudvector.com")
+    code = commands.add_parser("display-code")
+    code.add_argument("--household", required=True)
+    code.add_argument("--label", default="Counter")
     listing = commands.add_parser("links")
     listing.add_argument("--household", required=True)
     revoke = commands.add_parser("revoke")
