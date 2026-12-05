@@ -1,0 +1,189 @@
+import io
+from collections.abc import Sequence
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+from PIL import Image
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from gvas.infrastructure.household_pictures import (
+    InMemoryPictureStore,
+    PillowPictureCleaner,
+    reading_of,
+)
+from gvas.scheduling.household.pictures import (
+    Box,
+    HouseholdPictures,
+    PictureError,
+    PictureEvent,
+    PictureReading,
+)
+from scheduling_fixtures import Clock
+from test_household_reminders import _household
+
+LA = ZoneInfo("America/Los_Angeles")
+
+
+def _jpeg(width: int = 300, height: int = 200, *, gps: bool = False) -> bytes:
+    picture = Image.new("RGB", (width, height), (200, 180, 120))
+    out = io.BytesIO()
+    exif = Image.Exif()
+    if gps:
+        exif[0x8825] = {1: "N", 2: (37.0, 58.0, 40.0)}
+        exif[0x0110] = "Test phone"
+    picture.save(out, format="JPEG", exif=exif)
+    return out.getvalue()
+
+
+class Reader:
+    def __init__(self) -> None:
+        self.next: list[PictureReading] = []
+        self.captions: list[str] = []
+
+    async def read(
+        self, image: bytes, media_type: str, *, caption: str, people: Sequence[str], today: date
+    ) -> PictureReading:
+        self.captions.append(caption)
+        return self.next.pop(0) if self.next else PictureReading("photo", "Murphy at the park")
+
+
+def _service(
+    factory: async_sessionmaker[AsyncSession], clock: Clock
+) -> tuple[HouseholdPictures, InMemoryPictureStore, Reader]:
+    store = InMemoryPictureStore()
+    reader = Reader()
+    return (
+        HouseholdPictures(factory, store, reader, PillowPictureCleaner(), clock=clock),
+        store,
+        reader,
+    )
+
+
+@pytest.mark.asyncio
+async def test_photo_invite_and_mail_cards(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
+    business_id, ids = await _household(postgres_session_factory, clock)
+    pictures, store, reader = _service(postgres_session_factory, clock)
+
+    [photo] = await pictures.intake(business_id, [(_jpeg(400, 900, gps=True), "image/jpeg")])
+    done = await pictures.process(business_id, [photo], "")
+    assert done == type(done)("Pinned Murphy at the park on the board.", None)
+    [card] = await pictures.cards(business_id)
+    assert (card.kind, card.has_image, card.height > card.width) == ("photo", True, True)
+    large = Image.open(io.BytesIO(await pictures.image(business_id, photo, "large")))
+    assert not large.getexif() and "exif" not in large.info
+
+    clock.advance(timedelta(minutes=1))
+    reader.next.append(
+        PictureReading("invite", "Maya's birthday", "Emily",
+                       PictureEvent(date(2026, 12, 19), time(14), time(16), "Maya's house"))
+    )  # fmt: skip
+    [invite] = await pictures.intake(business_id, [(_jpeg(), "image/png")])
+    done = await pictures.process(business_id, [invite], "party for Emily")
+    assert reader.captions[-1] == "party for Emily"
+    assert done.event_request == (
+        "Add Maya's birthday Sat Dec 19 from 2:00 PM to 4:00 PM at Maya's house for Emily"
+    )
+    assert (await pictures.cards(business_id))[0].member_id == ids["Emily"]
+
+    clock.advance(timedelta(minutes=1))
+    reader.next.append(PictureReading("mail", "Dentist letter", unsure=True,
+                                      summary="Dentist: cleaning Tue Jan 6, 9 AM"))  # fmt: skip
+    [letter] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    done = await pictures.process(business_id, [letter], "")
+    assert "text card" in done.reply and done.event_request is None
+    card = (await pictures.cards(business_id))[0]
+    assert (card.has_image, card.note) == (False, "Dentist: cleaning Tue Jan 6, 9 AM")
+    with pytest.raises(PictureError):
+        await pictures.image(business_id, letter, "large")
+    assert (await pictures.find(business_id, "the dentist letter")).id == letter
+
+    # Not readable as a picture, not an image, or someone else's household: nothing.
+    assert await pictures.intake(business_id, [(b"x", "text/plain")]) == []
+    other, _ = await _household(postgres_session_factory, clock)
+    with pytest.raises(PictureError):
+        await pictures.image(other, photo, "large")
+    assert (await pictures.process(other, [photo], "")).reply == "I couldn't use that picture."
+
+
+@pytest.mark.asyncio
+async def test_board_cap_pins_shelf_and_delete_undo(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
+    business_id, _ = await _household(postgres_session_factory, clock)
+    pictures, store, reader = _service(postgres_session_factory, clock)
+    made = []
+    for n in range(10):
+        clock.advance(timedelta(minutes=1))
+        reader.next.append(PictureReading("photo", f"Photo {n}"))
+        made += await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+        await pictures.process(business_id, made[-1:], "")
+    for picture_id in made[:4]:
+        await pictures.pin(business_id, picture_id)
+    with pytest.raises(PictureError, match="4 cards are already pinned. Unpin one first."):
+        await pictures.pin(business_id, made[4])
+
+    clock.advance(timedelta(minutes=1))
+    eleventh = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    await pictures.process(business_id, eleventh, "")
+    cards = await pictures.cards(business_id)
+    shelf = [c.id for c in cards if c.on_shelf]
+    assert shelf == [made[4]]  # oldest unpinned; pinned ones stay
+    assert sum(not c.on_shelf for c in cards) == 10
+
+    await pictures.unpin(business_id, made[0])
+    await pictures.pin(business_id, made[4])  # back from the shelf, pinned
+    cards = await pictures.cards(business_id)
+    assert [c.id for c in cards if c.on_shelf] == [made[0]]
+
+    deleted = await pictures.delete(business_id, made[1], by="Kitchen")
+    assert deleted.id not in [c.id for c in await pictures.cards(business_id)]
+    clock.advance(timedelta(hours=23))
+    await pictures.undelete(business_id, made[1])
+    await pictures.delete(business_id, made[1], by="text")
+    clock.advance(timedelta(hours=24))
+    with pytest.raises(PictureError, match="more than a day"):
+        await pictures.undelete(business_id, made[1])
+    assert await pictures.sweep() == 1
+    assert not [k for k in store.objects if str(made[1]) in k]
+    assert [k for k in store.objects if str(made[2]) in k]
+
+
+@pytest.mark.asyncio
+async def test_invites_go_to_the_shelf_the_day_after_unless_pinned(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
+    business_id, _ = await _household(postgres_session_factory, clock)
+    pictures, _, reader = _service(postgres_session_factory, clock)
+    invites = []
+    for title in ("Party", "Recital"):
+        reader.next.append(PictureReading("invite", title, event=PictureEvent(date(2026, 12, 6))))
+        invites += await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+        await pictures.process(business_id, invites[-1:], "")
+    await pictures.pin(business_id, invites[1])
+    clock.advance(timedelta(days=1))
+    await pictures.sweep()
+    assert not any(c.on_shelf for c in await pictures.cards(business_id))
+    clock.advance(timedelta(days=1))
+    await pictures.sweep()
+    shelf = {c.title: c.on_shelf for c in await pictures.cards(business_id)}
+    assert shelf == {"Party": True, "Recital": False}
+
+
+def test_cleaner_covers_boxes_and_reader_parses_strictly() -> None:
+    cleaned = PillowPictureCleaner().clean(_jpeg(1000, 1000), [Box(0.5, 0.5, 0.2, 0.2)])
+    large = Image.open(io.BytesIO(cleaned.large)).convert("RGB")
+    assert large.getpixel((600, 600))[0] < 40
+    assert large.getpixel((100, 100))[0] > 150
+    reading = reading_of(
+        {"kind": "invite", "title": "Party", "about": "", "summary": "", "unsure": False,
+         "event": {"day": "2026-12-19", "start": "14:00", "end": "nope", "place": ""},
+         "cover": [{"x": -1, "y": 0.2, "w": 2, "h": 0.1}, {"x": 0, "y": 0, "w": 0, "h": 0}]}
+    )  # fmt: skip
+    assert reading.event == PictureEvent(date(2026, 12, 19), time(14), None, "")
+    assert reading.cover == (Box(0.0, 0.2, 1.0, 0.1),)

@@ -1,8 +1,12 @@
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from typing import Protocol
+from uuid import UUID
+
+import httpx
 
 from gvas.application.ingestion import IngestionStatus, IngestOwnerMessageService
 from gvas.domain.identifiers import MessageId
@@ -36,6 +40,17 @@ def _utc_now() -> datetime:
     return datetime.now(tz=UTC)
 
 
+PICTURES_PER_TEXT = 3
+PICTURE_BYTES = 5_000_000
+PICTURE_PREFIX = "[picture:"
+
+
+class PictureSink(Protocol):
+    async def intake(self, business_id: UUID, images: Sequence[tuple[bytes, str]]) -> list[UUID]:
+        """Keeps the pictures; returns their ids."""
+        ...
+
+
 class TelnyxMessagingIngress:
     """Verifies Telnyx webhooks and performs only the durable ingress handoff.
 
@@ -54,7 +69,13 @@ class TelnyxMessagingIngress:
         public_key: str,
         request_max_age: timedelta,
         clock: Callable[[], datetime] = _utc_now,
+        pictures: PictureSink | None = None,
+        picture_businesses: frozenset[str] = frozenset(),
+        media_client: httpx.AsyncClient | None = None,
     ) -> None:
+        self._pictures = pictures
+        self._picture_businesses = picture_businesses
+        self._media_client = media_client
         self._ingest_service = ingest_service
         self._installations = installations
         self._public_key = public_key
@@ -89,6 +110,8 @@ class TelnyxMessagingIngress:
             return TelnyxIngressOutcome(
                 TelnyxIngressResult.UNAUTHORIZED_SENDER, detail="sender is not an authorized owner"
             )
+        if str(installation.business_id) in self._picture_businesses:
+            event = await self._with_pictures(event, UUID(str(installation.business_id)))
         try:
             inbound = normalize_event(event, installation)
         except TelnyxNormalizationError as error:
@@ -97,6 +120,38 @@ class TelnyxMessagingIngress:
         if outcome.status is IngestionStatus.DUPLICATE:
             return TelnyxIngressOutcome(TelnyxIngressResult.DUPLICATE)
         return TelnyxIngressOutcome(TelnyxIngressResult.ACCEPTED, message_id=outcome.message_id)
+
+    async def _with_pictures(
+        self, event: TelnyxInboundMessageEvent, business_id: UUID
+    ) -> TelnyxInboundMessageEvent:
+        """Saves a household text's pictures right away (the carrier's links
+        expire) and tells Mom Bot about them in the text. Links are never
+        logged or kept."""
+
+        message = event.message
+        if self._pictures is None or self._media_client is None or not message.media:
+            return event
+        images: list[tuple[bytes, str]] = []
+        for media in message.media:
+            kind = (media.content_type or "").split(";")[0].strip().lower()
+            if not media.url or not kind.startswith("image/"):
+                continue
+            if len(images) >= PICTURES_PER_TEXT:
+                break
+            try:
+                response = await self._media_client.get(media.url, timeout=20.0)
+            except httpx.HTTPError:
+                continue
+            if response.status_code == 200 and 0 < len(response.content) <= PICTURE_BYTES:
+                images.append((response.content, kind))
+        if not images:
+            return event
+        ids = await self._pictures.intake(business_id, images)
+        if not ids:
+            return event
+        caption = (message.text or "").strip()
+        text = f"{PICTURE_PREFIX}{','.join(str(i) for i in ids)}] {caption}".strip()
+        return event.model_copy(update={"message": message.model_copy(update={"text": text})})
 
 
 def _decode(body: bytes) -> Mapping[str, object]:
