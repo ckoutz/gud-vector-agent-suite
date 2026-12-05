@@ -282,7 +282,8 @@ class HouseholdPictures:
             return Processed("I couldn't use that picture.")
         reply = "Pinned " + ", ".join(pinned) + " on the board."
         if unread:
-            reply += f" I couldn't read {'one picture' if unread == 1 else f'{unread} pictures'} just now; please send it again in a bit."
+            count = "one picture" if unread == 1 else f"{unread} pictures"
+            reply += f" I couldn't read {count} just now; please send it again in a bit."
         if failed:
             reply += f" I couldn't open {'one picture' if failed == 1 else f'{failed} pictures'}."
         return Processed(reply, requests[0] if requests else None)
