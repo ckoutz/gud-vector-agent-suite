@@ -124,7 +124,53 @@ The worker runs `sweep()` every minute.
 - Refresh tokens are sealed with AES-GCM (`CalendarTokenCipher`, key in
   `GVAS_CALENDAR_TOKEN_KEY`), bound to the link id. `GoogleAccessTokens` exchanges
   a refresh token for an access token, and `invalid_grant` means reconnect.
-- Still to build: the OAuth connect/reconnect screen (V1d owner tools), the
-  worker job (5-minute polling plus push after each change), and Google watch
-  channels with renewal. All of it needs a Google Cloud OAuth client before it
-  can run against a real account.
+- The sealed refresh token lives on the link (`refresh_token_sealed`,
+  migration `0038_scheduling_link_token`); `StoredRefreshTokens` stores it and
+  resolves a link's `credentials_ref` (its own id). A missing or unopenable
+  token means reconnect.
+- Every minute the worker runs `run_sync_round`: it re-reads busy times for
+  links not synced in 5 minutes (the polling fallback) and pushes changed
+  visits to every write link. One link's failure never stops the others, and a
+  revoked token marks that link `reconnect`. It runs only when
+  `GVAS_GOOGLE_OAUTH_CLIENT_ID`, `GVAS_GOOGLE_OAUTH_CLIENT_SECRET` and
+  `GVAS_CALENDAR_TOKEN_KEY` are all set; a malformed key stops the worker at
+  startup.
+- Connecting (`GoogleCalendarConnect`, `CalendarConnectPort`): owner-only
+  `GET /v1/owner/calendar/google` (available, state, lastSyncAt),
+  `POST .../start` (the Google sign-in address) and `POST .../finish` (code and
+  state from Google's redirect). The state is HMAC-signed, names the business
+  and expires in 10 minutes. Scopes: `calendar.freebusy` and
+  `calendar.app.created` only. Finishing creates one "Güd Office visits"
+  calendar (reused on reconnect), stores the sealed refresh token and leaves
+  `last_sync_at` empty, so offers pause until the first read (within a minute).
+  Needs `GVAS_GOOGLE_REDIRECT_URI` (the site's
+  `/portal/owner/calendar/google` page) as well as the client and key.
+- Change notices (`GoogleChangeWatch`, `ExternalWatchPort`): with
+  `GVAS_GOOGLE_NOTIFY_URL` set (our public `/v1/calendar/google/notify`), the
+  worker opens a 7-day channel on each linked calendar and replaces it a day
+  before it expires (new channel first, then the old one is closed). A notice
+  carries no details; one with a valid HMAC channel token sets
+  `sync_requested_at`, and the next round (within a minute) re-reads that
+  calendar. Polling every 5 minutes stays as the fallback.
+- Scopes: `calendar.events.freebusy` (free/busy reads and change notices on the
+  owner's calendar, no titles) and `calendar.app.created` (the visits calendar).
+- Site: Connect / Reconnect on the owner Calendar page; Google returns to
+  `/portal/owner/calendar/google`, which finishes through GVAS.
+
+## Owner calendar (V1d, in progress)
+
+- `SchedulingEngine.move` moves a confirmed visit. The visit keeps its buffers
+  and the database still refuses overlaps (`SlotTakenError`). The version goes
+  up, unsent reminders for the old time are skipped, and the customer gets the
+  RESCHEDULED message with the updated invite.
+- `VisitEditorPort` (`add_visit`, `move_visit`, `cancel_visit`) is implemented by
+  `EngineAvailability` and routed by `SchedulerRouter`. A Calendly business is
+  refused ("Visits booked through Calendly are changed in Calendly."). A
+  phone-in visit goes through `book_approved`, so it gets the same overlap
+  guarantee as a website booking.
+- HTTP, owner session only: `POST /v1/owner/visits`,
+  `POST /v1/owner/visits/{event_id}/move`, `POST /v1/owner/visits/{event_id}/cancel`.
+  A refusal is a 409 with an owner-safe `detail`. Calendar entries carry
+  `eventId` and `status` for engine visits.
+- Not yet: click-and-drag blocked time from the dashboard (blocks still come
+  from text), and a status for completed or no-show visits on the calendar.

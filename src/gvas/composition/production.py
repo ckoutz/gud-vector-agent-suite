@@ -39,6 +39,7 @@ from gvas.config import (
     CostCeilingSettings,
     DatabaseUrlError,
     DemoSettings,
+    GoogleCalendarSettings,
     IntakeSettings,
     ObjectStorageSettings,
     OpenAISettings,
@@ -79,6 +80,7 @@ from gvas.infrastructure.demo import (
     LoggedVisitEmail,
     NoAttachments,
 )
+from gvas.infrastructure.google_connect import GoogleCalendarConnect
 from gvas.infrastructure.object_storage import R2ObjectStorage
 from gvas.infrastructure.openai_checklist_evidence import OpenAIChecklistEvidenceAnnotator
 from gvas.infrastructure.openai_contradiction_guard import OpenAIContradictionGuard
@@ -143,12 +145,14 @@ from gvas.infrastructure.telnyx.installations import (
 from gvas.infrastructure.usage_ledger import SqlUsageLedger
 from gvas.infrastructure.visit_links import VisitLinkService
 from gvas.interfaces.http.app import create_app
+from gvas.interfaces.http.google_calendar import create_google_notify_router
 from gvas.interfaces.http.owner import create_owner_router
 from gvas.interfaces.http.portal import create_portal_router
 from gvas.interfaces.http.public import PerIpRateLimiter, create_public_router
 from gvas.interfaces.http.visits import create_visit_router
 from gvas.interfaces.logging_setup import configure_logging
 from gvas.scheduling.core.engine import SchedulingEngine
+from gvas.scheduling.field_service.booking import FieldServiceScheduling
 
 if TYPE_CHECKING:
     from gvas.interfaces.demo_sandboxes import DemoSandboxes
@@ -186,6 +190,7 @@ class ProductionSettings:
     cost_ceilings: CostCeilingSettings = field(default_factory=CostCeilingSettings)
     intake: IntakeSettings = field(default_factory=IntakeSettings)
     demo: DemoSettings = field(default_factory=DemoSettings)
+    google: GoogleCalendarSettings = field(default_factory=GoogleCalendarSettings)
 
     def usage_ceilings(self) -> UsageCeilings:
         return UsageCeilings(
@@ -210,6 +215,7 @@ def load_production_settings() -> ProductionSettings:
         cost_ceilings=CostCeilingSettings(),
         intake=IntakeSettings(),
         demo=DemoSettings(),
+        google=GoogleCalendarSettings(),
     )
     if settings.demo.mode:
         _require_demo_isolation(settings)
@@ -532,6 +538,7 @@ def build_demo_ports(
             session_factory, engine_calendar, DemoBookedEvents(session_factory, settings.demo)
         ),
         schedule_blocks=availability,
+        visit_editor=availability,
         intake_agent=OpenAIIntakeAgent(settings.openai, client, usage_ledger=usage_ledger),
         owner_assistant=OpenAIOwnerAssistant(settings.openai, client, usage_ledger=usage_ledger),
         customer_email=customer_email,
@@ -557,6 +564,19 @@ def build_demo_ports(
         report_generation=DeterministicReportGenerator(),
         source_attachments=attachments,
         usage_ledger=usage_ledger,
+    )
+
+
+def _calendar_connect(
+    settings: ProductionSettings,
+    client: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> GoogleCalendarConnect | None:
+    if not (settings.google.is_configured and settings.google.redirect_uri):
+        return None
+    engine = SchedulingEngine(session_factory)
+    return GoogleCalendarConnect(
+        settings.google, client, session_factory, FieldServiceScheduling(engine, session_factory)
     )
 
 
@@ -658,6 +678,8 @@ def build_production_ports(
         availability=availability,
         booked_events=booked_events,
         schedule_blocks=availability,
+        visit_editor=availability,
+        calendar_connect=_calendar_connect(settings, client, session_factory),
         calendar_feed=IcsCalendarFeed(client),
         intake_agent=intake_agent,
         owner_assistant=owner_assistant,
@@ -738,6 +760,10 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
     routers.append(
         create_visit_router(VisitLinkService(session_factory, SchedulingEngine(session_factory)))
     )
+    if resolved.google.is_configured and resolved.google.notify_url:
+        routers.append(
+            create_google_notify_router(session_factory, resolved.google.oauth_client_secret)
+        )
     routers.append(
         create_public_router(
             application.public_quotes,
