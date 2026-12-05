@@ -2,6 +2,7 @@
 screen's display link may only cross one off or back on. A crossed-off chore
 stays (shown crossed off) until the next local midnight, then leaves."""
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
@@ -17,6 +18,8 @@ from gvas.scheduling.household.records import (
     HouseholdTextConsentRecord,
 )
 from gvas.scheduling.household.reminders import HouseholdReminders, ReminderTexter, in_quiet_hours
+
+logger = logging.getLogger(__name__)
 
 #: A person gets at most one text an hour about to-dos added on the screen.
 NOTICE_EVERY = timedelta(hours=1)
@@ -180,10 +183,15 @@ class HouseholdChores:
                 if in_quiet_hours(now, zone) or (last is not None and now - last < NOTICE_EVERY):
                     continue
                 items = "; ".join(r.text for r in rows)
-                await texter.send(
-                    business_id, phone, f"New on your sticky: {items}"[:300],
-                    key=f"household.todo:{member_id}:{rows[0].id}",
-                )  # fmt: skip
+                try:
+                    await texter.send(
+                        business_id, phone, f"New on your sticky: {items}"[:300],
+                        key=f"household.todo:{member_id}:{rows[0].id}",
+                    )  # fmt: skip
+                except Exception:
+                    # Left waiting for the next sweep; others still get theirs.
+                    logger.exception("household to-do notice failed")
+                    continue
                 sent += 1
             async with self._sessions() as session, session.begin():
                 for row in rows:
