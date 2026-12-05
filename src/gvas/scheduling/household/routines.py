@@ -26,6 +26,7 @@ from gvas.scheduling.household.reminders import HouseholdReminders
 KINDS = ("fixed", "home", "turns")
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 STALE_NOTE = "calendar not updated"
+MAX_PEOPLE = 8
 
 #: Who is working on each day from ``start`` up to ``end``, and whether the
 #: calendar copy is out of date.
@@ -126,6 +127,8 @@ class HouseholdChoreRules:
             raise ValueError("A fixed chore is for one person.")
         if not 0 < weekdays < 128:
             raise ValueError("Say which days (like Wednesday).")
+        if len(people) > MAX_PEOPLE:
+            raise ValueError(f"A chore can rotate among at most {MAX_PEOPLE} people.")
         rule_id = uuid4()
         async with self._sessions() as session, session.begin():
             found = set(
@@ -133,11 +136,12 @@ class HouseholdChoreRules:
                     select(HouseholdMemberRecord.resource_id).where(
                         HouseholdMemberRecord.business_id == business_id,
                         HouseholdMemberRecord.resource_id.in_(people),
+                        HouseholdMemberRecord.is_group.is_(False),
                     )
                 )
             )
             if found != set(people):
-                raise ValueError("That person isn't in this household.")
+                raise ValueError("A chore goes to people in this household, not the Family.")
             session.add(
                 HouseholdChoreRuleRecord(
                     id=rule_id, business_id=business_id, text=text, kind=kind,
@@ -220,6 +224,22 @@ class HouseholdChoreRules:
             for rule in due
             if (r := made_rows.get(rule.id)) is not None
         ]
+
+    async def decide_all(self) -> int:
+        """Decide today's chores for every household with rules, so turns
+        move on even on a day nobody looks at the screen or texts."""
+
+        async with self._sessions() as session:
+            households = list(
+                await session.scalars(
+                    select(HouseholdChoreRuleRecord.business_id)
+                    .where(HouseholdChoreRuleRecord.removed_at.is_(None))
+                    .distinct()
+                )
+            )
+        for business_id in households:
+            await self.today(business_id)
+        return len(households)
 
     async def ahead(self, business_id: UUID, days: int = 7) -> list[tuple[date, str, UUID, str]]:
         """(day, chore, who, why) from today for ``days`` days. Today is as

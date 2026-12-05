@@ -133,16 +133,21 @@ async def test_rules_check_people_and_remove(
     clock = Clock(datetime(2026, 12, 6, 9, tzinfo=LA))  # Sunday
     business_id, ids = await _household(factory, clock)
     _, other = await _household(factory, clock)
+    family = await HouseholdCalendar(factory, clock=clock).add_member(
+        business_id, name="Family", time_zone="America/Los_Angeles", is_group=True
+    )
     rules = HouseholdChoreRules(factory, working=Calendar(), clock=clock)
     sunday = weekday_mask(["Sunday"])
     for kind, people in (("fixed", [ids["Cam"], ids["Emily"]]), ("turns", []),
                          ("home", [ids["Cam"], ids["Cam"]]), ("weird", [ids["Cam"]]),
-                         ("fixed", [other["Cam"]])):  # fmt: skip
+                         ("fixed", [other["Cam"]]), ("fixed", [family]),
+                         ("turns", [uuid4() for _ in range(9)])):  # fmt: skip
         with pytest.raises(ValueError):
             await rules.add(business_id, "Plants", kind=kind, people=people, weekdays=sunday)
     plants = await rules.add(
         business_id, "Water the plants", kind="fixed", people=[ids["Emily"]], weekdays=sunday
     )
+    assert await rules.decide_all() == 1
     [line] = await rules.today(business_id)
     assert line.member_id == ids["Emily"]
     assert await rules.remove(business_id, plants)
