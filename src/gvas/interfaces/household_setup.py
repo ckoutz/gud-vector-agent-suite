@@ -83,6 +83,18 @@ async def _run(arguments: argparse.Namespace) -> None:
                 raise SystemExit(str(error)) from error
             print(f"{arguments.member} is also: {saved or '(no other names)'}")
             return
+        if arguments.command == "text-events":
+            reminders = HouseholdReminders(sessions)
+            try:
+                member = await reminders.member_id(household_id, arguments.member)
+                if member is None:
+                    raise ReminderError("Say which member.")
+                await reminders.set_text_events(household_id, member, on=arguments.on)
+            except ReminderError as error:
+                raise SystemExit(str(error)) from error
+            where = "their own calendar" if arguments.on else "the Family calendar"
+            print(f"events texted in for {arguments.member} go on {where}")
+            return
         if arguments.command == "consent":
             reminders = HouseholdReminders(sessions)
             try:
@@ -173,6 +185,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     home.add_argument("--place", required=True, help='e.g. "Concord, California"')
     home.add_argument("--lat", type=float, required=True)
     home.add_argument("--lon", type=float, required=True)
+    text_events = commands.add_parser(
+        "text-events", help="whether texted-in events for a member go on their own calendar"
+    )
+    text_events.add_argument("--household", required=True)
+    text_events.add_argument("--member", required=True)
+    on_off = text_events.add_mutually_exclusive_group(required=True)
+    on_off.add_argument("--on", dest="on", action="store_true")
+    on_off.add_argument("--off", dest="on", action="store_false")
     consent = commands.add_parser("consent")
     consent.add_argument("--household", required=True)
     consent.add_argument("--member", required=True)

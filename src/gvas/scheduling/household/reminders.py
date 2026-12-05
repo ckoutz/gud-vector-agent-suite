@@ -167,11 +167,13 @@ class HouseholdReminders:
             )  # fmt: skip
             members = rows.all()
         wanted = fold_name(name)
+        if not wanted:
+            raise ReminderError(f"No one in the household is called {name.strip()}.")
         for row in members:
             if fold_name(row.name) == wanted:
                 return UUID(str(row.id))
         for row in members:
-            if wanted in {fold_name(alias) for alias in row.aliases.split(",")}:
+            if wanted in {fold_name(alias) for alias in row.aliases.split(",") if alias.strip()}:
                 return UUID(str(row.id))
         raise ReminderError(f"No one in the household is called {name.strip()}.")
 
@@ -423,6 +425,36 @@ class HouseholdReminders:
             )
             .values(revoked_at=now)
         )
+
+    async def event_calendar(self, business_id: UUID, name: str | None) -> tuple[UUID | None, str]:
+        """Whose calendar a texted-in event "for" ``name`` goes on: the
+        member's own, or None (the Family calendar) for no name, the family,
+        or a member whose own calendar isn't in use yet. Plus how to say it."""
+
+        try:
+            member = await self.member_id(business_id, name)
+        except ReminderError:
+            # A member's own names win; otherwise "family" means the group.
+            if fold_name(name or "") in {"family", "everyone", "us"}:
+                return None, "the Family calendar"
+            raise
+        if member is None:
+            return None, "the Family calendar"
+        async with self._sessions() as session:
+            row = await session.get(HouseholdMemberRecord, member)
+            names = await self._names(session, business_id)
+        if row is None or row.is_group:
+            return None, "the Family calendar"
+        if not row.text_events:
+            return None, f"the Family calendar ({names[member]}'s isn't connected yet)"
+        return member, f"{names[member]}'s calendar"
+
+    async def set_text_events(self, business_id: UUID, member_id: UUID, *, on: bool) -> None:
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdMemberRecord, member_id, with_for_update=True)
+            if row is None or row.business_id != business_id:
+                raise ReminderError("That person isn't in this household.")
+            row.text_events = on
 
     async def recipients(self, business_id: UUID) -> list[Recipient]:
         async with self._sessions() as session:

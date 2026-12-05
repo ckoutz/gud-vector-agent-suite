@@ -29,6 +29,11 @@ class HouseholdMemberRecord(Base):
     work_blocks: Mapped[bool] = mapped_column(Boolean, nullable=False)
     #: Other names texts may use for this member, comma separated (e.g. "Cameron").
     aliases: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    #: Whether events texted in "for" this member go on their own calendar
+    #: (off until they use it; such events go on Family instead).
+    text_events: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
 
 
 class HouseholdDisplayLinkRecord(Base):
