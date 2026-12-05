@@ -366,6 +366,10 @@ class HouseholdPictures:
                 raise PictureError("It's been more than a day; that card is gone.")
             row.deleted_at = None
             row.deleted_by = None
+            if row.pinned_at is not None:
+                pins = [r for r in await self._live(session, business_id) if r.pinned_at]
+                if len([r for r in pins if r.id != row.id]) >= MAX_PINS:
+                    row.pinned_at = None
             card = _card(row)
         await self._make_room(business_id)
         return card
