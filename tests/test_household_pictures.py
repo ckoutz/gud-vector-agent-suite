@@ -404,3 +404,58 @@ async def test_a_back_with_the_date_offers_the_event_and_lends_its_date(
     assert (await pictures.find(business_id, "bake sale", besides=newest.id)).id == front
     card = await pictures.pair(business_id, front, back)
     assert card.event_day == date(2026, 12, 12)
+
+
+@pytest.mark.asyncio
+async def test_paper_is_cropped_to_its_edges_and_the_original_kept(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
+    business_id, _ = await _household(postgres_session_factory, clock)
+    pictures, store, reader = _service(postgres_session_factory, clock)
+    ranch = "McGowan Family Ranch, Moss Landing"
+    wedding = PictureEvent(date(2027, 5, 8), time(16), time(21), ranch,
+                           notes="Dinner and dancing to follow")  # fmt: skip
+    held = Box(0.25, 0.2, 0.5, 0.6)
+    reader.next.append(
+        PictureReading("invite", "Shelby and Kyle's wedding", event=wedding, crop=held)
+    )
+    [invite] = await pictures.intake(business_id, [(_jpeg(1000, 1000), "image/jpeg")])
+    done = await pictures.process(business_id, [invite], "")
+    assert done.event_request == (
+        'Add "Shelby and Kyle\'s wedding" Sat May 8 from 4:00 PM to 9:00 PM, location McGowan '
+        "Family Ranch, Moss Landing, notes Dinner and dancing to follow, for family"
+    )
+    [card] = await pictures.cards(business_id)
+    assert (card.width, card.height) == (540, 640)  # the card plus a 2% margin
+    original = Image.open(io.BytesIO(await store.get(business_id, invite, "original")))
+    assert original.size == (1000, 1000)
+
+    # Unsure edges (almost the whole picture) or a photo: kept whole, quietly.
+    reader.next.append(PictureReading("invite", "Bake sale", crop=Box(0, 0, 0.98, 0.98)))
+    reader.next.append(PictureReading("photo", "Murphy", crop=held))
+    ids = await pictures.intake(business_id, [(_jpeg(1000, 1000), "image/jpeg")] * 2)
+    for one in ids:
+        await pictures.process(business_id, [one], "")
+    sizes = {c.title: (c.width, c.height) for c in await pictures.cards(business_id)}
+    assert sizes["Bake sale"] == sizes["Murphy"] == (1000, 1000)
+
+    # A card already on the board, read again and cropped.
+    reader.next.append(PictureReading("invite", "Bake sale", crop=held))
+    bake = next(c for c in await pictures.cards(business_id) if c.title == "Bake sale")
+    assert (await pictures.recrop(business_id, bake.id)).width == 540
+    reader.next.append(PictureReading("invite", "Bake sale"))
+    with pytest.raises(PictureError, match="edges"):
+        await pictures.recrop(business_id, bake.id)
+
+
+def test_reader_parses_the_card_edges_and_notes() -> None:
+    reading = reading_of(
+        {"kind": "invite", "title": "Shelby and Kyle's wedding", "about": "", "summary": "",
+         "unsure": False, "cover": [], "card": {"x": 0.2, "y": 0.1, "w": 0.9, "h": 0.5},
+         "event": {"day": "2027-05-08", "start": "16:00", "end": "21:00", "place": "",
+                   "rsvp": "", "notes": " Dinner and  dancing to follow "}}
+    )  # fmt: skip
+    assert reading.crop == Box(0.2, 0.1, 0.8, 0.5)
+    assert reading.event is not None and reading.event.notes == "Dinner and dancing to follow"
+    assert reading_of({"kind": "photo", "card": {"x": 0, "y": 0, "w": 0, "h": 0}}).crop is None

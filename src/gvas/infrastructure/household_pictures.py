@@ -33,6 +33,7 @@ SMALL = (480, 720)
 LARGE = (1200, 1600)
 READ_SIZE = (1600, 1600)
 COVER_PAD = 0.01
+CROP_PAD = 0.02
 
 
 class InMemoryPictureStore:
@@ -81,7 +82,7 @@ def _jpeg(picture: Image.Image, size: tuple[int, int]) -> tuple[bytes, int, int]
 
 
 class PillowPictureCleaner:
-    def clean(self, image: bytes, cover: Sequence[Box]) -> CleanedPicture:
+    def clean(self, image: bytes, cover: Sequence[Box], crop: Box | None = None) -> CleanedPicture:
         picture = _upright(image)
         if cover:
             draw = ImageDraw.Draw(picture)
@@ -93,6 +94,16 @@ class PillowPictureCleaner:
                 y1 = min(1.0, box.y + box.h + COVER_PAD) * h
                 if x1 > x0 and y1 > y0:
                     draw.rectangle((x0, y0, x1, y1), fill=(20, 20, 20))
+        if crop is not None:
+            w, h = picture.size
+            edges = (
+                round(max(0.0, crop.x - CROP_PAD) * w),
+                round(max(0.0, crop.y - CROP_PAD) * h),
+                round(min(1.0, crop.x + crop.w + CROP_PAD) * w),
+                round(min(1.0, crop.y + crop.h + CROP_PAD) * h),
+            )
+            if edges[2] - edges[0] > 1 and edges[3] - edges[1] > 1:
+                picture = picture.crop(edges)
         small, _, _ = _jpeg(picture, SMALL)
         large, width, height = _jpeg(picture, LARGE)
         return CleanedPicture(small=small, large=large, width=width, height=height)
@@ -105,14 +116,26 @@ Return JSON only.
   or notice) or "doc" (any other document).
 - title: 2 to 5 plain words naming it, like "Maya's birthday party",
   "Dentist letter", "Murphy at the beach". No private details, and never the
-  place or address (that goes in place).
+  place or address (that goes in place). For an invite, always the first
+  names of the people it's for or hosting and what it is, like "Shelby and
+  Kyle's wedding" or "Maya's 7th birthday"; never a generic title like
+  "Wedding celebration" or "Birthday party".
 - about: which of these people it is for or about, exactly as written, or ""
   if unclear or the whole family: {people}. The caption, if any, wins.
 - event: only for an invite with a readable date. day as YYYY-MM-DD (today is
   {today}; pick the next such date), start and end as HH:MM 24-hour or "",
   place as the full street address as printed (like "45 Oak Street,
   Concord"), else the place's name, or "". rsvp is the RSVP, reply-by or
-  sign-up deadline as YYYY-MM-DD, or "". Otherwise all five are "".
+  sign-up deadline as YYYY-MM-DD, or "". end is the printed end time; if
+  none is printed but dinner, a reception or a party follows, a sensible end
+  (a wedding or celebration with dinner: 5 hours after start; a dinner: 3
+  hours), else "". notes is one short line of what follows or what to bring
+  as printed, like "Dinner and dancing to follow", or "". Otherwise all six
+  are "".
+- card: when the picture shows a card, invitation, flyer, letter or document
+  held in a hand or lying on something, the box of its edges as fractions of
+  the upright picture (x, y from the top left; w, h). All 0 for photos, or if
+  the paper fills the picture or you can't see all its edges.
 - cover: for mail and documents, boxes over every account or policy number,
   street address, barcode, QR code, phone number, email, ID or member number,
   signature and amount owed, as fractions of the upright picture (x, y from
@@ -127,7 +150,7 @@ _TEXT = {"type": "string"}
 SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["kind", "title", "about", "event", "cover", "unsure", "summary"],
+    "required": ["kind", "title", "about", "event", "card", "cover", "unsure", "summary"],
     "properties": {
         "kind": {"type": "string", "enum": list(KINDS)},
         "title": _TEXT,
@@ -135,8 +158,14 @@ SCHEMA: dict[str, Any] = {
         "event": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["day", "start", "end", "place", "rsvp"],
-            "properties": {k: _TEXT for k in ("day", "start", "end", "place", "rsvp")},
+            "required": ["day", "start", "end", "place", "rsvp", "notes"],
+            "properties": {k: _TEXT for k in ("day", "start", "end", "place", "rsvp", "notes")},
+        },
+        "card": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["x", "y", "w", "h"],
+            "properties": {k: {"type": "number"} for k in ("x", "y", "w", "h")},
         },
         "cover": {
             "type": "array",
@@ -182,6 +211,7 @@ def reading_of(payload: dict[str, Any]) -> PictureReading:
             end=_clock_time(str(event_data.get("end") or "")),
             place=" ".join(str(event_data.get("place") or "").split())[:120],
             rsvp=_day(str(event_data.get("rsvp") or "")),
+            notes=" ".join(str(event_data.get("notes") or "").split())[:200],
         )
     cover = []
     for raw in payload.get("cover") or []:
@@ -199,7 +229,17 @@ def reading_of(payload: dict[str, Any]) -> PictureReading:
         cover=tuple(cover),
         unsure=bool(payload.get("unsure")),
         summary=str(payload.get("summary") or ""),
+        crop=_box(payload.get("card")),
     )
+
+
+def _box(raw: Any) -> Box | None:
+    try:
+        x, y, w, h = (min(1.0, max(0.0, float(raw[k]))) for k in ("x", "y", "w", "h"))
+    except (KeyError, TypeError, ValueError):
+        return None
+    w, h = min(w, 1.0 - x), min(h, 1.0 - y)
+    return Box(x, y, w, h) if w > 0 and h > 0 else None
 
 
 class OpenAIPictureReader:
