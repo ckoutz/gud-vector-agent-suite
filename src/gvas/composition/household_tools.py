@@ -44,8 +44,9 @@ from gvas.scheduling.household.routines import (
 )
 from gvas.scheduling.household.weather import FetchForecast, HouseholdWeather
 
-MOM_BOT_PROMPT = f"""You are Mom Bot, the family assistant for one household. A household
+MOM_BOT_PROMPT = f"""You are Oma, the family assistant for one household. A household
 member is texting you. Today and the household's name are in the first message.
+If anyone asks your name, you are Oma.
 
 - Answer in plain, friendly text-message style: short, no markdown, under
   {OWNER_ASSISTANT_REPLY_MAX_CHARS} characters.
@@ -891,6 +892,17 @@ THREAD_TEXTS = 8
 THREAD_WINDOW = timedelta(hours=2)
 
 
+# "Oma, remind me..." / "Hey Oma, who has trash?" mean the same as without it.
+_OMA = re.compile(r"^\s*(?:(?:hey|hi|hello|ok|okay)[\s,]+)?oma\b[\s,:;.!-]*", re.IGNORECASE)
+
+
+def without_name(text: str) -> str:
+    """The text without a leading "Oma" or "Hey Oma"; a bare "Oma" stays."""
+
+    rest = _OMA.sub("", text, count=1)
+    return rest if rest.strip() else text
+
+
 class HouseholdAwareAnswering:
     """Sends a household's messages to Mom Bot and every other business's to Gus."""
 
@@ -924,6 +936,7 @@ class HouseholdAwareAnswering:
             )
         if text.startswith(PICTURE_PREFIX):
             return await self._picture(business_id, text, conversation_ref)
+        text = without_name(text)
         if not history and conversation_ref:
             history = await self._thread(UUID(str(business_id)), text, conversation_ref)
         return plain_text(
