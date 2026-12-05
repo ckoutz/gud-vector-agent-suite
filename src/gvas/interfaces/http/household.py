@@ -69,6 +69,8 @@ class EventOut(BaseModel):
     notes: str = ""
     #: The screen may edit or delete it (Family and allowed calendars only).
     editable: bool = False
+    #: Its Google id, for edit and delete (only when editable).
+    ref: str | None = None
 
 
 class TagOut(BaseModel):
@@ -422,6 +424,7 @@ def create_household_display_router(
                     location=e.location,
                     notes=e.notes,
                     editable=editable(e.member_id),
+                    ref=e.external_id if editable(e.member_id) else None,
                 )  # fmt: skip
                 for e in view.events
             ],

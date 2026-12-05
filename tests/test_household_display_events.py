@@ -173,6 +173,7 @@ async def test_screen_edits_and_deletes_only_family_and_allowed_calendars(
         assert [events[t]["editable"] for t in ("Dentist", "Surprise", "Dinner")] == [
             True, False, True,
         ]  # fmt: skip
+        assert [events[t]["ref"] for t in ("Dentist", "Surprise", "Dinner")] == ["g1", None, "g3"]
 
         change = {"member_id": str(ids["Cam"]), "ref": "g1", "title": "Dentist (moved)",
                   "day": "2026-12-09", "time": "15:00", "minutes": 30,
