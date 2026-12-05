@@ -33,6 +33,8 @@ class MemberOut(BaseModel):
     name: str
     color: str | None
     is_group: bool
+    # False while the person's own calendar can't take new events yet.
+    own_calendar: bool = True
 
 
 class EventOut(BaseModel):
@@ -244,7 +246,13 @@ def create_household_display_router(
         return DisplayOut(
             time_zone=view.time_zone,
             members=[
-                MemberOut(id=str(m.id), name=m.name, color=m.color, is_group=m.is_group)
+                MemberOut(
+                    id=str(m.id),
+                    name=m.name,
+                    color=m.color,
+                    is_group=m.is_group,
+                    own_calendar=m.own_calendar,
+                )
                 for m in view.members
             ],
             events=[
