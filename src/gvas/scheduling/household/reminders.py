@@ -325,7 +325,23 @@ class HouseholdReminders:
                 Recipient(names[row.member_id], row.phone) for row in rows if row.member_id in names
             ]
 
-    async def send_due(self, texter: ReminderTexter, *, zone_of: Callable[[UUID], ZoneInfo]) -> int:
+    async def zone(self, business_id: UUID) -> ZoneInfo:
+        """The household's zone: its first member's, else Los Angeles."""
+
+        async with self._sessions() as session:
+            zone = await session.scalar(
+                select(SchedulingResourceRecord.time_zone)
+                .join(
+                    HouseholdMemberRecord,
+                    HouseholdMemberRecord.resource_id == SchedulingResourceRecord.id,
+                )
+                .where(HouseholdMemberRecord.business_id == business_id)
+                .order_by(SchedulingResourceRecord.created_at)
+                .limit(1)
+            )
+        return ZoneInfo(zone or "America/Los_Angeles")
+
+    async def send_due(self, texter: ReminderTexter) -> int:
         """Texts every reminder that is due and outside quiet hours, then moves
         it to its next time (a one-off ends). Each due time is sent once."""
 
@@ -343,7 +359,7 @@ class HouseholdReminders:
             )
         sent = 0
         for reminder in due:
-            zone = zone_of(reminder.business_id)
+            zone = await self.zone(reminder.business_id)
             if in_quiet_hours(now, zone):
                 continue
             sent += await self._send_one(texter, reminder, zone, now)

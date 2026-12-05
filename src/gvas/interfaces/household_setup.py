@@ -8,6 +8,9 @@
     gvas-household-setup display-link --household <uuid> --label "Kitchen iPad"
     gvas-household-setup links --household <uuid>
     gvas-household-setup revoke --household <uuid> --link <uuid>
+    gvas-household-setup consent --household <uuid> --member Cam --phone +1... \
+        --source "Cameron, in person"        # Mom Bot may text this member
+    gvas-household-setup consent --household <uuid> --member Cam --revoke
 
 Members are named exactly like the family account's Google calendars; the
 sign-in finds each calendar by that name. Vacation rings nest outer to
@@ -16,6 +19,7 @@ inner by --ring-rank (lowest outermost); work rings sit inside them.
 
 import argparse
 import asyncio
+import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
@@ -27,6 +31,7 @@ from gvas.infrastructure.household_google import household_connect_url
 from gvas.infrastructure.models import Business
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.display import HouseholdDisplayLinks
+from gvas.scheduling.household.reminders import HouseholdReminders, ReminderError
 
 
 async def _run(arguments: argparse.Namespace) -> None:
@@ -58,6 +63,25 @@ async def _run(arguments: argparse.Namespace) -> None:
             )
             print(f"member {arguments.name}: {member_id}")
             return
+        if arguments.command == "consent":
+            reminders = HouseholdReminders(sessions)
+            try:
+                texted = await reminders.member_id(household_id, arguments.member)
+            except ReminderError as error:
+                raise SystemExit(str(error)) from error
+            if texted is None:
+                raise SystemExit("name the member")
+            if arguments.revoke:
+                await reminders.revoke_consent(household_id, texted)
+                print(f"Mom Bot no longer texts {arguments.member}")
+                return
+            if not arguments.phone or not arguments.source:
+                raise SystemExit("--phone and --source are needed to record a yes")
+            await reminders.consent(
+                household_id, member_id, arguments.phone, source=arguments.source
+            )
+            print(f"Mom Bot may text {arguments.member} at {arguments.phone}")
+            return
         links = HouseholdDisplayLinks(sessions)
         if arguments.command == "display-link":
             issued = await links.issue(household_id, arguments.label)
@@ -81,6 +105,12 @@ async def _run(arguments: argparse.Namespace) -> None:
             raise SystemExit(str(refused)) from refused
     finally:
         await engine.dispose()
+
+
+def _e164(value: str) -> str:
+    if not re.fullmatch(r"\+[1-9]\d{7,14}", value):
+        raise argparse.ArgumentTypeError("use the +1... form")
+    return value
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -107,6 +137,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     revoke = commands.add_parser("revoke")
     revoke.add_argument("--household", required=True)
     revoke.add_argument("--link", required=True)
+    consent = commands.add_parser("consent")
+    consent.add_argument("--household", required=True)
+    consent.add_argument("--member", required=True)
+    consent.add_argument("--phone", type=_e164)
+    consent.add_argument("--source", help="how the yes was given")
+    consent.add_argument("--revoke", action="store_true")
     asyncio.run(_run(parser.parse_args(argv)))
     return 0
 

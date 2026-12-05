@@ -88,10 +88,10 @@ async def test_reminder_texts_consenting_members_once_and_moves_on(
     )  # fmt: skip
     texter = Texter()
 
-    assert await reminders.send_due(texter, zone_of=lambda _: LA) == 0
+    assert await reminders.send_due(texter) == 0
     clock.advance(timedelta(hours=1))
-    assert await reminders.send_due(texter, zone_of=lambda _: LA) == 1
-    assert await reminders.send_due(texter, zone_of=lambda _: LA) == 0
+    assert await reminders.send_due(texter) == 1
+    assert await reminders.send_due(texter) == 0
     [(_, phone, text, _key)] = texter.sent
     assert phone == CAM_PHONE  # Emily never agreed, so she gets nothing.
     assert text.startswith("Reminder: Murphy's Simparica (Murphy)")
@@ -119,9 +119,9 @@ async def test_quiet_hours_hold_a_reminder_until_seven(
     )
     texter = Texter()
     clock.now = datetime(2026, 12, 1, 22, 30, tzinfo=LA)
-    assert await reminders.send_due(texter, zone_of=lambda _: LA) == 0
+    assert await reminders.send_due(texter) == 0
     clock.now = datetime(2026, 12, 2, 7, 0, tzinfo=LA)
-    assert await reminders.send_due(texter, zone_of=lambda _: LA) == 1
+    assert await reminders.send_due(texter) == 1
     assert await reminders.reminders(business_id) == []  # a one-off ends once sent
 
 
@@ -140,7 +140,7 @@ async def test_no_texts_without_consent_and_revoked_consent_stops_them(
     )
     clock.advance(timedelta(hours=2))
     texter = Texter()
-    assert await reminders.send_due(texter, zone_of=lambda _: LA) == 0
+    assert await reminders.send_due(texter) == 0
     assert texter.sent == []
 
 

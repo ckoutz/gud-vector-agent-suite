@@ -251,6 +251,7 @@ def load_production_settings() -> ProductionSettings:
     _require_single_owner(settings.slack.installations)
     _require_complete_object_storage(settings.storage)
     _require_complete_telnyx_channel(settings.telnyx)
+    _require_separate_household_numbers(settings.telnyx)
     _require_same_business(settings.slack.installations, settings.telnyx)
     _require_complete_calendly_lookup(settings.calendly)
     _require_complete_portal_handoff(settings.portal)
@@ -422,6 +423,36 @@ def _require_complete_telnyx_channel(settings: TelnyxSettings) -> None:
         raise ProductionConfigurationError(
             "GVAS_TELNYX_INSTALLATIONS must configure one business with exactly one "
             "owner number, on distinct numbers"
+        )
+
+
+def _require_separate_household_numbers(settings: TelnyxSettings) -> None:
+    """Mom Bot's numbers answer only households: none may be a business's number
+    or answer a business, so Gus texts never reach Mom Bot or the reverse."""
+
+    if not settings.household_installations:
+        return
+    if not settings.is_configured:
+        raise ProductionConfigurationError(
+            "GVAS_TELNYX_HOUSEHOLD_INSTALLATIONS needs the Telnyx channel configured"
+        )
+    try:
+        households = parse_telnyx_installations(settings.household_installations)
+    except TelnyxInstallationError as error:
+        raise ProductionConfigurationError(
+            f"GVAS_TELNYX_HOUSEHOLD_INSTALLATIONS: {error}"
+        ) from error
+    business = parse_telnyx_installations(settings.installations)
+    numbers = [installation.telnyx_number for installation in households]
+    taken = {installation.telnyx_number for installation in business}
+    owners = {installation.business_id for installation in business}
+    if (
+        len(set(numbers)) != len(numbers)
+        or taken & set(numbers)
+        or owners & {installation.business_id for installation in households}
+    ):
+        raise ProductionConfigurationError(
+            "GVAS_TELNYX_HOUSEHOLD_INSTALLATIONS must use its own numbers and households"
         )
 
 

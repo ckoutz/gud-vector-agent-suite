@@ -26,6 +26,7 @@ from gvas.composition.production import (
 )
 from gvas.infrastructure.calendar_credentials import CalendarTokenCipher, StoredRefreshTokens
 from gvas.infrastructure.db import create_session_factory
+from gvas.infrastructure.delivery_ledger import SqlChannelDeliveryLedger
 from gvas.infrastructure.google_calendar import (
     GoogleAccessTokens,
     GoogleBusyCalendar,
@@ -33,10 +34,14 @@ from gvas.infrastructure.google_calendar import (
     GoogleEventsCalendar,
     GoogleVisitWriter,
 )
+from gvas.infrastructure.telnyx.api import TelnyxMessagingApiSender
+from gvas.infrastructure.telnyx.household_text import TelnyxHouseholdTexter
+from gvas.infrastructure.telnyx.installations import parse_telnyx_installations
 from gvas.infrastructure.visit_messages import VisitMessenger
 from gvas.interfaces.logging_setup import configure_logging
 from gvas.scheduling.core.engine import SchedulingEngine
 from gvas.scheduling.core.sync_job import run_sync_round
+from gvas.scheduling.household.reminders import HouseholdReminders
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +148,32 @@ async def _sync_calendars(
         )
 
 
+def build_household_texter(
+    runtime: ProductionRuntime, sessions: async_sessionmaker[AsyncSession]
+) -> TelnyxHouseholdTexter | None:
+    """Mom Bot's reminder texts, or None until a household number is set."""
+
+    telnyx = runtime.settings.telnyx
+    if not (telnyx.is_configured and telnyx.household_installations):
+        return None
+    return TelnyxHouseholdTexter(
+        TelnyxMessagingApiSender(telnyx, runtime.http_client),
+        parse_telnyx_installations(telnyx.household_installations),
+        SqlChannelDeliveryLedger(sessions),
+        messaging_profile_id=telnyx.messaging_profile_id or None,
+    )
+
+
+async def _send_reminders(reminders: HouseholdReminders, texter: TelnyxHouseholdTexter) -> None:
+    try:
+        sent = await reminders.send_due(texter)
+    except Exception:
+        logger.exception("household reminders failed; retrying next round")
+        return
+    if sent:
+        logger.info("household reminders: %d sent", sent)
+
+
 async def run_worker(runtime: ProductionRuntime, stopping: asyncio.Event) -> int:
     worker = build_worker(runtime)
     schedule_sessions = create_session_factory(runtime.engine)
@@ -154,6 +185,8 @@ async def run_worker(runtime: ProductionRuntime, stopping: asyncio.Event) -> int
         link_base_url=runtime.settings.intake.decision_link_base_url,
     )
     calendar_sync = build_calendar_sync(runtime, schedule_sessions)
+    household_texter = build_household_texter(runtime, schedule_sessions)
+    reminders = HouseholdReminders(schedule_sessions)
     poll_seconds = runtime.settings.worker.poll_seconds
     sweep_every = runtime.settings.demo.sandbox_sweep_minutes * 60
     next_sweep = time.monotonic()
@@ -167,6 +200,8 @@ async def run_worker(runtime: ProductionRuntime, stopping: asyncio.Event) -> int
             await _sweep_schedules(scheduling, messenger)
             if calendar_sync is not None:
                 await _sync_calendars(schedule_sessions, calendar_sync)
+            if household_texter is not None:
+                await _send_reminders(reminders, household_texter)
             next_schedule_sweep = time.monotonic() + SCHEDULE_SWEEP_SECONDS
         report: WorkerBatchReport = await worker.run_once()
         batches += 1

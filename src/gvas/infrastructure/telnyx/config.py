@@ -15,6 +15,9 @@ class TelnyxSettings(BaseSettings):
     public_key: str = ""
     api_key: str = ""
     installations: str = ""
+    # The household's own number(s) for Mom Bot, in the same format. Kept apart
+    # from ``installations`` so the business checks on those don't apply.
+    household_installations: str = ""
     messaging_profile_id: str = ""
     webhook_path: str = "/telnyx/messaging"
     request_max_age_seconds: int = Field(default=300, gt=0)
