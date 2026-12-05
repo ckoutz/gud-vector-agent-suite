@@ -79,13 +79,15 @@ async def test_photo_invite_and_mail_cards(
     clock.advance(timedelta(minutes=1))
     reader.next.append(
         PictureReading("invite", "Maya's birthday", "Emily",
-                       PictureEvent(date(2026, 12, 19), time(14), time(16), "Maya's house"))
+                       PictureEvent(date(2026, 12, 19), time(14), time(16),
+                                    "45 Oak Street, Concord", date(2026, 12, 14)))
     )  # fmt: skip
     [invite] = await pictures.intake(business_id, [(_jpeg(), "image/png")])
     done = await pictures.process(business_id, [invite], "party for Emily")
     assert reader.captions[-1] == "party for Emily"
     assert done.event_request == (
-        "Add Maya's birthday Sat Dec 19 from 2:00 PM to 4:00 PM at Maya's house for Emily"
+        'Add "Maya\'s birthday" Sat Dec 19 from 2:00 PM to 4:00 PM, '
+        "location 45 Oak Street, Concord, RSVP by 2026-12-14, for Emily"
     )
     assert (await pictures.cards(business_id))[0].member_id == ids["Emily"]
 
@@ -182,10 +184,13 @@ def test_cleaner_covers_boxes_and_reader_parses_strictly() -> None:
     assert large.getpixel((100, 100)) != (20, 20, 20)
     reading = reading_of(
         {"kind": "invite", "title": "Party", "about": "", "summary": "", "unsure": False,
-         "event": {"day": "2026-12-19", "start": "14:00", "end": "nope", "place": ""},
+         "event": {"day": "2026-12-19", "start": "14:00", "end": "nope",
+                   "place": "45 Oak  Street, Concord", "rsvp": "2026-12-14"},
          "cover": [{"x": -1, "y": 0.2, "w": 2, "h": 0.1}, {"x": 0, "y": 0, "w": 0, "h": 0}]}
     )  # fmt: skip
-    assert reading.event == PictureEvent(date(2026, 12, 19), time(14), None, "")
+    assert reading.event == PictureEvent(
+        date(2026, 12, 19), time(14), None, "45 Oak Street, Concord", date(2026, 12, 14)
+    )
     assert reading.cover == (Box(0.0, 0.2, 1.0, 0.1),)
 
 

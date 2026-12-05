@@ -104,12 +104,15 @@ Return JSON only.
   (an invitation, flyer or announcement with a date), "mail" (a letter, bill
   or notice) or "doc" (any other document).
 - title: 2 to 5 plain words naming it, like "Maya's birthday party",
-  "Dentist letter", "Murphy at the beach". No private details.
+  "Dentist letter", "Murphy at the beach". No private details, and never the
+  place or address (that goes in place).
 - about: which of these people it is for or about, exactly as written, or ""
   if unclear or the whole family: {people}. The caption, if any, wins.
 - event: only for an invite with a readable date. day as YYYY-MM-DD (today is
   {today}; pick the next such date), start and end as HH:MM 24-hour or "",
-  place as a short name or "". Otherwise all four are "".
+  place as the full street address as printed (like "45 Oak Street,
+  Concord"), else the place's name, or "". rsvp is the RSVP, reply-by or
+  sign-up deadline as YYYY-MM-DD, or "". Otherwise all five are "".
 - cover: for mail and documents, boxes over every account or policy number,
   street address, barcode, QR code, phone number, email, ID or member number,
   signature and amount owed, as fractions of the upright picture (x, y from
@@ -132,8 +135,8 @@ SCHEMA: dict[str, Any] = {
         "event": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["day", "start", "end", "place"],
-            "properties": {"day": _TEXT, "start": _TEXT, "end": _TEXT, "place": _TEXT},
+            "required": ["day", "start", "end", "place", "rsvp"],
+            "properties": {k: _TEXT for k in ("day", "start", "end", "place", "rsvp")},
         },
         "cover": {
             "type": "array",
@@ -157,6 +160,13 @@ def _clock_time(text: str) -> time | None:
         return None
 
 
+def _day(text: str) -> date | None:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
 def reading_of(payload: dict[str, Any]) -> PictureReading:
     kind = str(payload.get("kind") or "photo")
     event_data = payload.get("event") or {}
@@ -170,7 +180,8 @@ def reading_of(payload: dict[str, Any]) -> PictureReading:
             day=day,
             start=_clock_time(str(event_data.get("start") or "")),
             end=_clock_time(str(event_data.get("end") or "")),
-            place=" ".join(str(event_data.get("place") or "").split())[:80],
+            place=" ".join(str(event_data.get("place") or "").split())[:120],
+            rsvp=_day(str(event_data.get("rsvp") or "")),
         )
     cover = []
     for raw in payload.get("cover") or []:

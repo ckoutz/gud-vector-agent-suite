@@ -60,13 +60,14 @@ class ChoreOut(BaseModel):
     text: str
     done_at: datetime | None
     added_here: bool = False
+    due_on: date | None = None
 
     @classmethod
     def of(cls, chore: Chore) -> "ChoreOut":
         member = str(chore.member_id) if chore.member_id else None
         return cls(
             id=str(chore.id), member_id=member, text=chore.text, done_at=chore.done_at,
-            added_here=chore.added_here,
+            added_here=chore.added_here, due_on=chore.due_on,
         )  # fmt: skip
 
 

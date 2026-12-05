@@ -33,6 +33,7 @@ class EventWriter(Protocol):
         end: datetime | date,
         time_zone: str,
         member_id: UUID | None = None,
+        location: str = "",
     ) -> None: ...
 
     async def delete(
