@@ -296,8 +296,9 @@ async def test_mom_bot_sees_the_last_few_texts_of_its_thread(
                                             status="delivered",
                                             correlation_id=f"r{n}"))  # fmt: skip
     reminders = HouseholdReminders(factory, clock=clock)
+    cam = await reminders.member_id(household, "Cam")
     trash = await reminders.add(household, title="trash", repeat="weekly", zone=LA,
-                                due_at=now + timedelta(days=1))  # fmt: skip
+                                member_id=cam, due_at=now + timedelta(days=1))  # fmt: skip
     async with factory() as session, session.begin():
         session.add(HouseholdReminderSendRecord(reminder_id=trash, due_at=now,
                                                 claimed_at=now - timedelta(minutes=2)))  # fmt: skip
@@ -310,7 +311,7 @@ async def test_mom_bot_sees_the_last_few_texts_of_its_thread(
         ("assistant", 'Remind you "trash"?'),
         ("user", "Yes"),
         ("assistant", 'Done: I\'ll remind you "trash".'),
-        ("assistant", "Reminder: trash"),
+        ("assistant", "Reminder: trash (Cam)"),
     )
     await router.answer(BusinessId(household), "When?", conversation_ref="unknown")
     assert mom_bot.history == ()

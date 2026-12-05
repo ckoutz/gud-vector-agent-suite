@@ -24,6 +24,7 @@ from gvas.domain.owner_assistant import (
 )
 from gvas.domain.repositories import BusinessRecord
 from gvas.infrastructure.models import Conversation, InboundMessage, OutboundMessage
+from gvas.scheduling.core.records import SchedulingResourceRecord
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.records import HouseholdReminderRecord, HouseholdReminderSendRecord
@@ -620,10 +621,18 @@ class HouseholdAwareAnswering:
             # Reminder texts go out apart from the thread; "done" or "cancel that"
             # often answers one.
             sent = await session.execute(
-                select(HouseholdReminderSendRecord.claimed_at, HouseholdReminderRecord.title)
+                select(
+                    HouseholdReminderSendRecord.claimed_at,
+                    HouseholdReminderRecord.title,
+                    SchedulingResourceRecord.name,
+                )
                 .join(
                     HouseholdReminderRecord,
                     HouseholdReminderRecord.id == HouseholdReminderSendRecord.reminder_id,
+                )
+                .outerjoin(
+                    SchedulingResourceRecord,
+                    SchedulingResourceRecord.id == HouseholdReminderRecord.member_id,
                 )
                 .where(
                     HouseholdReminderRecord.business_id == business_id,
@@ -633,7 +642,13 @@ class HouseholdAwareAnswering:
                 .limit(THREAD_TEXTS)
             )
             said: list[tuple[datetime, int, str, str]] = [
-                (row.claimed_at, 0, "assistant", f"Reminder: {row.title}") for row in sent
+                (
+                    row.claimed_at,
+                    0,
+                    "assistant",
+                    f"Reminder: {row.title}" + (f" ({row.name})" if row.name else ""),
+                )
+                for row in sent
             ]
         for message in inbound:
             said.append((message.received_at, 1, "user", _text(message.parts)))
