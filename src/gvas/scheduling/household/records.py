@@ -150,6 +150,11 @@ class HouseholdChoreRecord(Base):
     #: Who crossed it off: a display link's label, or "text".
     done_by: Mapped[str | None] = mapped_column(String(80))
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: The display link that added it on the counter screen; None when texted.
+    added_by: Mapped[str | None] = mapped_column(String(80))
+    removed_by: Mapped[str | None] = mapped_column(String(80))
+    #: When its person was told by text (or found to have no phone with a yes).
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class HouseholdChoreRuleRecord(Base):

@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -67,3 +67,82 @@ async def test_display_link_crosses_off_only_its_households_chores(
         stale = await api.post(url, json={"done": False}, headers=key)
         assert stale.status_code == 404
     assert [c.text for c in await chores.board(other_id, LA)] == ["Not yours"]
+
+
+class Texter:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, str]] = []
+
+    async def send(self, business_id: object, phone: str, text: str, *, key: str) -> None:
+        self.sent.append((phone, text))
+
+
+@pytest.mark.asyncio
+async def test_screen_adds_and_deletes_only_its_own_todos_and_texts_once_an_hour(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from gvas.scheduling.household.reminders import HouseholdReminders
+
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 1, 17, tzinfo=LA))
+    business_id, ids = await _household(factory, clock)
+    other_id, other_ids = await _household(factory, clock)
+    chores = HouseholdChores(factory, clock=clock)
+    texted = await chores.add(business_id, "Texted one", member_id=ids["Cam"])
+    reminders = HouseholdReminders(factory, clock=clock)
+    await reminders.consent(business_id, ids["Cam"], "+19255550100", source="setup by Cameron")
+    links = HouseholdDisplayLinks(factory, clock=clock)
+    issued = await links.issue(business_id, "Kitchen")
+    app = FastAPI()
+    app.include_router(
+        create_household_display_router(
+            links, HouseholdCalendar(factory, clock=clock), chores, adds_per_hour=3
+        )
+    )
+    key = {"Authorization": f"Bearer {issued.token}"}
+    url = "/v1/household/display/chores"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as api:
+        body = {"member_id": str(ids["Cam"]), "text": "Buy  milk"}
+        assert (await api.post(url, json=body)).status_code == 401
+        theirs = {"member_id": str(other_ids["Cam"]), "text": "Nope"}
+        assert (await api.post(url, json=theirs, headers=key)).status_code == 422
+        added = await api.post(url, json=body, headers=key)
+        assert added.status_code == 201
+        assert added.json()["text"] == "Buy milk" and added.json()["added_here"] is True
+        emily = await api.post(
+            url, json={"member_id": str(ids["Emily"]), "text": "Call Grandma"}, headers=key
+        )
+        assert emily.status_code == 201
+        board = (
+            await api.get("/v1/household/display", params={"start": "2026-12-01",
+                          "end": "2026-12-02"}, headers=key)
+        ).json()["chores"]  # fmt: skip
+        assert {c["text"]: c["added_here"] for c in board} == {
+            "Texted one": False, "Buy milk": True, "Call Grandma": True,
+        }  # fmt: skip
+        assert (await api.delete(f"{url}/{texted}", headers=key)).status_code == 404
+        assert (await api.delete(f"{url}/{emily.json()['id']}", headers=key)).status_code == 204
+        assert (await api.delete(f"{url}/{emily.json()['id']}", headers=key)).status_code == 404
+        await api.post(url, json={**body, "text": "Eggs"}, headers=key)
+        assert (await api.post(url, json={**body, "text": "x"}, headers=key)).status_code == 429
+
+    async with factory() as session:
+        row = await session.get(HouseholdChoreRecord, UUID(emily.json()["id"]))
+    assert row is not None and row.removed_by == "Kitchen" and row.added_by == "Kitchen"
+
+    texter = Texter()
+    assert await chores.send_notices(texter) == 1
+    assert texter.sent == [("+19255550100", "New on your sticky: Buy milk; Eggs")]
+    clock.advance(timedelta(minutes=20))
+    await chores.add(business_id, "Bread", member_id=ids["Cam"], added_by="Kitchen")
+    assert await chores.send_notices(texter) == 0  # within the hour
+    clock.advance(timedelta(minutes=41))
+    assert await chores.send_notices(texter) == 1
+    assert texter.sent[-1][1] == "New on your sticky: Bread"
+    # Emily has no recorded yes: never texted.
+    await chores.add(business_id, "Fold laundry", member_id=ids["Emily"], added_by="Kitchen")
+    assert await chores.send_notices(texter) == 0
+    assert all(phone == "+19255550100" for phone, _ in texter.sent)
+    assert other_id != business_id

@@ -2,17 +2,27 @@
 screen's display link may only cross one off or back on. A crossed-off chore
 stays (shown crossed off) until the next local midnight, then leaves."""
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.scheduling.household.records import HouseholdChoreRecord, HouseholdMemberRecord
-from gvas.scheduling.household.reminders import HouseholdReminders
+from gvas.scheduling.household.records import (
+    HouseholdChoreRecord,
+    HouseholdMemberRecord,
+    HouseholdTextConsentRecord,
+)
+from gvas.scheduling.household.reminders import HouseholdReminders, ReminderTexter, in_quiet_hours
+
+logger = logging.getLogger(__name__)
+
+#: A person gets at most one text an hour about to-dos added on the screen.
+NOTICE_EVERY = timedelta(hours=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +32,8 @@ class Chore:
     member_id: UUID | None
     text: str
     done_at: datetime | None
+    #: Added on the counter screen (so the screen may also delete it).
+    added_here: bool = False
 
 
 class HouseholdChores:
@@ -34,7 +46,9 @@ class HouseholdChores:
         self._sessions = sessions
         self._clock = clock
 
-    async def add(self, business_id: UUID, text: str, *, member_id: UUID) -> UUID:
+    async def add(
+        self, business_id: UUID, text: str, *, member_id: UUID, added_by: str | None = None
+    ) -> UUID:
         text = " ".join(text.split())
         if not text or len(text) > 120:
             raise ValueError("A chore needs a short description (up to 120 characters).")
@@ -53,7 +67,7 @@ class HouseholdChores:
             session.add(
                 HouseholdChoreRecord(
                     id=chore_id, business_id=business_id, member_id=member_id, text=text,
-                    created_at=self._clock(),
+                    created_at=self._clock(), added_by=added_by[:80] if added_by else None,
                 )
             )  # fmt: skip
         return chore_id
@@ -75,7 +89,7 @@ class HouseholdChores:
                 )
                 .order_by(HouseholdChoreRecord.created_at, HouseholdChoreRecord.id)
             )
-            return [Chore(r.id, r.member_id, r.text, r.done_at) for r in rows]
+            return [_chore(r) for r in rows]
 
     async def mark(self, business_id: UUID, chore_id: UUID, *, done: bool, by: str) -> Chore | None:
         """Cross a chore off (or back on). None when it isn't on this
@@ -92,7 +106,7 @@ class HouseholdChores:
                 row.done_at, row.done_by = self._clock(), by[:80]
             elif not done:
                 row.done_at = row.done_by = None
-            return Chore(row.id, row.member_id, row.text, row.done_at)
+            return _chore(row)
 
     def _midnight(self, zone: ZoneInfo) -> datetime:
         return datetime.combine(self._clock().astimezone(zone).date(), time(), zone)
@@ -104,3 +118,88 @@ class HouseholdChores:
                 return False
             row.removed_at = self._clock()
             return True
+
+    async def remove_added(self, business_id: UUID, chore_id: UUID, *, by: str) -> bool:
+        """The counter screen takes back a to-do it added. Texted ones stay."""
+
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdChoreRecord, chore_id, with_for_update=True)
+            if (
+                row is None
+                or row.business_id != business_id
+                or row.removed_at is not None
+                or row.added_by is None
+            ):
+                return False
+            row.removed_at, row.removed_by = self._clock(), by[:80]
+            return True
+
+    async def send_notices(self, texter: ReminderTexter) -> int:
+        """Texts each person about to-dos added for them on the screen: only
+        to a phone with a recorded yes, outside quiet hours, at most one text
+        an hour (later adds wait and go together)."""
+
+        now = self._clock()
+        async with self._sessions() as session:
+            waiting = list(
+                await session.scalars(
+                    select(HouseholdChoreRecord)
+                    .where(
+                        HouseholdChoreRecord.added_by.is_not(None),
+                        HouseholdChoreRecord.notified_at.is_(None),
+                        HouseholdChoreRecord.removed_at.is_(None),
+                        HouseholdChoreRecord.member_id.is_not(None),
+                    )
+                    .order_by(HouseholdChoreRecord.created_at)
+                )
+            )
+        groups: dict[tuple[UUID, UUID], list[HouseholdChoreRecord]] = {}
+        for row in waiting:
+            if row.member_id is not None:
+                groups.setdefault((row.business_id, row.member_id), []).append(row)
+        sent = 0
+        for (business_id, member_id), rows in groups.items():
+            async with self._sessions() as session:
+                phone = await session.scalar(
+                    select(HouseholdTextConsentRecord.phone).where(
+                        HouseholdTextConsentRecord.business_id == business_id,
+                        HouseholdTextConsentRecord.member_id == member_id,
+                        HouseholdTextConsentRecord.revoked_at.is_(None),
+                    )
+                )
+                last = await session.scalar(
+                    select(HouseholdChoreRecord.notified_at)
+                    .where(
+                        HouseholdChoreRecord.business_id == business_id,
+                        HouseholdChoreRecord.member_id == member_id,
+                        HouseholdChoreRecord.notified_at.is_not(None),
+                        HouseholdChoreRecord.added_by.is_not(None),
+                    )
+                    .order_by(HouseholdChoreRecord.notified_at.desc())
+                    .limit(1)
+                )
+            if phone:
+                zone = await HouseholdReminders(self._sessions, clock=self._clock).zone(business_id)
+                if in_quiet_hours(now, zone) or (last is not None and now - last < NOTICE_EVERY):
+                    continue
+                items = "; ".join(r.text for r in rows)
+                try:
+                    await texter.send(
+                        business_id, phone, f"New on your sticky: {items}"[:300],
+                        key=f"household.todo:{member_id}:{rows[0].id}",
+                    )  # fmt: skip
+                except Exception:
+                    # Left waiting for the next sweep; others still get theirs.
+                    logger.exception("household to-do notice failed")
+                    continue
+                sent += 1
+            async with self._sessions() as session, session.begin():
+                for row in rows:
+                    fresh = await session.get(HouseholdChoreRecord, row.id, with_for_update=True)
+                    if fresh is not None and fresh.notified_at is None:
+                        fresh.notified_at = now
+        return sent
+
+
+def _chore(row: HouseholdChoreRecord) -> Chore:
+    return Chore(row.id, row.member_id, row.text, row.done_at, row.added_by is not None)

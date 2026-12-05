@@ -54,11 +54,20 @@ class ChoreOut(BaseModel):
     member_id: str | None
     text: str
     done_at: datetime | None
+    added_here: bool = False
 
     @classmethod
     def of(cls, chore: Chore) -> "ChoreOut":
         member = str(chore.member_id) if chore.member_id else None
-        return cls(id=str(chore.id), member_id=member, text=chore.text, done_at=chore.done_at)
+        return cls(
+            id=str(chore.id), member_id=member, text=chore.text, done_at=chore.done_at,
+            added_here=chore.added_here,
+        )  # fmt: skip
+
+
+class ChoreIn(BaseModel):
+    member_id: UUID
+    text: str
 
 
 class RoutineOut(BaseModel):
@@ -158,6 +167,7 @@ def create_household_display_router(
     routines: HouseholdChoreRules | None = None,
     path: str = "/v1/household/display",
     pair_misses_per_minute: int = 10,
+    adds_per_hour: int = 30,
     monotonic: Callable[[], float] = time.monotonic,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> APIRouter:
@@ -241,6 +251,44 @@ def create_household_display_router(
                 WeatherOut.of(forecast, ZoneInfo(view.time_zone), clock()) if forecast else None
             ),
         )
+
+    adds: dict[UUID, deque[float]] = {}
+
+    @router.post(path + "/chores", response_model=ChoreOut, status_code=201)
+    async def add_todo(
+        body: ChoreIn, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> ChoreOut:
+        """The screen adds a one-time to-do to a person's sticky."""
+
+        response.headers.update(_NO_STORE)
+        household, label = await opened(authorization)
+        now = monotonic()
+        recent = adds.setdefault(household, deque())
+        while recent and now - recent[0] > 3600:
+            recent.popleft()
+        if len(recent) >= adds_per_hour:
+            raise HTTPException(429, "That's a lot of adds; try again later.", headers=_NO_STORE)
+        recent.append(now)  # held before the save, so overlapping adds can't pass the cap
+        text = " ".join(body.text.split())
+        try:
+            chore_id = await chores.add(household, text, member_id=body.member_id, added_by=label)
+        except ValueError as error:
+            recent.remove(now)
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        return ChoreOut(
+            id=str(chore_id), member_id=str(body.member_id), text=text, done_at=None,
+            added_here=True,
+        )  # fmt: skip
+
+    @router.delete(path + "/chores/{chore_id}", status_code=204)
+    async def remove_todo(
+        chore_id: UUID, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> Response:
+        household, label = await opened(authorization)
+        if not await chores.remove_added(household, chore_id, by=label):
+            raise HTTPException(404, "Only to-dos added here can be deleted here.",
+                                headers=_NO_STORE)  # fmt: skip
+        return Response(status_code=204, headers=_NO_STORE)
 
     @router.post(path + "/chores/{chore_id}", response_model=ChoreOut)
     async def tick(
