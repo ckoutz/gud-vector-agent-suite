@@ -167,11 +167,13 @@ class HouseholdReminders:
             )  # fmt: skip
             members = rows.all()
         wanted = fold_name(name)
+        if not wanted:
+            raise ReminderError(f"No one in the household is called {name.strip()}.")
         for row in members:
             if fold_name(row.name) == wanted:
                 return UUID(str(row.id))
         for row in members:
-            if wanted in {fold_name(alias) for alias in row.aliases.split(",")}:
+            if wanted in {fold_name(alias) for alias in row.aliases.split(",") if alias.strip()}:
                 return UUID(str(row.id))
         raise ReminderError(f"No one in the household is called {name.strip()}.")
 
