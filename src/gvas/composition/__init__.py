@@ -258,6 +258,8 @@ class Application:
     outbox: OutboxService
     dispatcher: OutboxCommandDispatcher
     worker: OutboxWorker
+    #: Oma (household assistant), for the counter screen's tap to talk.
+    mom_bot: OwnerAssistant | None = None
 
 
 def _utcnow() -> datetime:
@@ -400,6 +402,7 @@ def build_application(
         else None
     )
     answering: OwnerAnswering | None = owner_assistant
+    mom_bot: OwnerAssistant | None = None
     if owner_assistant is not None and ports.owner_assistant is not None:
         mom_bot = OwnerAssistant(
             unit_of_work_factory,
@@ -580,6 +583,7 @@ def build_application(
         portal=portal,
         owner=owner,
         owner_assistant=owner_assistant,
+        mom_bot=mom_bot,
         intake=intake_service,
         intake_booking_events=IntakeBookingEventService(
             unit_of_work_factory,
