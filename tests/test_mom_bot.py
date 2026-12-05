@@ -225,7 +225,24 @@ async def test_event_writer_adds_to_the_family_calendar_only(
                          end=start, time_zone="America/Los_Angeles")  # fmt: skip
         [request] = seen
         assert "family%40group.calendar.google.com/events" in str(request.url)
-        # The screen gets it next round, not after the five-minute poll.
+        # The screen shows it at once; Google's copy replaces it next round.
+        shown = await HouseholdCalendar(factory).view(
+            business_id, start.date(), start.date() + timedelta(days=1)
+        )
+        assert [e.title for e in shown.events] == ["Vet"]
+        await writer.add(
+            business_id,
+            event_id=event_id,
+            title="Vet",
+            start=start,
+            end=start,
+            time_zone="America/Los_Angeles",
+        )  # a retry: still one
+        shown = await HouseholdCalendar(factory).view(
+            business_id, start.date(), start.date() + timedelta(days=1)
+        )
+        assert [e.title for e in shown.events] == ["Vet"]
+        seen.pop()
         async with factory() as session, session.begin():
             link = await session.get(SchedulingExternalLinkRecord, family)
             assert link is not None and link.sync_requested_at is not None
