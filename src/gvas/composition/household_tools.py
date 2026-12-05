@@ -1071,7 +1071,7 @@ class HouseholdAwareAnswering:
             if asked.group("pair"):
                 code = await self._approvals.issue_code(business_id, member, "Phone")
                 return (
-                    f"Your approval code is {code.token}. On this phone open "
+                    f"{_CODE_REPLY} {code.token}. On this phone open "
                     "gudvector.com/approve in Safari, tap Share, then Add to Home Screen. "
                     "Open Oma Approve from the Home Screen and type the code within 30 minutes."
                 )
@@ -1121,8 +1121,10 @@ class HouseholdAwareAnswering:
                     )
                 )
                 for row in rows:
-                    if row.inbound_message_id is not None:
-                        replies.setdefault(row.inbound_message_id, []).append(_text(row.parts))
+                    reply = _text(row.parts)
+                    # A pairing code stays in the SMS thread, never in the model's history.
+                    if row.inbound_message_id is not None and not reply.startswith(_CODE_REPLY):
+                        replies.setdefault(row.inbound_message_id, []).append(reply)
             # Reminder texts go out apart from the thread; "done" or "cancel that"
             # often answers one.
             sent = await session.execute(
@@ -1165,6 +1167,7 @@ class HouseholdAwareAnswering:
         return tuple((role, words) for _, _, role, words in said if words)[-THREAD_TEXTS:]
 
 
+_CODE_REPLY = "Your approval code is"
 _APPROVAL_TEXT = re.compile(
     r"^\s*(?:(?P<test>test (?:an? |my )?approvals?)|(?P<pair>set ?up (?:my )?approvals?))"
     r"\s*[.!?]*\s*$",
