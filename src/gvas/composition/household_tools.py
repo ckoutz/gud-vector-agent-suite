@@ -200,7 +200,8 @@ class MomBotReadTools:
             names = await self._reminders.names(household)
             return [
                 {"id": str(c.id), "what": c.text, "done": c.done_at is not None,
-                 "for": names.get(c.member_id) if c.member_id else None}
+                 "for": names.get(c.member_id) if c.member_id else None,
+                 "due": c.due_on.strftime("%a %b %-d") if c.due_on else None}
                 for c in await self._chores.board(household, zone)
             ]  # fmt: skip
         if name == "chore_rules":
