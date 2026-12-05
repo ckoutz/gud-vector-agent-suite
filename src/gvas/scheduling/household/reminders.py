@@ -429,9 +429,13 @@ class HouseholdReminders:
         member's own, or None (the Family calendar) for no name, the family,
         or a member whose own calendar isn't in use yet. Plus how to say it."""
 
-        if name is None or fold_name(name) in {"", "family", "everyone", "us"}:
-            return None, "the Family calendar"
-        member = await self.member_id(business_id, name)
+        try:
+            member = await self.member_id(business_id, name)
+        except ReminderError:
+            # A member's own names win; otherwise "family" means the group.
+            if fold_name(name or "") in {"family", "everyone", "us"}:
+                return None, "the Family calendar"
+            raise
         if member is None:
             return None, "the Family calendar"
         async with self._sessions() as session:
