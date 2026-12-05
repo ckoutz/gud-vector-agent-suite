@@ -176,6 +176,7 @@ from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import HouseholdDisplayEvents
 from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.routines import HouseholdChoreRules
+from gvas.scheduling.household.screen import HouseholdScreen
 from gvas.scheduling.household.weather import HouseholdWeather
 
 if TYPE_CHECKING:
@@ -896,6 +897,7 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
                 else None
             ),
             pictures=household_pictures(resolved, client, session_factory),
+            screen=HouseholdScreen(session_factory),
         )
     )
     push = resolved.household_push

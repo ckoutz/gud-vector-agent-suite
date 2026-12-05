@@ -123,7 +123,9 @@ class HouseholdScreen:
         self._sessions = session_factory
         self._clock = clock
 
-    async def _members(self, session: AsyncSession, business_id: UUID) -> list[tuple[UUID, str, int, bool]]:
+    async def _members(
+        self, session: AsyncSession, business_id: UUID
+    ) -> list[tuple[UUID, str, int, bool]]:
         rows = await session.execute(
             select(HouseholdMemberRecord, SchedulingResourceRecord.name)
             .join(SchedulingResourceRecord,
@@ -191,7 +193,9 @@ class HouseholdScreen:
     ) -> StatusTag:  # fmt: skip
         tags = await self.tags(business_id)
         if len(tags) >= MAX_TAGS:
-            raise ScreenError(f"A screen can have {MAX_TAGS} status tags; turn one off and edit it.")
+            raise ScreenError(
+                f"A screen can have {MAX_TAGS} status tags; turn one off and edit it."
+            )
         name, trigger, color = _clean(name, "name"), _clean(trigger, "event title"), _color(color)
         async with self._sessions() as session, session.begin():
             whose = await self._check_member(session, business_id, member_id)
@@ -202,8 +206,8 @@ class HouseholdScreen:
                 updated_at=self._clock(),
             )  # fmt: skip
             session.add(row)
-            self._log(session, business_id, link_id, by,
-                      f'Added status tag "{name}" ({trigger}, {whose}, {PALETTE[color]})')  # fmt: skip
+            what = f'Added status tag "{name}" ({trigger}, {whose}, {PALETTE[color]})'
+            self._log(session, business_id, link_id, by, what)
             return _tag(row)
 
     async def edit_tag(
@@ -222,10 +226,10 @@ class HouseholdScreen:
             row.updated_at = self._clock()
             after = _tag(row)
             if after != before:
-                state = "on" if enabled else "off"
-                self._log(session, business_id, link_id, by,
-                          f'Status tag "{before.name}" is now "{name}" ({trigger}, {whose}, '
-                          f"{PALETTE[color]}, {state}{', away for chores' if away else ''})")  # fmt: skip
+                state = ("on" if enabled else "off") + (", away for chores" if away else "")
+                what = (f'Status tag "{before.name}" is now "{name}" '
+                        f"({trigger}, {whose}, {PALETTE[color]}, {state})")  # fmt: skip
+                self._log(session, business_id, link_id, by, what)
             return after
 
     async def set_color(

@@ -1,14 +1,14 @@
 """household screen settings: status tags, per-screen settings, change log
 
-Revision ID: 0046_household_screen_settings
-Revises: 0045_household_member_aliases
+Revision ID: 0055_household_screen_settings
+Revises: 0054_household_approvals
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0046_household_screen_settings"
-down_revision = "0045_household_member_aliases"
+revision = "0055_household_screen_settings"
+down_revision = "0054_household_approvals"
 branch_labels = None
 depends_on = None
 

@@ -237,8 +237,15 @@ class HouseholdCalendar:
             tag = first_tag(tags, row.title, member.id) if row.all_day else None
             events.append(
                 DisplayEvent(
-                    row.id, member.id, row.title, row.all_day, begins, finishes, kind,
-                    tag.id if tag else None, bool(tag and tag.away),
+                    row.id,
+                    member.id,
+                    row.title,
+                    row.all_day,
+                    begins,
+                    finishes,
+                    kind,
+                    tag.id if tag else None,
+                    bool(tag and tag.away),
                 )
             )
         synced = [link.last_sync_at for link in links if link.last_sync_at is not None]
