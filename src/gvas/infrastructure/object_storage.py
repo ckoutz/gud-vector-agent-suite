@@ -7,7 +7,8 @@ locators, which are reversible here and nowhere else.
 
 import asyncio
 from base64 import urlsafe_b64decode, urlsafe_b64encode
-from typing import TYPE_CHECKING
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid5
 
 import boto3
@@ -24,6 +25,7 @@ from gvas.domain.object_storage import (
     StoredObject,
     content_digest,
 )
+from gvas.scheduling.household.pictures import PictureError
 
 if TYPE_CHECKING:
     from mypy_boto3_s3.client import S3Client
@@ -216,3 +218,59 @@ class R2ObjectStorage:
             ExpiresIn=expires_in,
         )
         return url
+
+
+def picture_key(business_id: UUID, picture_id: UUID, name: str) -> str:
+    return f"{tenant_key_prefix(BusinessId(business_id))}household-pictures/{picture_id}/{name}"
+
+
+class R2PictureStore:
+    def __init__(self, settings: ObjectStorageSettings) -> None:
+        self._bucket = settings.bucket
+        self._client = boto3.client(
+            "s3",
+            endpoint_url=settings.endpoint_url,
+            aws_access_key_id=settings.access_key_id,
+            aws_secret_access_key=settings.secret_access_key,
+            region_name=settings.region,
+            config=Config(
+                signature_version="s3v4", retries={"max_attempts": 3, "mode": "standard"}
+            ),
+        )
+
+    async def put(
+        self, business_id: UUID, picture_id: UUID, name: str, content: bytes, media_type: str
+    ) -> None:
+        key = picture_key(business_id, picture_id, name)
+        try:
+            await asyncio.to_thread(
+                self._client.put_object,
+                Bucket=self._bucket,
+                Key=key,
+                Body=content,
+                ContentType=media_type,
+            )
+        except (BotoCoreError, ClientError) as error:
+            raise PictureError("Couldn't save the picture.") from error
+
+    async def get(self, business_id: UUID, picture_id: UUID, name: str) -> bytes:
+        key = picture_key(business_id, picture_id, name)
+        try:
+            response = await asyncio.to_thread(
+                self._client.get_object, Bucket=self._bucket, Key=key
+            )
+            body: bytes = await asyncio.to_thread(response["Body"].read)
+        except (BotoCoreError, ClientError) as error:
+            raise PictureError("No such picture.") from error
+        return body
+
+    async def delete(self, business_id: UUID, picture_id: UUID, names: Sequence[str]) -> None:
+        objects: Any = [{"Key": picture_key(business_id, picture_id, n)} for n in names]
+        try:
+            await asyncio.to_thread(
+                self._client.delete_objects,
+                Bucket=self._bucket,
+                Delete={"Objects": objects, "Quiet": True},
+            )
+        except (BotoCoreError, ClientError) as error:
+            raise PictureError("Couldn't delete the picture.") from error

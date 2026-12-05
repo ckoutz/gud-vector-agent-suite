@@ -187,3 +187,59 @@ def test_cleaner_covers_boxes_and_reader_parses_strictly() -> None:
     )  # fmt: skip
     assert reading.event == PictureEvent(date(2026, 12, 19), time(14), None, "")
     assert reading.cover == (Box(0.0, 0.2, 1.0, 0.1),)
+
+
+@pytest.mark.asyncio
+async def test_display_key_sees_cards_and_pictures_and_pins_or_deletes(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    import httpx
+    from fastapi import FastAPI
+
+    from gvas.interfaces.http.household import create_household_display_router
+    from gvas.scheduling.household.calendar import HouseholdCalendar
+    from gvas.scheduling.household.chores import HouseholdChores
+    from gvas.scheduling.household.display import HouseholdDisplayLinks
+
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
+    business_id, _ = await _household(factory, clock)
+    other, _ = await _household(factory, clock)
+    pictures, _, _ = _service(factory, clock)
+    [photo] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    await pictures.process(business_id, [photo], "")
+    links = HouseholdDisplayLinks(factory, clock=clock)
+    key = {"Authorization": f"Bearer {(await links.issue(business_id, 'Kitchen')).token}"}
+    theirs = {"Authorization": f"Bearer {(await links.issue(other, 'Theirs')).token}"}
+    app = FastAPI()
+    app.include_router(
+        create_household_display_router(
+            links, HouseholdCalendar(factory, clock=clock), HouseholdChores(factory, clock=clock),
+            pictures=pictures,
+        )
+    )  # fmt: skip
+    base = "/v1/household/display"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as api:
+        shown = await api.get(
+            base, params={"start": "2026-12-05", "end": "2026-12-06"}, headers=key
+        )
+        [card] = shown.json()["cards"]
+        assert (card["id"], card["title"], card["pinned"]) == (
+            str(photo),
+            "Murphy at the park",
+            False,
+        )
+        image = await api.get(f"{base}/pictures/{photo}/small", headers=key)
+        assert image.status_code == 200 and image.headers["content-type"] == "image/jpeg"
+        assert image.headers["cache-control"].startswith("private")
+        assert (await api.get(f"{base}/pictures/{photo}/small")).status_code == 401
+        assert (await api.get(f"{base}/pictures/{photo}/small", headers=theirs)).status_code == 404
+        assert (await api.get(f"{base}/pictures/{photo}/original", headers=key)).status_code == 404
+        assert (await api.post(f"{base}/pictures/{photo}/pin", headers=theirs)).status_code == 422
+        assert (await api.post(f"{base}/pictures/{photo}/pin", headers=key)).json()["pinned"]
+        assert (await api.post(f"{base}/pictures/{photo}/delete", headers=key)).status_code == 200
+        assert (await api.get(f"{base}/pictures/{photo}/small", headers=key)).status_code == 404
+        assert (await api.post(f"{base}/pictures/{photo}/undelete", headers=key)).status_code == 200
+        assert (await api.post(f"{base}/pictures/{photo}/burn", headers=key)).status_code == 404
