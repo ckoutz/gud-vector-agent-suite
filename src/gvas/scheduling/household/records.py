@@ -498,6 +498,29 @@ class HouseholdFlightRecord(Base):
     day: Mapped[date] = mapped_column(Date, nullable=False)
     #: The plane's ICAO hex once OpenSky has seen it, so later looks are cheap.
     icao24: Mapped[str | None] = mapped_column(String(6), nullable=True)
+    #: FlightAware's route for it (JSON), fetched on the first tap of the plane.
+    route: Mapped[str | None] = mapped_column(Text, nullable=True)
     set_by: Mapped[str] = mapped_column(String(80), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     cleared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class HouseholdAirportRecord(Base):
+    """An airport's place, looked up from FlightAware once and kept."""
+
+    __tablename__ = "household_airports"
+
+    code: Mapped[str] = mapped_column(String(8), primary_key=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    city: Mapped[str] = mapped_column(String(120), nullable=False)
+    latitude: Mapped[float] = mapped_column(Float, nullable=False)
+    longitude: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class HouseholdFlightAwareUsageRecord(Base):
+    """FlightAware lookups made in a UTC month (YYYY-MM), for the hard cap."""
+
+    __tablename__ = "household_flightaware_usage"
+
+    month: Mapped[str] = mapped_column(String(7), primary_key=True)
+    lookups: Mapped[int] = mapped_column(Integer, nullable=False)

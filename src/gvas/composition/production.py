@@ -41,6 +41,7 @@ from gvas.config import (
     CostCeilingSettings,
     DatabaseUrlError,
     DemoSettings,
+    FlightAwareSettings,
     GoogleCalendarSettings,
     HouseholdPushSettings,
     HouseholdScreenSettings,
@@ -62,6 +63,7 @@ from gvas.domain.ports import (
 )
 from gvas.domain.usage import UsageCeilingGuard, UsageCeilings
 from gvas.infrastructure.adsb import first_answer, readsb
+from gvas.infrastructure.aeroapi import AeroApi
 from gvas.infrastructure.calendar import IcsCalendarFeed
 from gvas.infrastructure.calendar_credentials import CalendarTokenCipher, StoredRefreshTokens
 from gvas.infrastructure.calendly.api import CalendlyAppointmentLookup
@@ -181,6 +183,7 @@ from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import HouseholdDisplayEvents
+from gvas.scheduling.household.flight_route import HouseholdFlightRoutes
 from gvas.scheduling.household.flights import KEEP as FLIGHT_KEEP
 from gvas.scheduling.household.flights import LOOKUP_CREDITS, HouseholdFlights
 from gvas.scheduling.household.groceries import HouseholdGroceries
@@ -936,6 +939,12 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
                 # adsb.lol and adsb.fi have no credits: a lookup every 3 minutes all day.
                 credits_a_day=480 * LOOKUP_CREDITS,
                 search_every=FLIGHT_KEEP,
+            ),
+            flight_routes=HouseholdFlightRoutes(
+                session_factory,
+                AeroApi(client, key)
+                if (key := FlightAwareSettings().aeroapi_key.strip())
+                else None,
             ),
             voice=_voice(application, resolved.openai, client),
             editable_members=HouseholdScreenSettings().editable,

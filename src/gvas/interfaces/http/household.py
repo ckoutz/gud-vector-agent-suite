@@ -30,6 +30,7 @@ from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import Chore, HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import DisplayEventError, HouseholdDisplayEvents
+from gvas.scheduling.household.flight_route import HouseholdFlightRoutes
 from gvas.scheduling.household.flights import FlightError, HouseholdFlights
 from gvas.scheduling.household.groceries import Grocery, GroceryError, HouseholdGroceries
 from gvas.scheduling.household.pictures import Card, HouseholdPictures, PictureError
@@ -324,6 +325,33 @@ class FlightOut(BaseModel):
     day: date
 
 
+class AirportOut(BaseModel):
+    code: str
+    name: str
+    city: str
+    latitude: float
+    longitude: float
+
+
+class FlightRouteOut(BaseModel):
+    """FlightAware's route for today's flight, asked for only when the plane is tapped."""
+
+    #: "connected", "key not accepted" or "not set up" (shown as "FlightAware: …").
+    status: str = "not set up"
+    note: str | None = None
+    origin: AirportOut | None = None
+    destination: AirportOut | None = None
+    departed_at: datetime | None = None
+    flightaware_eta: datetime | None = None
+    updated_at: datetime | None = None
+    #: Worked out from the free position when `estimated`, else FlightAware's.
+    eta: datetime | None = None
+    percent: int | None = None
+    estimated: bool = False
+    landed: bool = False
+    lookups_this_month: int = 0
+
+
 class LiveFlightOut(BaseModel):
     """Where Cam's plane is, from free OpenSky data; route and arrival aren't in it."""
 
@@ -426,6 +454,7 @@ def create_household_display_router(
     timers: HouseholdTimers | None = None,
     groceries: HouseholdGroceries | None = None,
     flights: HouseholdFlights | None = None,
+    flight_routes: HouseholdFlightRoutes | None = None,
     voice: HouseholdVoice | None = None,
     changes_per_hour: int = 120,
     editable_members: frozenset[str] = frozenset(),
@@ -768,6 +797,24 @@ def create_household_display_router(
             speed_kt=where.speed_kt, heading=where.heading, latitude=where.latitude,
             longitude=where.longitude, seen_at=where.seen_at,
         )  # fmt: skip
+
+    @router.get(path + "/flight/route", response_model=FlightRouteOut)
+    async def flight_route(
+        response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> FlightRouteOut:
+        """Route, airports and arrival; FlightAware is asked only when needed."""
+
+        response.headers.update(_NO_STORE)
+        household, _ = await opened(authorization)
+        if flights is None or flight_routes is None:
+            return FlightRouteOut()
+        flight, where = await flights.live(household, await local_today(household))
+        if flight is None:
+            return FlightRouteOut(status="connected", note="No flight set today.")
+        view = await flight_routes.view(household, flight, where)
+        return FlightRouteOut.model_validate(
+            {k: v for k, v in view.__dict__.items() if k != "asked"}, from_attributes=True
+        )
 
     flight_sets: dict[UUID, deque[float]] = {}
 
