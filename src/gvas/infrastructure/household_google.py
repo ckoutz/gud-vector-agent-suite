@@ -24,7 +24,7 @@ from gvas.infrastructure.google_calendar import (
     GoogleVisitWriter,
 )
 from gvas.infrastructure.google_connect import AUTH_URL, OAuthState
-from gvas.scheduling.core.records import SchedulingExternalLinkRecord
+from gvas.scheduling.core.records import SchedulingExternalEventRecord, SchedulingExternalLinkRecord
 from gvas.scheduling.core.sync import ACTIVE, ExternalAccessRevokedError
 from gvas.scheduling.household.calendar import HouseholdCalendar
 
@@ -295,7 +295,44 @@ class HouseholdEventWriter:
         # 409: this id is already there, from an earlier try of the same add.
         if response.status_code >= 400 and response.status_code != 409:
             raise HouseholdEventsUnavailableError(_TRY_LATER)
+        try:
+            await self._copy_now(business_id, calendar_id, str(body["id"]), title, start, end,
+                                 location, description)  # fmt: skip
+        except Exception:
+            logger.warning("couldn't put the new event on the screen yet", exc_info=True)
         await self._copy_soon(business_id, calendar_id)
+
+    async def _copy_now(
+        self, business_id: UUID, calendar_id: str, google_id: str, title: str,
+        start: datetime | date, end: datetime | date, location: str, description: str,
+    ) -> None:  # fmt: skip
+        """Put the new event in the screen's copy at once, so the next refresh
+        shows it; the next copy from Google replaces it with Google's."""
+
+        timed = isinstance(start, datetime) and isinstance(end, datetime)
+        async with self._sessions() as session, session.begin():
+            for link in await session.scalars(
+                select(SchedulingExternalLinkRecord).where(
+                    SchedulingExternalLinkRecord.business_id == business_id,
+                    SchedulingExternalLinkRecord.read_calendar_id == calendar_id,
+                    SchedulingExternalLinkRecord.read_events,
+                )
+            ):
+                await session.execute(
+                    delete(SchedulingExternalEventRecord).where(
+                        SchedulingExternalEventRecord.link_id == link.id,
+                        SchedulingExternalEventRecord.external_id == google_id,
+                    )
+                )
+                session.add(
+                    SchedulingExternalEventRecord(
+                        id=uuid4(), link_id=link.id, external_id=google_id, title=title[:255],
+                        all_day=not timed,
+                        starts_on=None if timed else start, ends_on=None if timed else end,
+                        starts_at=start if timed else None, ends_at=end if timed else None,
+                        location=location[:1024] or None, description=description or None,
+                    )
+                )  # fmt: skip
 
     async def _copy_soon(self, business_id: UUID, calendar_id: str) -> None:
         """Copy this calendar to the screen next round, not in five minutes.
@@ -397,6 +434,20 @@ class HouseholdEventWriter:
         # 404/410: already gone.
         if response.status_code >= 400 and response.status_code not in (404, 410):
             raise HouseholdEventsUnavailableError(_TRY_LATER)
+        try:
+            async with self._sessions() as session, session.begin():
+                links = select(SchedulingExternalLinkRecord.id).where(
+                    SchedulingExternalLinkRecord.business_id == business_id,
+                    SchedulingExternalLinkRecord.read_calendar_id == calendar_id,
+                )
+                await session.execute(
+                    delete(SchedulingExternalEventRecord).where(
+                        SchedulingExternalEventRecord.link_id.in_(links),
+                        SchedulingExternalEventRecord.external_id == google_id,
+                    )
+                )
+        except Exception:
+            logger.warning("couldn't take the event off the screen yet", exc_info=True)
         await self._copy_soon(business_id, calendar_id)
 
 
