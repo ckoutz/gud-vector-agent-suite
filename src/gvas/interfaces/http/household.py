@@ -32,6 +32,7 @@ from gvas.scheduling.household.pictures import Card, HouseholdPictures, PictureE
 from gvas.scheduling.household.routines import ChoreDay, HouseholdChoreRules
 from gvas.scheduling.household.screen import (
     PALETTE,
+    BoardLayout,
     HouseholdScreen,
     ScreenError,
     ScreenValues,
@@ -314,6 +315,8 @@ class DisplayOut(BaseModel):
     tags: list[TagOut] = []
     #: This screen's own settings.
     screen: ScreenValues = ScreenValues()
+    #: Where cork-board items were moved to, shared by every screen.
+    layout: BoardLayout = BoardLayout()
 
 
 def create_household_display_router(
@@ -449,6 +452,7 @@ def create_household_display_router(
             ),
             tags=[TagOut.of(t) for t in view.tags],
             screen=await screen.values(link_id) if screen else ScreenValues(),
+            layout=await screen.layout(household) if screen else BoardLayout(),
         )
 
     adds: dict[UUID, deque[float]] = {}
@@ -736,6 +740,17 @@ def create_household_display_router(
         household, label, link_id = await opened_screen(authorization)
         await settings_allowed(household).save_values(household, link_id, body, by=label)
         return await settings_out(household, link_id)
+
+    @router.put(path + "/board/layout", response_model=BoardLayout)
+    async def save_layout(
+        body: BoardLayout, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> BoardLayout:
+        response.headers.update(_NO_STORE)
+        household, _, _ = await opened_screen(authorization)
+        try:
+            return await settings_allowed(household).save_layout(household, body)
+        except ScreenError as error:
+            raise refused(error) from error
 
     @router.post(path + "/settings/tags", response_model=SettingsOut, status_code=201)
     async def add_tag(

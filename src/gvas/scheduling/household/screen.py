@@ -5,6 +5,8 @@ size, boxes, clock, ...). Nothing here reaches accounts, keys, texts,
 calendars or pairing. Every change is written to ``household_screen_changes``."""
 
 import json
+import math
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -17,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.scheduling.core.records import SchedulingResourceRecord
 from gvas.scheduling.household.records import (
+    HouseholdBoardLayoutRecord,
     HouseholdMemberRecord,
     HouseholdScreenChangeRecord,
     HouseholdScreenSettingsRecord,
@@ -113,6 +116,36 @@ def _color(color: str) -> str:
     if color not in PALETTE:
         raise ScreenError("Pick one of the colours shown.")
     return color
+
+
+BOARD_KEY = re.compile(r"[a-z]-[A-Za-z0-9-]{1,80}")
+BOARD_ITEMS = 60
+
+
+class BoardLayout(BaseModel):
+    """Cork-board spots: item key -> [left, top, width, height] as fractions
+    of the board, so every screen size shows the same arrangement."""
+
+    model_config = ConfigDict(extra="forbid")
+    boxes: dict[str, tuple[float, float, float, float]] = Field(default_factory=dict)
+
+    def checked(self) -> "BoardLayout":
+        if len(self.boxes) > BOARD_ITEMS:
+            raise ScreenError("Too many things on the board.")
+        boxes: dict[str, tuple[float, float, float, float]] = {}
+        for key, (left, top, width, height) in self.boxes.items():
+            if not BOARD_KEY.fullmatch(key):
+                raise ScreenError("That isn't something on the board.")
+            if not all(map(math.isfinite, (left, top, width, height))):
+                raise ScreenError("That spot isn't on the board.")
+            width, height = min(max(width, 0.04), 1.0), min(max(height, 0.04), 1.0)
+            boxes[key] = (
+                round(min(max(left, 0.0), 1.0 - width), 4),
+                round(min(max(top, 0.0), 1.0 - height), 4),
+                round(width, 4),
+                round(height, 4),
+            )
+        return BoardLayout(boxes=boxes)
 
 
 class HouseholdScreen:
@@ -289,6 +322,31 @@ class HouseholdScreen:
             if changed:
                 self._log(session, business_id, link_id, by, "Settings: " + "; ".join(changed))
             return values
+
+    async def layout(self, business_id: UUID) -> BoardLayout:
+        async with self._sessions() as session:
+            row = await session.get(HouseholdBoardLayoutRecord, business_id)
+        if row is None:
+            return BoardLayout()
+        try:
+            return BoardLayout.model_validate(json.loads(row.boxes))
+        except (ValueError, ValidationError):
+            return BoardLayout()
+
+    async def save_layout(self, business_id: UUID, layout: BoardLayout) -> BoardLayout:
+        """Replaces the whole arrangement; a key left out goes back to its
+        automatic spot."""
+        layout = layout.checked()
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdBoardLayoutRecord, business_id, with_for_update=True)
+            if row is None:
+                row = HouseholdBoardLayoutRecord(
+                    business_id=business_id, boxes="{}", updated_at=self._clock()
+                )
+                session.add(row)
+            row.boxes = layout.model_dump_json()
+            row.updated_at = self._clock()
+        return layout
 
     async def changes(self, business_id: UUID, limit: int = 50) -> list[tuple[datetime, str, str]]:
         async with self._sessions() as session:
