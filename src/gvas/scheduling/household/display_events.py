@@ -108,6 +108,12 @@ class HouseholdDisplayEvents:
                 time_zone=zone.key, member_id=target,
             )  # fmt: skip
         except Exception as error:
+            # Google may have saved it before the reply was lost: take back
+            # this one id (gone already is fine), so a retry can't double it.
+            try:
+                await self._writer.delete(business_id, event_id=event_id, member_id=target)
+            except Exception:
+                pass
             async with self._sessions() as session, session.begin():
                 row = await session.get(HouseholdDisplayEventRecord, event_id)
                 if row is not None:
