@@ -172,16 +172,19 @@ class HouseholdFlightRoutes:
                     note = "FlightAware didn't answer; trying again on the next tap."
                 else:
                     self._refused_at = None
-                    if fresh is None:
-                        note = NO_DATA
-                    else:
-                        stored = fresh
-                        await self._store(business_id, flight, fresh)
+                    stored = fresh or {
+                        "callsign": flight.callsign, "none": True, "at": now.isoformat(),
+                        "asked": [*(stored or {}).get("asked", []), why],
+                    }  # fmt: skip
+                    await self._store(business_id, flight, stored)
         if status == "key not accepted":
             note = "The FlightAware key wasn't accepted; showing the free data only."
         view = RouteView(status, note, lookups_this_month=await self._used(now))
-        if stored:
-            self._estimate(view, stored, where, now)
+        if stored and stored.get("none"):
+            view.note = view.note or NO_DATA
+            view.updated_at = _when(stored.get("at"))
+        elif stored:
+            self._estimate(view, stored, where, now, local=not fetched)
         return view
 
     def _why(
@@ -192,6 +195,8 @@ class HouseholdFlightRoutes:
         done = stored.get("asked", [])
         if where and not where.airborne and not stored.get("landed") and "ground" not in done:
             return "ground"
+        if stored.get("none"):
+            return None
         o, d = stored.get("origin"), stored.get("destination")
         if (
             where
