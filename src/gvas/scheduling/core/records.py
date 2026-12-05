@@ -373,6 +373,9 @@ class SchedulingExternalEventRecord(Base):
     ends_on: Mapped[date | None] = mapped_column(Date)
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: Google's location and description: shown only in the screen's detail card.
+    location: Mapped[str | None] = mapped_column(String(1024))
+    description: Mapped[str | None] = mapped_column(Text)
 
 
 class SchedulingExternalPushRecord(Base):

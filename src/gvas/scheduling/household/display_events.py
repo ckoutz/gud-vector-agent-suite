@@ -1,7 +1,8 @@
-"""Events the counter screen adds to the family's Google calendars. The
-screen's key may only add a new event; it can take back just the event it
-added, within UNDO_FOR, and never edit or delete anything else. Each add and
-undo is kept with the display link and the time."""
+"""Events the counter screen adds to the family's Google calendars, and the
+ones it changes or deletes there (only on calendars the screen may edit; the
+router decides which). It can also take back an event it added, within
+UNDO_FOR. Each add, undo, change and delete is kept with the display link and
+the time."""
 
 from collections.abc import Callable
 from contextlib import suppress
@@ -9,10 +10,17 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Protocol
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.scheduling.household.records import HouseholdDisplayEventRecord, HouseholdMemberRecord
+from gvas.scheduling.core.records import SchedulingExternalEventRecord, SchedulingExternalLinkRecord
+from gvas.scheduling.household.records import (
+    HouseholdDisplayEventChangeRecord,
+    HouseholdDisplayEventRecord,
+    HouseholdMemberRecord,
+)
 from gvas.scheduling.household.reminders import HouseholdReminders
 
 UNDO_FOR = timedelta(minutes=5)
@@ -20,6 +28,19 @@ UNDO_FOR = timedelta(minutes=5)
 
 class DisplayEventError(Exception):
     """Plain words for the screen."""
+
+
+def _clean(title: str, location: str, notes: str) -> tuple[str, str, str]:
+    title = " ".join(title.split())
+    if not title or len(title) > 120:
+        raise DisplayEventError("Give the event a short name.")
+    location = " ".join(location.split())
+    if len(location) > 300:
+        raise DisplayEventError("Make the address shorter.")
+    notes = notes.strip()
+    if len(notes) > 2000:
+        raise DisplayEventError("Make the notes shorter.")
+    return title, location, notes
 
 
 class EventWriter(Protocol):
@@ -34,10 +55,29 @@ class EventWriter(Protocol):
         time_zone: str,
         member_id: UUID | None = None,
         location: str = "",
+        description: str = "",
     ) -> None: ...
 
     async def delete(
         self, business_id: UUID, *, event_id: UUID, member_id: UUID | None
+    ) -> None: ...
+
+    async def change(
+        self,
+        business_id: UUID,
+        *,
+        member_id: UUID | None,
+        google_id: str,
+        title: str,
+        start: datetime | date,
+        end: datetime | date,
+        time_zone: str,
+        location: str,
+        description: str,
+    ) -> None: ...
+
+    async def remove(
+        self, business_id: UUID, *, member_id: UUID | None, google_id: str
     ) -> None: ...
 
 
@@ -73,28 +113,17 @@ class HouseholdDisplayEvents:
         minutes: int,
         member_id: UUID | None,
         by: str,
+        location: str = "",
+        notes: str = "",
     ) -> AddedEvent:
-        title = " ".join(title.split())
-        if not title or len(title) > 120:
-            raise DisplayEventError("Give the event a short name.")
-        if at is not None and not 5 <= minutes <= 24 * 60:
-            raise DisplayEventError("Pick how long it lasts.")
+        title, location, notes = _clean(title, location, notes)
         zone = await self._reminders.zone(business_id)
-        today = self._clock().astimezone(zone).date()
-        if not today - timedelta(days=1) <= day <= today + timedelta(days=366):
-            raise DisplayEventError("Pick a day within the next year.")
-        target, calendar = await self._calendar(business_id, member_id)
-        start: date | datetime
-        end: date | datetime
-        if at is None:
-            start, end = day, day + timedelta(days=1)
-            starts, ends = day.isoformat(), end.isoformat()
-            when = f"{day:%a %b} {day.day}, all day"
-        else:
-            start = datetime.combine(day, at, zone)
-            end = start + timedelta(minutes=minutes)
+        start, end, when = self._span(zone, day, at, minutes)
+        if isinstance(start, datetime) and isinstance(end, datetime):
             starts, ends = start.strftime("%Y-%m-%dT%H:%M"), end.strftime("%Y-%m-%dT%H:%M")
-            when = f"{day:%a %b} {day.day}, {start:%-I:%M %p}"
+        else:
+            starts, ends = start.isoformat(), end.isoformat()
+        target, calendar = await self._calendar(business_id, member_id)
         event_id = uuid4()
         now = self._clock()
         async with self._sessions() as session, session.begin():
@@ -107,7 +136,7 @@ class HouseholdDisplayEvents:
         try:
             await self._writer.add(
                 business_id, event_id=event_id, title=title, start=start, end=end,
-                time_zone=zone.key, member_id=target,
+                time_zone=zone.key, member_id=target, location=location, description=notes,
             )  # fmt: skip
         except Exception as error:
             # Google may have saved it before the reply was lost: take back
@@ -145,6 +174,112 @@ class HouseholdDisplayEvents:
                     again.undone_at = None
             raise DisplayEventError(str(error) or "Google didn't take it back.") from error
         return True
+
+    async def change(
+        self,
+        business_id: UUID,
+        *,
+        member_id: UUID,
+        ref: str,
+        title: str,
+        day: date,
+        at: time | None,
+        minutes: int,
+        location: str,
+        notes: str,
+        by: str,
+    ) -> str:
+        """Changes an event on ``member_id``'s calendar in Google; says when it is now."""
+
+        title, location, notes = _clean(title, location, notes)
+        zone = await self._reminders.zone(business_id)
+        start, end, when = self._span(zone, day, at, minutes)
+        was = await self._copied(business_id, member_id, ref)
+        try:
+            await self._writer.change(
+                business_id, member_id=member_id, google_id=ref, title=title, start=start,
+                end=end, time_zone=zone.key, location=location, description=notes,
+            )  # fmt: skip
+        except Exception as error:
+            raise DisplayEventError(str(error) or "Google didn't take the change.") from error
+        await self._log(business_id, member_id, ref, "edit", was, by)
+        return when
+
+    async def remove(self, business_id: UUID, *, member_id: UUID, ref: str, by: str) -> str:
+        """Deletes an event from ``member_id``'s calendar in Google (it stays in
+        Google's trash for 30 days) and from the screen's copy; says its title."""
+
+        was = await self._copied(business_id, member_id, ref)
+        try:
+            await self._writer.remove(business_id, member_id=member_id, google_id=ref)
+        except Exception as error:
+            raise DisplayEventError(str(error) or "Google didn't delete it.") from error
+        async with self._sessions() as session, session.begin():
+            await session.execute(
+                delete(SchedulingExternalEventRecord).where(
+                    SchedulingExternalEventRecord.external_id == ref,
+                    SchedulingExternalEventRecord.link_id.in_(
+                        select(SchedulingExternalLinkRecord.id).where(
+                            SchedulingExternalLinkRecord.business_id == business_id,
+                            SchedulingExternalLinkRecord.resource_id == member_id,
+                        )
+                    ),
+                )
+            )
+        await self._log(business_id, member_id, ref, "delete", was, by)
+        return was
+
+    async def _copied(self, business_id: UUID, member_id: UUID, ref: str) -> str:
+        """The title of the event ``ref`` in our copy of this member's calendar;
+        the screen can only touch events it shows."""
+
+        async with self._sessions() as session:
+            title = await session.scalar(
+                select(SchedulingExternalEventRecord.title)
+                .join(
+                    SchedulingExternalLinkRecord,
+                    SchedulingExternalLinkRecord.id == SchedulingExternalEventRecord.link_id,
+                )
+                .where(
+                    SchedulingExternalLinkRecord.business_id == business_id,
+                    SchedulingExternalLinkRecord.resource_id == member_id,
+                    SchedulingExternalLinkRecord.read_events,
+                    SchedulingExternalEventRecord.external_id == ref,
+                )
+                .limit(1)
+            )
+        if title is None:
+            raise DisplayEventError("That event isn't on the screen any more.")
+        return title
+
+    async def _log(
+        self, business_id: UUID, member_id: UUID, ref: str, action: str, title: str, by: str
+    ) -> None:
+        async with self._sessions() as session, session.begin():
+            session.add(
+                HouseholdDisplayEventChangeRecord(
+                    id=uuid4(), business_id=business_id, member_id=member_id,
+                    external_id=ref[:1024], action=action, title=title[:255],
+                    changed_at=self._clock(), changed_by=by[:80],
+                )
+            )  # fmt: skip
+
+    def _span(
+        self, zone: ZoneInfo, day: date, at: time | None, minutes: int
+    ) -> tuple[date | datetime, date | datetime, str]:
+        if at is not None and not 5 <= minutes <= 24 * 60:
+            raise DisplayEventError("Pick how long it lasts.")
+        today = self._clock().astimezone(zone).date()
+        if not today - timedelta(days=1) <= day <= today + timedelta(days=366):
+            raise DisplayEventError("Pick a day within the next year.")
+        if at is None:
+            return day, day + timedelta(days=1), f"{day:%a %b} {day.day}, all day"
+        start = datetime.combine(day, at, zone)
+        return (
+            start,
+            start + timedelta(minutes=minutes),
+            f"{day:%a %b} {day.day}, {start:%-I:%M %p}",
+        )
 
     async def _calendar(self, business_id: UUID, member_id: UUID | None) -> tuple[UUID | None, str]:
         if member_id is None:

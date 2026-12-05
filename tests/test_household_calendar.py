@@ -356,7 +356,7 @@ async def test_display_key_opens_only_its_household_until_revoked(
         assert body["events"] == [
             {"id": body["events"][0]["id"], "member_id": str(ids["Cam"]), "title": "working",
              "all_day": True, "start": "2026-10-26", "end": "2026-11-02", "block": "working",
-             "tag": body["events"][0]["tag"]},
+             "tag": body["events"][0]["tag"], "location": "", "notes": "", "editable": False},
         ]  # fmt: skip
         working = next(t for t in body["tags"] if t["id"] == body["events"][0]["tag"])
         assert working["trigger"] == "Working" and working["member_id"] == str(ids["Cam"])

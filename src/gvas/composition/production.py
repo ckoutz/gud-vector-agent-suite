@@ -41,6 +41,7 @@ from gvas.config import (
     DemoSettings,
     GoogleCalendarSettings,
     HouseholdPushSettings,
+    HouseholdScreenSettings,
     IntakeSettings,
     ObjectStorageSettings,
     OpenAISettings,
@@ -898,6 +899,7 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
             ),
             pictures=household_pictures(resolved, client, session_factory),
             screen=HouseholdScreen(session_factory),
+            editable_members=HouseholdScreenSettings().editable,
         )
     )
     push = resolved.household_push

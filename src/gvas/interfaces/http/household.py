@@ -64,6 +64,11 @@ class EventOut(BaseModel):
     block: str | None
     #: The status tag this all-day event puts on the day.
     tag: str | None = None
+    #: Address and notes, shown only in the detail card.
+    location: str = ""
+    notes: str = ""
+    #: The screen may edit or delete it (Family and allowed calendars only).
+    editable: bool = False
 
 
 class TagOut(BaseModel):
@@ -147,6 +152,29 @@ class NewEventIn(BaseModel):
     minutes: int = 60
     #: Whose calendar; null for the Family calendar.
     member_id: UUID | None = None
+    #: Google's location and description, so phones show them too.
+    location: str = ""
+    notes: str = ""
+
+
+class EventRefIn(BaseModel):
+    """An event the screen shows: its calendar's member and its Google id."""
+
+    member_id: UUID
+    ref: str
+
+
+class EventEditIn(EventRefIn):
+    title: str
+    day: date
+    time: dt_time | None = None
+    minutes: int = 60
+    location: str = ""
+    notes: str = ""
+
+
+class EventEditOut(BaseModel):
+    when: str
 
 
 class NewEventOut(BaseModel):
@@ -296,6 +324,7 @@ def create_household_display_router(
     pictures: HouseholdPictures | None = None,
     screen: HouseholdScreen | None = None,
     changes_per_hour: int = 120,
+    editable_members: frozenset[str] = frozenset(),
     monotonic: Callable[[], float] = time.monotonic,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> APIRouter:
@@ -359,6 +388,14 @@ def create_household_display_router(
         except ValueError as error:
             raise HTTPException(422, str(error), headers=_NO_STORE) from error
         forecast = await weather.now(household, view.time_zone) if weather else None
+        may_edit = {
+            m.id for m in view.members
+            if m.is_group or m.name.strip().casefold() in editable_members
+        }  # fmt: skip
+
+        def editable(member_id: UUID) -> bool:
+            return display_events is not None and member_id in may_edit
+
         return DisplayOut(
             time_zone=view.time_zone,
             members=[
@@ -382,6 +419,9 @@ def create_household_display_router(
                     end=e.end.isoformat(),
                     block=e.block,
                     tag=str(e.tag) if e.tag else None,
+                    location=e.location,
+                    notes=e.notes,
+                    editable=editable(e.member_id),
                 )  # fmt: skip
                 for e in view.events
             ],
@@ -455,6 +495,7 @@ def create_household_display_router(
             added = await display_events.add(
                 household, title=body.title[:200], day=body.day, at=body.time,
                 minutes=body.minutes, member_id=body.member_id, by=label,
+                location=body.location, notes=body.notes,
             )  # fmt: skip
         except DisplayEventError as error:
             raise HTTPException(422, str(error), headers=_NO_STORE) from error
@@ -462,6 +503,64 @@ def create_household_display_router(
             id=str(added.id), calendar=added.calendar, title=added.title, when=added.when,
             undo_until=added.undo_until,
         )  # fmt: skip
+
+    async def may_edit(household: UUID) -> set[UUID]:
+        return {
+            m.id for m in await calendar.members(household)
+            if m.is_group or m.name.strip().casefold() in editable_members
+        }  # fmt: skip
+
+    async def editing(authorization: str, member_id: UUID) -> tuple[UUID, str]:
+        household, label = await opened(authorization)
+        if display_events is None:
+            raise HTTPException(503, "Changing events isn't set up.", headers=_NO_STORE)
+        if member_id not in await may_edit(household):
+            raise HTTPException(403, "This screen can't change that calendar.", headers=_NO_STORE)
+        now = monotonic()
+        recent = event_adds.setdefault(household, deque())
+        while recent and now - recent[0] > 3600:
+            recent.popleft()
+        if len(recent) >= events_per_hour:
+            raise HTTPException(429, "That's a lot of changes; try again later.",
+                                headers=_NO_STORE)  # fmt: skip
+        recent.append(now)
+        return household, label
+
+    @router.post(path + "/events/edit", response_model=EventEditOut)
+    async def edit_event(
+        body: EventEditIn, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> EventEditOut:
+        """The screen changes an event on the Family or an allowed calendar, in Google."""
+
+        response.headers.update(_NO_STORE)
+        household, label = await editing(authorization, body.member_id)
+        assert display_events is not None
+        try:
+            when = await display_events.change(
+                household, member_id=body.member_id, ref=body.ref[:1024],
+                title=body.title[:200], day=body.day, at=body.time, minutes=body.minutes,
+                location=body.location[:400], notes=body.notes[:4000], by=label,
+            )  # fmt: skip
+        except DisplayEventError as error:
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        return EventEditOut(when=when)
+
+    @router.post(path + "/events/delete", status_code=204)
+    async def delete_event(
+        body: EventRefIn, authorization: Annotated[str, Header()] = ""
+    ) -> Response:
+        """The screen deletes an event on the Family or an allowed calendar, in
+        Google (its trash keeps it 30 days). The screen asks first; no undo."""
+
+        household, label = await editing(authorization, body.member_id)
+        assert display_events is not None
+        try:
+            await display_events.remove(
+                household, member_id=body.member_id, ref=body.ref[:1024], by=label
+            )
+        except DisplayEventError as error:
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        return Response(status_code=204, headers=_NO_STORE)
 
     @router.post(path + "/events/{event_id}/undo", status_code=204)
     async def undo_event(

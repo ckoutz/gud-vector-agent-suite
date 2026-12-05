@@ -7,6 +7,7 @@ import re
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol
+from urllib.parse import quote_plus
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -101,7 +102,10 @@ _WHO = {
 READ_TOOLS: tuple[OwnerAssistantTool, ...] = (
     OwnerAssistantTool(
         "calendar",
-        "The family calendar (copied from Google) from start_day for `days` days (1-31).",
+        "The family calendar (copied from Google) from start_day for `days` days (1-31). "
+        "An event's `address` is the one stored on it; asked for an address, give it with "
+        "its `maps` link exactly as written. With no `address`, say none is stored: never "
+        "guess one.",
         {"start_day": {"type": "string", "description": "YYYY-MM-DD"},
          "days": {"type": "integer"}},
     ),
@@ -124,6 +128,11 @@ READ_TOOLS: tuple[OwnerAssistantTool, ...] = (
         {"search": {"type": "string", "description": "Words to look for, or empty for all."}},
     ),
 )  # fmt: skip
+
+
+def apple_maps(address: str) -> str:
+    """A link that opens the address in Apple Maps (and Google Maps elsewhere)."""
+    return "https://maps.apple.com/?q=" + quote_plus(address)
 
 
 def _local(text: object, zone: ZoneInfo) -> datetime:
@@ -268,7 +277,9 @@ class MomBotReadTools:
         rows = [
             {"calendar_wrote": event.title, "who": names.get(event.member_id),
              "when": _say_span(event.start, event.end, zone), "kind": event.block,
-             "status": tag_names.get(event.tag) if event.tag else None}
+             "status": tag_names.get(event.tag) if event.tag else None,
+             **({"address": event.location, "maps": apple_maps(event.location)}
+                if event.location else {})}
             for event in view.events
         ]  # fmt: skip
         return {

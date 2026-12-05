@@ -258,6 +258,30 @@ class HouseholdDisplayEventRecord(Base):
     undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class HouseholdDisplayEventChangeRecord(Base):
+    """An event the counter screen changed or deleted in Google, kept with
+    the display link and the time."""
+
+    __tablename__ = "household_display_event_changes"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    member_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("scheduling_resources.id", ondelete="SET NULL")
+    )
+    #: The event's id on its Google calendar.
+    external_id: Mapped[str] = mapped_column(String(1024), nullable=False)
+    #: "edit" or "delete".
+    action: Mapped[str] = mapped_column(String(10), nullable=False)
+    #: The title before the change.
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: The display link's label.
+    changed_by: Mapped[str] = mapped_column(String(80), nullable=False)
+
+
 class HouseholdPictureRecord(Base):
     """A picture texted to the household number, pinned on the cork board.
     ``state``: new (not read yet), board, shelf. Bytes live in object storage;

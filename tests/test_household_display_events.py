@@ -25,12 +25,20 @@ class Writer:
     def __init__(self) -> None:
         self.added: list[dict[str, Any]] = []
         self.deleted: list[tuple[UUID, UUID | None]] = []
+        self.changed: list[dict[str, Any]] = []
+        self.removed: list[tuple[UUID | None, str]] = []
 
     async def add(self, business_id: UUID, **event: Any) -> None:
         self.added.append(event)
 
     async def delete(self, business_id: UUID, *, event_id: UUID, member_id: UUID | None) -> None:
         self.deleted.append((event_id, member_id))
+
+    async def change(self, business_id: UUID, **event: Any) -> None:
+        self.changed.append(event)
+
+    async def remove(self, business_id: UUID, *, member_id: UUID | None, google_id: str) -> None:
+        self.removed.append((member_id, google_id))
 
 
 @pytest.mark.asyncio
@@ -109,3 +117,105 @@ async def test_screen_adds_events_and_undoes_only_its_own_within_five_minutes(
     with pytest.raises(Exception, match="short name"):
         await events.add(business_id, title=" ", day=date(2026, 12, 8), at=time(9),
                          minutes=60, member_id=None, by="Kitchen")  # fmt: skip
+
+
+@pytest.mark.asyncio
+async def test_screen_edits_and_deletes_only_family_and_allowed_calendars(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from sqlalchemy import select
+
+    from gvas.composition.household_tools import apple_maps
+    from gvas.scheduling.core.records import SchedulingExternalEventRecord
+    from gvas.scheduling.household.records import HouseholdDisplayEventChangeRecord
+    from test_household_calendar import household
+
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
+    business_id, ids = await household(factory, clock)
+    async with factory() as session, session.begin():
+        for name, ref, title in (
+            ("Cam", "g1", "Dentist"),
+            ("Emily", "g2", "Surprise"),
+            ("Family", "g3", "Dinner"),
+        ):
+            session.add(
+                SchedulingExternalEventRecord(
+                    id=uuid4(), link_id=ids[name], external_id=ref, title=title, all_day=False,
+                    starts_at=datetime(2026, 12, 8, 14, tzinfo=LA),
+                    ends_at=datetime(2026, 12, 8, 15, tzinfo=LA),
+                    location="1200 Main St, Concord" if ref == "g1" else None,
+                    description="Bring the card" if ref == "g1" else None,
+                )
+            )  # fmt: skip
+    writer = Writer()
+    links = HouseholdDisplayLinks(factory, clock=clock)
+    issued = await links.issue(business_id, "Kitchen")
+    app = FastAPI()
+    app.include_router(
+        create_household_display_router(
+            links, HouseholdCalendar(factory, clock=clock), HouseholdChores(factory, clock=clock),
+            display_events=HouseholdDisplayEvents(factory, writer, clock=clock),
+            editable_members=frozenset({"cam"}),
+        )
+    )  # fmt: skip
+    key = {"Authorization": f"Bearer {issued.token}"}
+    base = "/v1/household/display"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as api:
+        shown = await api.get(base, params={"start": "2026-12-08", "end": "2026-12-09"},
+                              headers=key)  # fmt: skip
+        events = {e["title"]: e for e in shown.json()["events"]}
+        assert (events["Dentist"]["location"], events["Dentist"]["notes"]) == (
+            "1200 Main St, Concord", "Bring the card",
+        )  # fmt: skip
+        assert [events[t]["editable"] for t in ("Dentist", "Surprise", "Dinner")] == [
+            True, False, True,
+        ]  # fmt: skip
+
+        change = {"member_id": str(ids["Cam"]), "ref": "g1", "title": "Dentist (moved)",
+                  "day": "2026-12-09", "time": "15:00", "minutes": 30,
+                  "location": "1300 Main St", "notes": ""}  # fmt: skip
+        emily = change | {"member_id": str(ids["Emily"]), "ref": "g2"}
+        assert (await api.post(f"{base}/events/edit", json=emily, headers=key)).status_code == 403
+        assert (await api.post(f"{base}/events/edit", json=change)).status_code == 401
+        edited = await api.post(f"{base}/events/edit", json=change, headers=key)
+        assert edited.json() == {"when": "Wed Dec 9, 3:00 PM"}
+        [made] = writer.changed
+        assert (made["google_id"], made["member_id"], made["location"]) == (
+            "g1", ids["Cam"], "1300 Main St",
+        )  # fmt: skip
+        assert made["start"] == datetime(2026, 12, 9, 15, tzinfo=LA)
+        assert made["end"] == datetime(2026, 12, 9, 15, 30, tzinfo=LA)
+
+        gone = {"member_id": str(ids["Family"]), "ref": "nope"}
+        missing = await api.post(f"{base}/events/delete", json=gone, headers=key)
+        assert missing.status_code == 422
+        assert writer.removed == []
+        assert (await api.post(f"{base}/events/delete", json=gone | {"ref": "g3"},
+                               headers=key)).status_code == 204  # fmt: skip
+        assert (
+            await api.post(
+                f"{base}/events/delete",
+                json={"member_id": str(ids["Emily"]), "ref": "g2"},
+                headers=key,
+            )
+        ).status_code == 403
+        assert writer.removed == [(ids["Family"], "g3")]
+    async with factory() as session:
+        left = set(await session.scalars(select(SchedulingExternalEventRecord.external_id)))
+        log = [
+            (r.action, r.title, r.changed_by)
+            for r in await session.scalars(
+                select(HouseholdDisplayEventChangeRecord).order_by(
+                    HouseholdDisplayEventChangeRecord.changed_at,
+                    HouseholdDisplayEventChangeRecord.action,
+                )
+            )
+        ]
+    assert left >= {"g1", "g2"} and "g3" not in left
+    assert sorted(log) == [("delete", "Dinner", "Kitchen"), ("edit", "Dentist", "Kitchen")]
+    assert (
+        apple_maps("1200 Main St, Concord") == "https://maps.apple.com/?q=1200+Main+St%2C+Concord"
+    )
