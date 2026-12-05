@@ -1015,6 +1015,8 @@ class AddEvent:
             rsvp = None
         notes = " ".join(str(args.get("notes") or "").split())[:500]
         at = f", at {location}" if location else ""
+        if notes:
+            at += f', note "{notes}"'
         return OwnerChangePlan(
             summary=f'Add "{title}" to {calendar}, {said}{at}?',
             arguments={"title": title, "start": start.isoformat(), "end": end.isoformat(),
