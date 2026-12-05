@@ -444,3 +444,22 @@ class HouseholdScreenChangeRecord(Base):
     by: Mapped[str] = mapped_column(String(80), nullable=False)
     what: Mapped[str] = mapped_column(String(240), nullable=False)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class HouseholdTimerRecord(Base):
+    """A kitchen timer; the server keeps its end time so a reload keeps it."""
+
+    __tablename__ = "household_timers"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    label: Mapped[str] = mapped_column(String(40), nullable=False)
+    seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: The screen's name or "Text from Cam".
+    started_by: Mapped[str] = mapped_column(String(80), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: Set when someone stops it (before or after it rings).
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
