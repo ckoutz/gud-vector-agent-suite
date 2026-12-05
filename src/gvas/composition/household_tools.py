@@ -5,7 +5,7 @@ calendar copy to read. Any channel that feeds owner messages can use it."""
 
 import re
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Protocol
 from urllib.parse import quote_plus
 from uuid import UUID, uuid4
@@ -28,8 +28,9 @@ from gvas.domain.repositories import BusinessRecord
 from gvas.infrastructure.models import Conversation, InboundMessage, OutboundMessage
 from gvas.scheduling.core.records import SchedulingResourceRecord
 from gvas.scheduling.household.approvals import ApprovalError, HouseholdApprovals
-from gvas.scheduling.household.calendar import HouseholdCalendar
+from gvas.scheduling.household.calendar import DisplayEvent, HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
+from gvas.scheduling.household.display_events import DisplayEventError, HouseholdDisplayEvents
 from gvas.scheduling.household.pictures import (
     PICTURE_PREFIX,
     HouseholdPictures,
@@ -64,6 +65,9 @@ If anyone asks your name, you are Oma.
   happens until the member replies YES, and the system asks for that itself.
   Never say a change is done, and never ask for YES in your own words.
   Propose at most one change per message.
+- To cancel or delete calendar events, use change_cancel_events. When it
+  lists several and asks which, and the member answers with a number, "both"
+  or "all", call it again with `pick` or `all`.
 - Read typos and shorthand as what they plainly mean. The last few texts of
   this thread come before the new one; use them for short follow-ups like
   "When?", "What time?", "Cancel that" or "Change it to 7 PM" (look the
@@ -999,11 +1003,177 @@ class PairCard(_CardChange):
         return f"Put it on the back of {arguments['name']}. Tap the card to flip it."
 
 
+CANCEL_SECOND_YES_OVER = 5
+_TRASH = (
+    "Google keeps deleted events in its Trash for about 30 days (calendar.google.com, "
+    "gear, Trash) if you need one back."
+)
+
+
+def _starts(start: date | datetime, zone: ZoneInfo) -> datetime:
+    return start if isinstance(start, datetime) else datetime.combine(start, time.min, zone)
+
+
+class CancelEvents:
+    """Deletes texted-in calendar events from Google, only on the Family
+    calendar and the people the counter screen may change (never Emily's).
+    Every event is named in the YES; more than five need a second YES."""
+
+    sensitive = False
+    spec = OwnerAssistantTool(
+        "change_cancel_events",
+        "Propose deleting (cancelling) calendar events. `title` is the event's name as the "
+        "member said it, or null for everything on the days asked (e.g. 'cancel everything "
+        "today'). `day` is the first day, `days` how many. When I listed several and asked "
+        "which, pass the numbers they chose in `pick`, or `all` true for 'both' or 'all'.",
+        {"title": {"type": ["string", "null"]},
+         "day": {"type": ["string", "null"], "description": "YYYY-MM-DD, or null for today."},
+         "days": {"type": ["integer", "null"], "description": "1 to 14; null for 1."},
+         "pick": {"type": ["array", "null"], "items": {"type": "integer"}},
+         "all": {"type": ["boolean", "null"]}},
+    )  # fmt: skip
+
+    def __init__(
+        self,
+        calendar: HouseholdCalendar,
+        events: HouseholdDisplayEvents | None,
+        editable: frozenset[str],
+        *,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._calendar = calendar
+        self._events = events
+        self._editable = editable
+        self._now = now
+
+    async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
+        if self._events is None:
+            raise OwnerChangeRefusedError("Deleting events in Google isn't set up yet.")
+        household = UUID(str(business.business_id))
+        zone = ZoneInfo(await self._calendar.time_zone(household))
+        try:
+            first = (
+                date.fromisoformat(str(args["day"])[:10])
+                if args.get("day")
+                else self._now().astimezone(zone).date()
+            )
+            days = max(1, min(int(args.get("days") or 1), 14))
+        except (TypeError, ValueError) as error:
+            raise OwnerChangeRefusedError("Say which day, like 2026-12-05.") from error
+        view = await self._calendar.view(household, first, first + timedelta(days=days))
+        members = {member.id: member for member in view.members}
+
+        def allowed(member_id: UUID) -> bool:
+            member = members.get(member_id)
+            return member is not None and (
+                member.is_group or member.name.strip().casefold() in self._editable
+            )
+
+        found = [event for event in view.events if event.external_id]
+        wanted = " ".join(str(args.get("title") or "").split())
+        if wanted:
+            exact = [e for e in found if e.title.casefold() == wanted.casefold()]
+            found = exact or [e for e in found if wanted.casefold() in e.title.casefold()]
+        found.sort(
+            key=lambda e: (
+                _starts(e.start, zone),
+                e.title,
+                getattr(members.get(e.member_id), "name", ""),
+            )
+        )
+        off = sorted({members[e.member_id].name for e in found
+                      if e.member_id in members and not allowed(e.member_id)})  # fmt: skip
+        note = f" I can't change {' or '.join(off)}'s calendar." if off else ""
+        again = args.get("again")
+        found = [e for e in found if allowed(e.member_id)
+                 and (not isinstance(again, list) or e.external_id in again)]  # fmt: skip
+        if not found:
+            what = f'"{wanted}"' if wanted else "any events"
+            raise OwnerChangeRefusedError(f"I don't see {what} I can delete then.{note}")
+
+        def label(event: DisplayEvent) -> str:
+            member = members[event.member_id]
+            whose = "Family" if member.is_group else f"{member.name}'s"
+            return f'"{event.title}" ({whose}, {_say_span(event.start, event.end, zone)})'
+
+        if wanted and len(found) > 1 and not args.get("all") and not isinstance(again, list):
+            picks = args.get("pick") or []
+            listed = "; ".join(f"{n}) {label(e)}" for n, e in enumerate(found, 1))
+            if not picks:
+                raise OwnerChangeRefusedError(
+                    f"I found {len(found)}: {listed}. Which one? Reply with the number, "
+                    f"or both / all.{note}"
+                )
+            try:
+                chosen = sorted({int(n) for n in picks})
+            except (TypeError, ValueError):
+                chosen = []
+            if not chosen or not all(1 <= n <= len(found) for n in chosen):
+                raise OwnerChangeRefusedError(f"Pick a number from 1 to {len(found)}: {listed}.")
+            found = [found[n - 1] for n in chosen]
+        items: list[JsonValue] = [
+            {"member": str(e.member_id), "ref": e.external_id, "label": label(e)} for e in found
+        ]
+        listing = "; ".join(f"{n}) {label(e)}" for n, e in enumerate(found, 1))
+        final = len(found) <= CANCEL_SECOND_YES_OVER or isinstance(again, list)
+        if isinstance(again, list):
+            summary = f"Second check: really delete all {len(found)} from Google? {listing}"
+        elif len(found) == 1:
+            summary = f"Delete {listing[3:]} from Google?"
+        else:
+            summary = f"Delete these {len(found)} from Google: {listing}?"
+        if not final:
+            summary += f" That's more than {CANCEL_SECOND_YES_OVER}, so I'll ask once more."
+        return OwnerChangePlan(
+            summary=summary + note,
+            arguments={"events": items, "final": final, "day": first.isoformat(), "days": days},
+        )
+
+    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+        items = [item for item in arguments.get("events") or [] if isinstance(item, dict)]  # type: ignore[union-attr]
+        if not arguments.get("final"):
+            return f"OK. One more check before I delete {len(items)} events."
+        if self._events is None:
+            raise OwnerChangeRefusedError("Deleting events in Google isn't set up yet.")
+        household = UUID(str(business.business_id))
+        done: list[str] = []
+        failed: list[str] = []
+        for item in items:
+            try:
+                await self._events.remove(
+                    household, member_id=UUID(str(item["member"])), ref=str(item["ref"]),
+                    by="Oma (text)",
+                )  # fmt: skip
+                done.append(str(item["label"]))
+            except DisplayEventError as error:
+                failed.append(f"{item['label']}: {error}")
+        reply = f"Deleted {len(done)}: " + "; ".join(done) + "." if done else "Nothing deleted."
+        if failed:
+            reply += " Couldn't delete " + "; ".join(failed)
+        return f"{reply} {_TRASH}" if done else reply
+
+    async def follow_up(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, OwnerChangePlan] | None:
+        """Over five events: the second YES, for the same events."""
+
+        if arguments.get("final"):
+            return None
+        items = [item for item in arguments.get("events") or [] if isinstance(item, dict)]  # type: ignore[union-attr]
+        again = {
+            "day": arguments.get("day"), "days": arguments.get("days"),
+            "again": [str(item["ref"]) for item in items],
+        }  # fmt: skip
+        return self.spec.name, await self.prepare(business, again)
+
+
 def mom_bot_change_tools(
     sessions: async_sessionmaker[AsyncSession],
     *,
     events: HouseholdEventPort | None = None,
     pictures: HouseholdPictures | None = None,
+    display_events: HouseholdDisplayEvents | None = None,
+    editable: frozenset[str] = frozenset({"cam"}),
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> tuple[OwnerChangeTool, ...]:
     reminders = HouseholdReminders(sessions, clock=now)
@@ -1022,6 +1192,7 @@ def mom_bot_change_tools(
         AddEvent(
             events, reminders.zone, reminders.event_calendar, todo=AddChore(reminders, chores)
         ),
+        CancelEvents(HouseholdCalendar(sessions, clock=now), display_events, editable, now=now),
         *(
             tool(reminders, pictures)
             for tool in (TakeDownCard, PinCard, UnpinCard, PutCardBack, UncoverCard, PairCard)
