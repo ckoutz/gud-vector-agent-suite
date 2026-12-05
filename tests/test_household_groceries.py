@@ -108,13 +108,13 @@ async def test_oma_adds_and_checks_off_groceries_after_yes(
     add, check = AddGroceries(reminders, groceries), CheckGroceries(reminders, groceries)
 
     plan = await add.prepare(business, {"items": ["milk", " eggs ", "milk"]})
-    assert plan.summary == "Add to the grocery list: milk, eggs?"
+    assert plan.summary == "Add to the shopping list: milk, eggs?"
     assert await groceries.items(business_id) == []  # nothing until YES
-    assert await add.apply(business, plan.arguments) == "Added to the grocery list: milk, eggs."
+    assert await add.apply(business, plan.arguments) == "Added to the shopping list: milk, eggs."
     with pytest.raises(OwnerChangeRefusedError, match="already on"):
         await add.prepare(business, {"items": ["Milk"]})
 
-    with pytest.raises(OwnerChangeRefusedError, match="not on the grocery list"):
+    with pytest.raises(OwnerChangeRefusedError, match="not on the shopping list"):
         await check.prepare(business, {"items": ["bread"]})
     await groceries.add(business_id, ["oat milk"], by="Text")
     got = await check.prepare(business, {"items": ["milk"]})
