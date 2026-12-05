@@ -248,3 +248,35 @@ async def test_display_key_sees_cards_and_pictures_and_pins_or_deletes(
         assert (await api.get(f"{base}/pictures/{photo}/small", headers=key)).status_code == 404
         assert (await api.post(f"{base}/pictures/{photo}/undelete", headers=key)).status_code == 200
         assert (await api.post(f"{base}/pictures/{photo}/burn", headers=key)).status_code == 404
+
+
+def _dark(picture: bytes) -> bool:
+    image = Image.open(io.BytesIO(picture)).convert("L")
+    return image.getpixel((image.width // 2, image.height // 2)) < 40  # type: ignore[operator]
+
+
+@pytest.mark.asyncio
+async def test_invites_keep_their_address_and_bars_come_off_on_request(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
+    business_id, _ = await _household(postgres_session_factory, clock)
+    pictures, _, reader = _service(postgres_session_factory, clock)
+    everything = (Box(0.0, 0.0, 1.0, 1.0),)
+
+    reader.next.append(PictureReading("invite", "Maya's party", cover=everything))
+    [invite] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    await pictures.process(business_id, [invite], "")
+    assert not _dark(await pictures.image(business_id, invite, "large"))
+
+    reader.next.append(PictureReading("mail", "Water bill", cover=everything))
+    [bill] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    await pictures.process(business_id, [bill], "")
+    assert _dark(await pictures.image(business_id, bill, "large"))
+    card = await pictures.uncover(business_id, bill)
+    assert card.has_image and not _dark(await pictures.image(business_id, bill, "large"))
+    assert not _dark(await pictures.image(business_id, bill, "small"))
+
+    other, _ = await _household(postgres_session_factory, clock)
+    with pytest.raises(PictureError):
+        await pictures.uncover(other, bill)

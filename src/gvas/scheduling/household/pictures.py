@@ -247,7 +247,9 @@ class HouseholdPictures:
             cleaned: CleanedPicture | None = None
             if not (kind in ("mail", "doc") and reading.unsure):
                 try:
-                    cleaned = self._cleaner.clean(original, reading.cover)
+                    # Bars only on mail and documents: an invitation's place and time are the point.
+                    cover = reading.cover if kind in ("mail", "doc") else ()
+                    cleaned = self._cleaner.clean(original, cover)
                 except PictureError:
                     failed += 1
                     await self._discard(picture_id)
@@ -356,6 +358,25 @@ class HouseholdPictures:
             card = _card(row)
         await self._make_room(business_id)
         return card
+
+    async def uncover(self, business_id: UUID, picture_id: UUID) -> Card:
+        """Remakes a card's pictures from the original without bars (still
+        upright and without metadata). Only the display link shows them."""
+
+        async with self._sessions() as session:
+            row = await self._row(session, business_id, picture_id)
+            if row.deleted_at is not None:
+                raise PictureError("That card isn't on the board.")
+        original = await self._store.get(business_id, picture_id, "original")
+        cleaned = self._cleaner.clean(original, ())
+        await self._store.put(business_id, picture_id, "small", cleaned.small, "image/jpeg")
+        await self._store.put(business_id, picture_id, "large", cleaned.large, "image/jpeg")
+        async with self._sessions() as session, session.begin():
+            row = await self._row(session, business_id, picture_id)
+            row.has_image = True
+            row.width, row.height = cleaned.width, cleaned.height
+            row.note = ""
+            return _card(row)
 
     async def unpin(self, business_id: UUID, picture_id: UUID) -> Card:
         async with self._sessions() as session, session.begin():
