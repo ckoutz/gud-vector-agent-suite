@@ -3,6 +3,7 @@ once (read-only), and each member's calendar is found by name and copied
 for the counter display. Google sends the browser straight back to the
 backend; the signed, expiring state is what proves which household it is."""
 
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -36,6 +37,8 @@ HOUSEHOLD_SCOPES = (
 ADD_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events.owned"
 _NOT_SET_UP = "Google Calendar isn't set up for the household yet."
 _REFUSED = "Google didn't accept the sign-in. Please try connecting again."
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,8 +295,16 @@ class HouseholdEventWriter:
         await self._copy_soon(business_id, calendar_id)
 
     async def _copy_soon(self, business_id: UUID, calendar_id: str) -> None:
-        """Copy this calendar to the screen next round, not in five minutes."""
+        """Copy this calendar to the screen next round, not in five minutes.
+        Best effort: Google already has the change, and the 5-minute poll
+        still brings it if this fails."""
 
+        try:
+            await self._mark_copy(business_id, calendar_id)
+        except Exception:
+            logger.warning("couldn't ask for an early copy; the poll will bring it", exc_info=True)
+
+    async def _mark_copy(self, business_id: UUID, calendar_id: str) -> None:
         async with self._sessions() as session, session.begin():
             for link in await session.scalars(
                 select(SchedulingExternalLinkRecord).where(
