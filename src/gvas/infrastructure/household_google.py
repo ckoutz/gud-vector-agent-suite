@@ -202,9 +202,10 @@ class HouseholdEventsUnavailableError(Exception):
 
 
 class HouseholdEventWriter:
-    """Adds an event the family texted in to the Family (group) calendar in
-    Google. The next copy round brings it onto the counter screen. The event
-    id comes from ours, so a retried add doesn't make a second event."""
+    """Adds an event the family texted in to a member's calendar in Google
+    (the Family calendar when no member is given). The next copy round brings
+    it onto the counter screen. The event id comes from ours, so a retried add
+    doesn't make a second event."""
 
     def __init__(
         self,
@@ -221,14 +222,23 @@ class HouseholdEventWriter:
         self._household = HouseholdCalendar(session_factory)
 
     async def _family_link(self, business_id: UUID) -> tuple[str, str]:
-        groups = [m.id for m in await self._household.members(business_id) if m.is_group]
-        if not groups:
-            raise HouseholdEventsUnavailableError("The household has no Family calendar.")
+        return await self._link(business_id, None)
+
+    async def _link(self, business_id: UUID, member_id: UUID | None) -> tuple[str, str]:
+        members = await self._household.members(business_id)
+        if member_id is None:
+            targets = [m.id for m in members if m.is_group]
+            if not targets:
+                raise HouseholdEventsUnavailableError("The household has no Family calendar.")
+        else:
+            targets = [m.id for m in members if m.id == member_id]
+            if not targets:
+                raise HouseholdEventsUnavailableError("That person isn't in this household.")
         async with self._sessions() as session:
             link = await session.scalar(
                 select(SchedulingExternalLinkRecord).where(
                     SchedulingExternalLinkRecord.business_id == business_id,
-                    SchedulingExternalLinkRecord.resource_id == groups[0],
+                    SchedulingExternalLinkRecord.resource_id == targets[0],
                     SchedulingExternalLinkRecord.provider == "google",
                     SchedulingExternalLinkRecord.read_events,
                 )
@@ -248,8 +258,9 @@ class HouseholdEventWriter:
         start: datetime | date,
         end: datetime | date,
         time_zone: str,
+        member_id: UUID | None = None,
     ) -> None:
-        credentials_ref, calendar_id = await self._family_link(business_id)
+        credentials_ref, calendar_id = await self._link(business_id, member_id)
         if isinstance(start, datetime) and isinstance(end, datetime):
             when: dict[str, object] = {
                 "start": {"dateTime": start.isoformat(), "timeZone": time_zone},
