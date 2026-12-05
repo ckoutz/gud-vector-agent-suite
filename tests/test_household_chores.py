@@ -112,9 +112,12 @@ async def test_screen_adds_and_deletes_only_its_own_todos_and_texts_once_an_hour
         assert added.status_code == 201
         assert added.json()["text"] == "Buy milk" and added.json()["added_here"] is True
         emily = await api.post(
-            url, json={"member_id": str(ids["Emily"]), "text": "Call Grandma"}, headers=key
-        )
-        assert emily.status_code == 201
+            url, json={"member_id": str(ids["Emily"]), "text": "Call Grandma",
+                       "due_on": "2026-12-10"}, headers=key,
+        )  # fmt: skip
+        assert emily.status_code == 201 and emily.json()["due_on"] == "2026-12-10"
+        far = {**body, "text": "Someday", "due_on": "2030-01-01"}
+        assert (await api.post(url, json=far, headers=key)).status_code == 422
         board = (
             await api.get("/v1/household/display", params={"start": "2026-12-01",
                           "end": "2026-12-02"}, headers=key)
@@ -122,6 +125,7 @@ async def test_screen_adds_and_deletes_only_its_own_todos_and_texts_once_an_hour
         assert {c["text"]: c["added_here"] for c in board} == {
             "Texted one": False, "Buy milk": True, "Call Grandma": True,
         }  # fmt: skip
+        assert {c["text"]: c["due_on"] for c in board}["Call Grandma"] == "2026-12-10"
         assert (await api.delete(f"{url}/{texted}", headers=key)).status_code == 404
         assert (await api.delete(f"{url}/{emily.json()['id']}", headers=key)).status_code == 204
         assert (await api.delete(f"{url}/{emily.json()['id']}", headers=key)).status_code == 404
