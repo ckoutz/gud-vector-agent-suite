@@ -27,6 +27,8 @@ SYNC_AHEAD = timedelta(days=60)
 EVENTS_BEHIND = timedelta(days=31)
 EVENTS_AHEAD = timedelta(days=400)
 TITLE_LENGTH = 255
+LOCATION_LENGTH = 1024
+DESCRIPTION_LENGTH = 8000
 ACTIVE = "active"
 RECONNECT = "reconnect"
 
@@ -60,6 +62,9 @@ class ExternalEvent:
     ends_on: date | None = None
     starts_at: datetime | None = None
     ends_at: datetime | None = None
+    #: The event's address and notes (Google's location and description).
+    location: str = ""
+    description: str = ""
 
     @property
     def valid(self) -> bool:
@@ -264,6 +269,8 @@ async def sync_events(
                     ends_on=item.ends_on if item.all_day else None,
                     starts_at=None if item.all_day else item.starts_at,
                     ends_at=None if item.all_day else item.ends_at,
+                    location=item.location[:LOCATION_LENGTH] or None,
+                    description=item.description[:DESCRIPTION_LENGTH] or None,
                 )
             )  # fmt: skip
         link.last_sync_at = now

@@ -56,6 +56,11 @@ class DisplayEvent:
     tag: UUID | None = None
     #: The tag says the person is away for chores.
     away: bool = False
+    #: Google's address and notes, for the screen's detail card only.
+    location: str = ""
+    notes: str = ""
+    #: The event's id on its Google calendar (for edit and delete).
+    external_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,6 +251,9 @@ class HouseholdCalendar:
                     kind,
                     tag.id if tag else None,
                     bool(tag and tag.away),
+                    row.location or "",
+                    row.description or "",
+                    row.external_id,
                 )
             )
         synced = [link.last_sync_at for link in links if link.last_sync_at is not None]

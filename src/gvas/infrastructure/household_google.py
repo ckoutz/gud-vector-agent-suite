@@ -263,6 +263,7 @@ class HouseholdEventWriter:
         time_zone: str,
         member_id: UUID | None = None,
         location: str = "",
+        description: str = "",
     ) -> None:
         credentials_ref, calendar_id = await self._link(business_id, member_id)
         if isinstance(start, datetime) and isinstance(end, datetime):
@@ -275,6 +276,8 @@ class HouseholdEventWriter:
         body = {"id": GoogleVisitWriter.google_event_id(str(event_id)), "summary": title, **when}
         if location:
             body["location"] = location
+        if description:
+            body["description"] = description
         try:
             token = await self._access_token(credentials_ref)
             response = await self._client.post(
@@ -318,12 +321,70 @@ class HouseholdEventWriter:
     async def delete(self, business_id: UUID, *, event_id: UUID, member_id: UUID | None) -> None:
         """Removes an event this app added (its id comes from ``event_id``)."""
 
+        await self.remove(
+            business_id, member_id=member_id,
+            google_id=GoogleVisitWriter.google_event_id(str(event_id)),
+        )  # fmt: skip
+
+    async def change(
+        self,
+        business_id: UUID,
+        *,
+        member_id: UUID | None,
+        google_id: str,
+        title: str,
+        start: datetime | date,
+        end: datetime | date,
+        time_zone: str,
+        location: str,
+        description: str,
+    ) -> None:
+        """Changes an event on a member's (or the Family) calendar in Google,
+        so phones show the change too."""
+
         credentials_ref, calendar_id = await self._link(business_id, member_id)
-        google_id = GoogleVisitWriter.google_event_id(str(event_id))
+        if isinstance(start, datetime) and isinstance(end, datetime):
+            when: dict[str, object] = {
+                "start": {"dateTime": start.isoformat(), "timeZone": time_zone, "date": None},
+                "end": {"dateTime": end.isoformat(), "timeZone": time_zone, "date": None},
+            }
+        else:
+            when = {
+                "start": {"date": start.isoformat(), "dateTime": None},
+                "end": {"date": end.isoformat(), "dateTime": None},
+            }
+        body = {"summary": title, "location": location, "description": description, **when}
+        try:
+            token = await self._access_token(credentials_ref)
+            response = await self._client.patch(
+                EVENTS_URL.format(calendar=quote(calendar_id, safe=""))
+                + f"/{quote(google_id, safe='')}",
+                json=body,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=self._timeout,
+            )
+        except ExternalAccessRevokedError as error:
+            raise HouseholdEventsUnavailableError(_RECONNECT) from error
+        except httpx.HTTPError as error:
+            raise HouseholdEventsUnavailableError(_TRY_LATER) from error
+        if response.status_code in (401, 403):
+            raise HouseholdEventsUnavailableError(_RECONNECT)
+        if response.status_code in (404, 410):
+            raise HouseholdEventsUnavailableError("That event isn't in Google any more.")
+        if response.status_code >= 400:
+            raise HouseholdEventsUnavailableError(_TRY_LATER)
+        await self._copy_soon(business_id, calendar_id)
+
+    async def remove(self, business_id: UUID, *, member_id: UUID | None, google_id: str) -> None:
+        """Deletes an event from a member's (or the Family) calendar in Google.
+        Google keeps it in the calendar's trash for 30 days."""
+
+        credentials_ref, calendar_id = await self._link(business_id, member_id)
         try:
             token = await self._access_token(credentials_ref)
             response = await self._client.delete(
-                EVENTS_URL.format(calendar=quote(calendar_id, safe="")) + f"/{google_id}",
+                EVENTS_URL.format(calendar=quote(calendar_id, safe=""))
+                + f"/{quote(google_id, safe='')}",
                 headers={"Authorization": f"Bearer {token}"},
                 timeout=self._timeout,
             )

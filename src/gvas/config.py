@@ -229,6 +229,24 @@ class HouseholdPushSettings(BaseSettings):
         return bool(self.vapid_private_key)
 
 
+class HouseholdScreenSettings(BaseSettings):
+    """The counter screen, under ``GVAS_HOUSEHOLD_SCREEN_*``."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="GVAS_HOUSEHOLD_SCREEN_", env_file=".env", extra="ignore"
+    )
+
+    #: Whose calendars the shared screen may change or delete events on, by
+    #: name, comma separated (the Family calendar always).
+    edit_members: str = "Cam"
+
+    @property
+    def editable(self) -> frozenset[str]:
+        return frozenset(
+            name.strip().casefold() for name in self.edit_members.split(",") if name.strip()
+        )
+
+
 class WorkerSettings(BaseSettings):
     """Runtime knobs for the continuously running outbox worker service."""
 

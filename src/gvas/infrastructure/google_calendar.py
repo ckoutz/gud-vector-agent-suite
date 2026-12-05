@@ -178,6 +178,8 @@ class _Event(BaseModel):
     id: str
     status: str = "confirmed"
     summary: str = ""
+    location: str = ""
+    description: str = ""
     start: _When
     end: _When
 
@@ -262,7 +264,7 @@ class GoogleEventsCalendar:
                 "timeMin": start.isoformat(),
                 "timeMax": end.isoformat(),
                 "maxResults": "2500",
-                "fields": "items(id,status,summary,start,end),nextPageToken",
+                "fields": "items(id,status,summary,location,description,start,end),nextPageToken",
             },
         )
         events: list[ExternalEvent] = []
@@ -277,13 +279,27 @@ class GoogleEventsCalendar:
             start_, end_ = event.start, event.end
             if start_.day is not None and end_.day is not None:
                 events.append(
-                    ExternalEvent(event.id, title, True, starts_on=start_.day, ends_on=end_.day)
+                    ExternalEvent(
+                        event.id,
+                        title,
+                        True,
+                        starts_on=start_.day,
+                        ends_on=end_.day,
+                        location=event.location.strip(),
+                        description=event.description.strip(),
+                    )  # fmt: skip
                 )
             elif start_.moment is not None and end_.moment is not None:
                 events.append(
                     ExternalEvent(
-                        event.id, title, False, starts_at=start_.moment, ends_at=end_.moment
-                    )
+                        event.id,
+                        title,
+                        False,
+                        starts_at=start_.moment,
+                        ends_at=end_.moment,
+                        location=event.location.strip(),
+                        description=event.description.strip(),
+                    )  # fmt: skip
                 )
         return events
 
