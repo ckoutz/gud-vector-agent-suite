@@ -165,8 +165,10 @@ def test_unix_hours_stay_exact_across_daylight_saving() -> None:
     body = forecast(date(2026, 11, 1))
     body["hourly"] = {"time": hours, "temperature_2m": [50.0] * 4,
                       "precipitation_probability": [0] * 4, "weather_code": [0] * 4}  # fmt: skip
+    # Daily times use the response's one offset (PDT here), even past the change.
+    body["utc_offset_seconds"] = -7 * 3600
     body["daily"]["time"] = [
-        int(datetime(2026, 11, 1, tzinfo=zone).timestamp()) + 86400 * d for d in range(10)
+        int(datetime(2026, 11, 1, 7, tzinfo=UTC).timestamp()) + 86400 * d for d in range(10)
     ]
     parsed = parse_forecast(body, "home", zone, datetime(2026, 11, 1, 8, tzinfo=UTC))
     assert [h.at.astimezone(UTC).hour for h in parsed.hours] == [7, 8, 9, 10]
@@ -176,4 +178,4 @@ def test_unix_hours_stay_exact_across_daylight_saving() -> None:
         "01 PST",
         "02 PST",
     ]
-    assert parsed.days[0].day == date(2026, 11, 1)
+    assert [d.day for d in parsed.days[:3]] == [date(2026, 11, d) for d in (1, 2, 3)]

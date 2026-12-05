@@ -90,6 +90,15 @@ def _instant(at: object, zone: ZoneInfo) -> datetime:
     return datetime.fromisoformat(str(at)).replace(tzinfo=zone)
 
 
+def _day(at: object, offset: int) -> date:
+    """A daily time: Unix seconds of local midnight in the response's one fixed
+    offset (so not shifted by a daylight-saving change), or an ISO date."""
+
+    if isinstance(at, int | float):
+        return datetime.fromtimestamp(at + offset, UTC).date()
+    return date.fromisoformat(str(at))
+
+
 def parse_forecast(body: dict[str, Any], place: str, zone: ZoneInfo, now: datetime) -> Weather:
     current, hourly, daily = body["current"], body["hourly"], body["daily"]
     today = now.astimezone(zone).date()
@@ -110,9 +119,7 @@ def parse_forecast(body: dict[str, Any], place: str, zone: ZoneInfo, now: dateti
         if high is None or low is None:
             continue
         words, icon = condition(int(code or 0))
-        local = (
-            _instant(day, zone).date() if isinstance(day, int | float) else date.fromisoformat(day)
-        )
+        local = _day(day, int(body.get("utc_offset_seconds") or 0))
         days.append(WeatherDay(local, _round(high), _round(low), _round(rain),
                                words, icon))  # fmt: skip
     words, icon = condition(int(current.get("weather_code") or 0))
