@@ -318,6 +318,8 @@ def test_oma_in_front_of_a_text_is_just_her_name() -> None:
     assert without_name("Oma") == "Oma"
     assert without_name("Omaha trip Friday") == "Omaha trip Friday"
     assert without_name("Ask Oma later") == "Ask Oma later"
+    assert without_name("Oma's flight Friday?") == "Oma's flight Friday?"
+    assert without_name("Oma’s birthday") == "Oma’s birthday"
 
 
 class Recorder:

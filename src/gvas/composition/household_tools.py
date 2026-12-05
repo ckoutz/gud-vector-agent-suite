@@ -893,7 +893,7 @@ THREAD_WINDOW = timedelta(hours=2)
 
 
 # "Oma, remind me..." / "Hey Oma, who has trash?" mean the same as without it.
-_OMA = re.compile(r"^\s*(?:(?:hey|hi|hello|ok|okay)[\s,]+)?oma\b[\s,:;.!-]*", re.IGNORECASE)
+_OMA = re.compile(r"^\s*(?:(?:hey|hi|hello|ok|okay)[\s,]+)?oma(?![\w'’])[\s,:;.!-]*", re.IGNORECASE)
 
 
 def without_name(text: str) -> str:
