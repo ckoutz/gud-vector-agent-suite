@@ -216,3 +216,27 @@ class HouseholdSettingsRecord(Base):
     latitude: Mapped[float | None] = mapped_column(Float)
     longitude: Mapped[float | None] = mapped_column(Float)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class HouseholdDisplayEventRecord(Base):
+    """An event the counter screen added to Google. The screen may only add;
+    it may take back just this event, within a few minutes."""
+
+    __tablename__ = "household_display_events"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    #: Whose calendar; None for the Family calendar.
+    member_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("scheduling_resources.id", ondelete="SET NULL")
+    )
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    #: Local start: "YYYY-MM-DD" for all day, else "YYYY-MM-DDTHH:MM".
+    starts: Mapped[str] = mapped_column(String(20), nullable=False)
+    ends: Mapped[str] = mapped_column(String(20), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: The display link's label.
+    created_by: Mapped[str] = mapped_column(String(80), nullable=False)
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

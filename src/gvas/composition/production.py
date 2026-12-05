@@ -164,6 +164,7 @@ from gvas.scheduling.field_service.booking import FieldServiceScheduling
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
+from gvas.scheduling.household.display_events import HouseholdDisplayEvents
 from gvas.scheduling.household.routines import HouseholdChoreRules
 from gvas.scheduling.household.weather import HouseholdWeather
 
@@ -834,6 +835,11 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
             HouseholdChores(session_factory),
             weather=HouseholdWeather(session_factory, open_meteo(client)),
             routines=HouseholdChoreRules(session_factory),
+            display_events=(
+                HouseholdDisplayEvents(session_factory, writer)
+                if (writer := _household_events(resolved, client, session_factory))
+                else None
+            ),
         )
     )
     if resolved.google.is_configured and resolved.google.household_redirect_uri:

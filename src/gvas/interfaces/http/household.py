@@ -6,6 +6,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
+from datetime import time as dt_time
 from html import escape
 from typing import Annotated
 from uuid import UUID
@@ -20,6 +21,7 @@ from gvas.infrastructure.household_google import HouseholdGoogleConnect
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import Chore, HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
+from gvas.scheduling.household.display_events import DisplayEventError, HouseholdDisplayEvents
 from gvas.scheduling.household.routines import ChoreDay, HouseholdChoreRules
 from gvas.scheduling.household.weather import HouseholdWeather, Weather
 
@@ -31,6 +33,8 @@ class MemberOut(BaseModel):
     name: str
     color: str | None
     is_group: bool
+    # False while the person's own calendar can't take new events yet.
+    own_calendar: bool = True
 
 
 class EventOut(BaseModel):
@@ -63,6 +67,24 @@ class ChoreOut(BaseModel):
             id=str(chore.id), member_id=member, text=chore.text, done_at=chore.done_at,
             added_here=chore.added_here,
         )  # fmt: skip
+
+
+class NewEventIn(BaseModel):
+    title: str
+    day: date
+    #: Local start time; null for all day.
+    time: dt_time | None = None
+    minutes: int = 60
+    #: Whose calendar; null for the Family calendar.
+    member_id: UUID | None = None
+
+
+class NewEventOut(BaseModel):
+    id: str
+    calendar: str
+    title: str
+    when: str
+    undo_until: datetime
 
 
 class ChoreIn(BaseModel):
@@ -168,6 +190,8 @@ def create_household_display_router(
     path: str = "/v1/household/display",
     pair_misses_per_minute: int = 10,
     adds_per_hour: int = 30,
+    display_events: HouseholdDisplayEvents | None = None,
+    events_per_hour: int = 10,
     monotonic: Callable[[], float] = time.monotonic,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> APIRouter:
@@ -222,7 +246,13 @@ def create_household_display_router(
         return DisplayOut(
             time_zone=view.time_zone,
             members=[
-                MemberOut(id=str(m.id), name=m.name, color=m.color, is_group=m.is_group)
+                MemberOut(
+                    id=str(m.id),
+                    name=m.name,
+                    color=m.color,
+                    is_group=m.is_group,
+                    own_calendar=m.own_calendar,
+                )
                 for m in view.members
             ],
             events=[
@@ -279,6 +309,53 @@ def create_household_display_router(
             id=str(chore_id), member_id=str(body.member_id), text=text, done_at=None,
             added_here=True,
         )  # fmt: skip
+
+    event_adds: dict[UUID, deque[float]] = {}
+
+    @router.post(path + "/events", response_model=NewEventOut, status_code=201)
+    async def add_event(
+        body: NewEventIn, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> NewEventOut:
+        """The screen adds a new event to a family calendar (never edits)."""
+
+        response.headers.update(_NO_STORE)
+        household, label = await opened(authorization)
+        if display_events is None:
+            raise HTTPException(503, "Adding events isn't set up.", headers=_NO_STORE)
+        now = monotonic()
+        recent = event_adds.setdefault(household, deque())
+        while recent and now - recent[0] > 3600:
+            recent.popleft()
+        if len(recent) >= events_per_hour:
+            raise HTTPException(429, "That's a lot of events; try again later.",
+                                headers=_NO_STORE)  # fmt: skip
+        recent.append(now)
+        try:
+            added = await display_events.add(
+                household, title=body.title[:200], day=body.day, at=body.time,
+                minutes=body.minutes, member_id=body.member_id, by=label,
+            )  # fmt: skip
+        except DisplayEventError as error:
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        return NewEventOut(
+            id=str(added.id), calendar=added.calendar, title=added.title, when=added.when,
+            undo_until=added.undo_until,
+        )  # fmt: skip
+
+    @router.post(path + "/events/{event_id}/undo", status_code=204)
+    async def undo_event(
+        event_id: UUID, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> Response:
+        household, label = await opened(authorization)
+        if display_events is None:
+            raise HTTPException(503, "Adding events isn't set up.", headers=_NO_STORE)
+        try:
+            undone = await display_events.undo(household, event_id, by=label)
+        except DisplayEventError as error:
+            raise HTTPException(502, str(error), headers=_NO_STORE) from error
+        if not undone:
+            raise HTTPException(404, "That can't be undone any more.", headers=_NO_STORE)
+        return Response(status_code=204, headers=_NO_STORE)
 
     @router.delete(path + "/chores/{chore_id}", status_code=204)
     async def remove_todo(
