@@ -31,6 +31,7 @@ from gvas.scheduling.household.approvals import ApprovalError, HouseholdApproval
 from gvas.scheduling.household.calendar import DisplayEvent, HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display_events import DisplayEventError, HouseholdDisplayEvents
+from gvas.scheduling.household.flights import FlightError, HouseholdFlights, callsign
 from gvas.scheduling.household.groceries import Grocery, GroceryError, HouseholdGroceries
 from gvas.scheduling.household.pictures import (
     PICTURE_PREFIX,
@@ -694,6 +695,49 @@ class StartTimer(_Change):
             raise OwnerChangeRefusedError(str(error)) from error
         ends = timer.ends_at.astimezone(zone).strftime("%-I:%M %p")
         return f'"{timer.label}" timer started; it rings on the counter screen at {ends}.'
+
+
+class SetFlight(_Change):
+    spec = OwnerAssistantTool(
+        "change_set_flight",
+        "Propose showing Cam's flight for today on the counter screen (\"flying EJA917\"); "
+        "the screen tracks it with free OpenSky data.",
+        {"flight": {"type": "string", "description": "Callsign like EJA917, or a tail number."}},
+    )  # fmt: skip
+
+    def __init__(
+        self,
+        reminders: HouseholdReminders,
+        flights: HouseholdFlights,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        super().__init__(reminders)
+        self._flights = flights
+        self._now = now
+
+    async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
+        try:
+            sign = callsign(str(args.get("flight") or ""))
+        except FlightError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+        _, zone = await self.household(business)
+        return OwnerChangePlan(
+            summary=f"Show flight {sign} as Cam's flight today on the counter screen?",
+            arguments={"flight": sign, "day": self._now().astimezone(zone).date().isoformat()},
+        )
+
+    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+        household, zone = await self.household(business)
+        today = self._now().astimezone(zone).date()
+        if str(arguments.get("day") or today.isoformat()) != today.isoformat():
+            raise OwnerChangeRefusedError(
+                "That was for yesterday's flight; text it again for today."
+            )
+        try:
+            flight = await self._flights.set(household, str(arguments["flight"]), today, by="Text")
+        except FlightError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+        return f"{flight.callsign} is on the counter screen as Cam's flight today; tap the plane."
 
 
 class StopTimer(_Change):
@@ -1398,6 +1442,7 @@ def mom_bot_change_tools(
     rules = HouseholdChoreRules(sessions, clock=now)
     timers = HouseholdTimers(sessions, clock=now)
     groceries = HouseholdGroceries(sessions, clock=now)
+    flights = HouseholdFlights(sessions, None, clock=now)
     return (
         AddReminder(reminders),
         AddChore(reminders, chores),
@@ -1406,6 +1451,7 @@ def mom_bot_change_tools(
         StopTimer(reminders, timers),
         AddGroceries(reminders, groceries),
         CheckGroceries(reminders, groceries),
+        SetFlight(reminders, flights, now),
         RemoveChoreRule(reminders, rules),
         AddAlias(reminders),
         DoneChore(reminders, chores),
