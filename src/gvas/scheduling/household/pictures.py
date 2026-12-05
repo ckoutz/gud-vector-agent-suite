@@ -276,9 +276,10 @@ class HouseholdPictures:
             elif cleaned is None:
                 pinned[-1] += " (as a text card; I couldn't hide the private bits on the picture)"
         await self._make_room(business_id)
-        again = " I couldn't read it just now; please send it again in a bit."
         if not pinned:
-            return Processed(("" if unread else "I couldn't use that picture.") + again.strip() if unread else "I couldn't use that picture.")
+            if unread:
+                return Processed("I couldn't read that just now; please send it again in a bit.")
+            return Processed("I couldn't use that picture.")
         reply = "Pinned " + ", ".join(pinned) + " on the board."
         if unread:
             reply += f" I couldn't read {'one picture' if unread == 1 else f'{unread} pictures'} just now; please send it again in a bit."
