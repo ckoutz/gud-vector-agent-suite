@@ -30,7 +30,12 @@ from gvas.scheduling.core.records import SchedulingResourceRecord
 from gvas.scheduling.household.approvals import ApprovalError, HouseholdApprovals
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
-from gvas.scheduling.household.pictures import PICTURE_PREFIX, HouseholdPictures, PictureError
+from gvas.scheduling.household.pictures import (
+    PICTURE_PREFIX,
+    HouseholdPictures,
+    PictureError,
+    Processed,
+)
 from gvas.scheduling.household.records import HouseholdReminderRecord, HouseholdReminderSendRecord
 from gvas.scheduling.household.reminders import (
     REPEATS,
@@ -957,6 +962,43 @@ class UncoverCard(_CardChange):
     )
 
 
+class PairCard(_CardChange):
+    """Put the newest picture card on the back of another card (after YES)."""
+
+    action = "pair"
+    spec = OwnerAssistantTool(
+        "change_pair_card",
+        "Propose putting the newest picture card on the back of another card, for a "
+        "flyer's other side ('that's the back of the party flyer'). Name the front card.",
+        _WHICH,
+    )
+
+    async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
+        household, _ = await self.household(business)
+        which = " ".join(str(args.get("which") or "").split())
+        try:
+            # The newest card is the back, even when it reads like the front.
+            back = await self._pictures.newest(household)
+            front = await self._pictures.find(household, which, besides=back.id)
+        except PictureError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+        name = front.title or "that card"
+        return OwnerChangePlan(
+            summary=f"Put the newest picture on the back of {name}?",
+            arguments={"card": str(front.id), "back": str(back.id), "name": name},
+        )
+
+    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+        household, _ = await self.household(business)
+        try:
+            await self._pictures.pair(
+                household, UUID(str(arguments["card"])), UUID(str(arguments["back"]))
+            )
+        except PictureError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+        return f"Put it on the back of {arguments['name']}. Tap the card to flip it."
+
+
 def mom_bot_change_tools(
     sessions: async_sessionmaker[AsyncSession],
     *,
@@ -982,7 +1024,7 @@ def mom_bot_change_tools(
         ),
         *(
             tool(reminders, pictures)
-            for tool in (TakeDownCard, PinCard, UnpinCard, PutCardBack, UncoverCard)
+            for tool in (TakeDownCard, PinCard, UnpinCard, PutCardBack, UncoverCard, PairCard)
             if pictures is not None
         ),
     )
@@ -1068,6 +1110,8 @@ class HouseholdAwareAnswering:
             done = await self._pictures.process(UUID(str(business_id)), ids, caption.strip())
         except PictureError as error:
             return str(error)
+        if done.pair_request is not None:
+            done = Processed(done.reply, done.pair_request)
         if done.event_request is None:
             return done.reply
         offer = plain_text(

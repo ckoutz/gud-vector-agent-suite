@@ -9,8 +9,9 @@ brought back for UNDO_FOR; after that the original and the cleaned copies are
 deleted from storage.
 """
 
+import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Protocol
 from uuid import UUID, uuid4
@@ -31,6 +32,13 @@ KINDS = ("photo", "invite", "mail", "doc")
 IMAGE_NAMES = ("original", "small", "large")
 PICTURE_PREFIX = "[picture:"
 FILLER = {"the", "a", "my", "that", "this", "card", "picture", "down", "take"}
+# "this is the back of the party flyer" with a picture puts it on that card's back.
+BACK_OF = re.compile(r"\bback (?:side )?of (.+)", re.IGNORECASE)
+SIDES = re.compile(r"\b(front|back|both sides|two sides)\b", re.IGNORECASE)
+# A lone picture this soon after an invitation: Oma asks if it's the back.
+PAIR_WINDOW = timedelta(minutes=5)
+# Words that say what a card is, not which one.
+VAGUE = {"flyer", "invitation", "invite", "party", "card", "picture", "photo", "letter", "of"}
 
 
 class PictureError(Exception):
@@ -114,6 +122,8 @@ class Card:
     pinned: bool
     on_shelf: bool
     created_at: datetime
+    # The picture on the card's back (a flyer's other side), if any.
+    back: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -121,9 +131,11 @@ class Processed:
     reply: str
     # A plain request for Mom Bot's usual add-an-event step (with YES).
     event_request: str | None = None
+    # A plain request to put the newest card on another card's back (with YES).
+    pair_request: str | None = None
 
 
-def _card(row: HouseholdPictureRecord) -> Card:
+def _card(row: HouseholdPictureRecord, back: UUID | None = None) -> Card:
     return Card(
         id=UUID(str(row.id)),
         member_id=UUID(str(row.member_id)) if row.member_id else None,
@@ -137,6 +149,7 @@ def _card(row: HouseholdPictureRecord) -> Card:
         pinned=row.pinned_at is not None,
         on_shelf=row.state == "shelf",
         created_at=row.created_at,
+        back=back,
     )
 
 
@@ -210,10 +223,25 @@ class HouseholdPictures:
         today = self._clock().astimezone(zone).date()
         names = await self._reminders.names(business_id)
         pinned: list[str] = []
-        requests: list[str] = []
+        backs: list[str] = []
+        # Front card id -> (title, event, who) for the add-an-event offer.
+        events: dict[UUID, tuple[str, PictureEvent, str]] = {}
         failed = 0
         unread = 0
-        for picture_id in ids:
+        named: Card | None = None
+        ask: str | None = None
+        if match := BACK_OF.search(caption):
+            try:
+                named = await self.find(business_id, match.group(1))
+            except PictureError:
+                named = None
+            said = {fold_name(w) for w in match.group(1).split()} - FILLER - VAGUE
+            if named is not None and not any(w and w in fold_name(named.title) for w in said):
+                # Only "the flyer" or "the party": Oma asks which card first.
+                ask, named = (named.title or None), None
+        first: tuple[UUID, str, str] | None = None
+        made: list[UUID] = []
+        for index, picture_id in enumerate(ids):
             async with self._sessions() as session:
                 row = await session.get(HouseholdPictureRecord, picture_id)
             if (
@@ -244,6 +272,52 @@ class HouseholdPictures:
                     member = await self._reminders.member_id(business_id, reading.about)
                 except ReminderError:
                     member = None
+            front: tuple[UUID, str] | None = None
+            if named is not None and not backs and named.back is None:
+                front = (named.id, named.title)
+            elif (
+                index == 1
+                and len(ids) == 2
+                and first is not None
+                and first[1] == "invite"
+                and (SIDES.search(caption) or kind == "invite")
+            ):
+                front = (first[0], first[2])
+            if front is not None and not (kind in ("mail", "doc") and reading.unsure):
+                try:
+                    cover = reading.cover if kind in ("mail", "doc") else ()
+                    side = self._cleaner.clean(original, cover)
+                except PictureError:
+                    failed += 1
+                    await self._discard(picture_id)
+                    continue
+                await self._store.put(business_id, picture_id, "small", side.small, "image/jpeg")
+                await self._store.put(business_id, picture_id, "large", side.large, "image/jpeg")
+                back_event = reading.event if kind == "invite" else None
+                async with self._sessions() as session, session.begin():
+                    fresh = await session.get(HouseholdPictureRecord, picture_id)
+                    owner = await session.get(HouseholdPictureRecord, front[0])
+                    if fresh is None or fresh.deleted_at is not None or owner is None:
+                        continue
+                    fresh.state = "back"
+                    fresh.back_of = front[0]
+                    fresh.kind = kind
+                    fresh.title = " ".join(reading.title.split())[:120]
+                    fresh.has_image = True
+                    fresh.width, fresh.height = side.width, side.height
+                    dated = owner.event_day is not None
+                    if back_event is not None and not dated:
+                        owner.event_day = back_event.day
+                # Both sides are read for the event: the back fills what the front lacks.
+                if back_event is not None:
+                    had = events.get(front[0])
+                    if had is None and back_event.day >= today and not dated:
+                        who = names.get(member, "") if member else ""
+                        events[front[0]] = (front[1] or "the event", back_event, who)
+                    elif had is not None and had[1].rsvp is None and back_event.rsvp:
+                        events[front[0]] = (had[0], replace(had[1], rsvp=back_event.rsvp), had[2])
+                backs.append(front[1] or "the card")
+                continue
             cleaned: CleanedPicture | None = None
             if not (kind in ("mail", "doc") and reading.unsure):
                 try:
@@ -274,23 +348,127 @@ class HouseholdPictures:
             pinned.append(
                 title or {"photo": "the photo", "invite": "the invitation"}.get(kind, "it")
             )
+            made.append(picture_id)
+            if first is None:
+                first = (picture_id, kind, title)
             if event is not None and event.day >= today:
                 who = names.get(member, "") if member else ""
-                requests.append(event_request(title or "the event", event, who))
+                events[picture_id] = (title or "the event", event, who)
             elif cleaned is None:
                 pinned[-1] += " (as a text card; I couldn't hide the private bits on the picture)"
         await self._make_room(business_id)
+        requests = [event_request(*events[k]) for k in events]
+        if backs and not pinned:
+            reply = "Put that on the back of " + ", ".join(backs) + "; tap the card to flip it."
+            return Processed(reply, requests[0] if requests else None)
         if not pinned:
             if unread:
                 return Processed("I couldn't read that just now; please send it again in a bit.")
             return Processed("I couldn't use that picture.")
         reply = "Pinned " + ", ".join(pinned) + " on the board."
+        if backs:
+            reply = (
+                "Pinned "
+                + ", ".join(pinned)
+                + " on the board, with "
+                + ("its back" if len(backs) == 1 else "their backs")
+                + "."
+            )
+        pair = ask if ask and len(made) == 1 else None
+        if len(ids) == 1 and len(made) == 1 and not caption.strip():
+            recent = await self._recent_front(business_id, made[0])
+            if recent is not None and recent[1]:
+                # Its add-an-event offer may still be waiting for YES; don't replace it.
+                reply += (
+                    f" If it's the back of {recent[0]}, text \"that's the back of {recent[0]}\"."
+                )
+            elif recent is not None:
+                pair = recent[0]
         if unread:
             count = "one picture" if unread == 1 else f"{unread} pictures"
             reply += f" I couldn't read {count} just now; please send it again in a bit."
         if failed:
             reply += f" I couldn't open {'one picture' if failed == 1 else f'{failed} pictures'}."
+        if pair is not None and requests:
+            # The add-an-event offer goes first; pairing is a text away.
+            reply += f" If it's the back of {pair}, text \"that's the back of {pair}\"."
+            pair = None
+        if pair is not None:
+            # Oma asks before joining them (the usual YES step).
+            return Processed(reply, None, f"Put the newest picture on the back of {pair}.")
         return Processed(reply, requests[0] if requests else None)
+
+    async def _recent_front(self, business_id: UUID, newest: UUID) -> tuple[str, bool] | None:
+        """The invitation pinned just before ``newest`` (within PAIR_WINDOW)
+        that has no back yet: its title, and whether it has an event date."""
+
+        async with self._sessions() as session:
+            row = await session.get(HouseholdPictureRecord, newest)
+            rows = await self._live(session, business_id, "board")
+            taken = set(
+                await session.scalars(
+                    select(HouseholdPictureRecord.back_of).where(
+                        HouseholdPictureRecord.business_id == business_id,
+                        HouseholdPictureRecord.back_of.is_not(None),
+                        HouseholdPictureRecord.deleted_at.is_(None),
+                    )
+                )
+            )
+        if row is None:
+            return None
+        earlier = [
+            r
+            for r in rows
+            if r.id != newest
+            and r.kind == "invite"
+            and r.id not in taken
+            and r.title
+            and timedelta(0) <= row.created_at - r.created_at <= PAIR_WINDOW
+        ]
+        if not earlier:
+            return None
+        front = max(earlier, key=lambda r: r.created_at)
+        return front.title, front.event_day is not None
+
+    async def pair(self, business_id: UUID, front_id: UUID, back_id: UUID) -> Card:
+        """Puts the card ``back_id`` on the back of ``front_id``."""
+
+        async with self._sessions() as session, session.begin():
+            front = await self._row(session, business_id, front_id)
+            back = await self._row(session, business_id, back_id)
+            if front.id == back.id or front.deleted_at or back.deleted_at or not back.has_image:
+                raise PictureError("Those two can't go together.")
+            sides = set(
+                await session.scalars(
+                    select(HouseholdPictureRecord.back_of).where(
+                        HouseholdPictureRecord.back_of.in_([front.id, back.id]),
+                        HouseholdPictureRecord.deleted_at.is_(None),
+                    )
+                )
+            )
+            if front.id in sides:
+                raise PictureError(f"{front.title or 'That card'} already has a back.")
+            if back.id in sides:
+                raise PictureError("That card has its own back.")
+            if front.event_day is None:
+                # The back's date (if it had one) is the card's now.
+                front.event_day = back.event_day
+            back.state = "back"
+            back.back_of = front.id
+            back.pinned_at = None
+            back.shelved_at = None
+            card = _card(front, UUID(str(back.id)))
+        return card
+
+    async def newest(self, business_id: UUID, *, besides: UUID | None = None) -> Card:
+        """The newest card on the board other than ``besides``."""
+
+        async with self._sessions() as session:
+            rows = await self._live(session, business_id, "board")
+        rows = [r for r in rows if r.id != besides]
+        if not rows:
+            raise PictureError("There's no other picture to put on the back.")
+        return _card(max(rows, key=lambda r: r.created_at))
 
     async def _discard(self, picture_id: UUID) -> None:
         """An unusable picture is removed like a deleted card (sweep purges it)."""
@@ -321,7 +499,7 @@ class HouseholdPictures:
         query = select(HouseholdPictureRecord).where(
             HouseholdPictureRecord.business_id == business_id,
             HouseholdPictureRecord.deleted_at.is_(None),
-            HouseholdPictureRecord.state != "new",
+            HouseholdPictureRecord.state.not_in(("new", "back")),
         )
         if state:
             query = query.where(HouseholdPictureRecord.state == state)
@@ -332,16 +510,37 @@ class HouseholdPictures:
 
         async with self._sessions() as session:
             rows = await self._live(session, business_id)
+            sides = await session.scalars(
+                select(HouseholdPictureRecord).where(
+                    HouseholdPictureRecord.business_id == business_id,
+                    HouseholdPictureRecord.state == "back",
+                    HouseholdPictureRecord.deleted_at.is_(None),
+                )
+            )
+            back = {UUID(str(r.back_of)): UUID(str(r.id)) for r in sides if r.back_of}
         rows.sort(key=lambda r: (r.state != "board", -r.created_at.timestamp()))
-        return [_card(row) for row in rows]
+        return [_card(row, back.get(UUID(str(row.id)))) for row in rows]
 
     async def _row(
         self, session: AsyncSession, business_id: UUID, picture_id: UUID
     ) -> HouseholdPictureRecord:
         row = await session.get(HouseholdPictureRecord, picture_id)
-        if row is None or row.business_id != business_id or row.state == "new":
+        if row is None or row.business_id != business_id or row.state in ("new", "back"):
             raise PictureError("That card isn't on the board.")
         return row
+
+    @staticmethod
+    async def _backs(
+        session: AsyncSession, row: HouseholdPictureRecord
+    ) -> list[HouseholdPictureRecord]:
+        return list(
+            await session.scalars(
+                select(HouseholdPictureRecord).where(
+                    HouseholdPictureRecord.back_of == row.id,
+                    HouseholdPictureRecord.purged_at.is_(None),
+                )
+            )
+        )
 
     async def pin(self, business_id: UUID, picture_id: UUID) -> Card:
         async with self._sessions() as session, session.begin():
@@ -392,6 +591,10 @@ class HouseholdPictures:
             if row.deleted_at is None:
                 row.deleted_at = self._clock()
                 row.deleted_by = by[:80]
+                # The back goes (and comes back) with its card.
+                for side in await self._backs(session, row):
+                    if side.deleted_at is None:
+                        side.deleted_at, side.deleted_by = row.deleted_at, row.deleted_by
             return _card(row)
 
     async def undelete(self, business_id: UUID, picture_id: UUID) -> Card:
@@ -401,6 +604,9 @@ class HouseholdPictures:
                 return _card(row)
             if row.purged_at is not None or self._clock() - row.deleted_at >= UNDO_FOR:
                 raise PictureError("It's been more than a day; that card is gone.")
+            for side in await self._backs(session, row):
+                if side.deleted_at == row.deleted_at:
+                    side.deleted_at, side.deleted_by = None, None
             row.deleted_at = None
             row.deleted_by = None
             if row.pinned_at is not None:
@@ -411,7 +617,14 @@ class HouseholdPictures:
         await self._make_room(business_id)
         return card
 
-    async def find(self, business_id: UUID, words: str, *, deleted: bool = False) -> Card:
+    async def find(
+        self,
+        business_id: UUID,
+        words: str,
+        *,
+        deleted: bool = False,
+        besides: UUID | None = None,
+    ) -> Card:
         """The card a text means ("the dentist letter"), newest first."""
 
         wanted = [fold_name(w) for w in words.split() if fold_name(w)]
@@ -421,11 +634,11 @@ class HouseholdPictures:
         async with self._sessions() as session:
             query = select(HouseholdPictureRecord).where(
                 HouseholdPictureRecord.business_id == business_id,
-                HouseholdPictureRecord.state != "new",
+                HouseholdPictureRecord.state.not_in(("new", "back")),
                 HouseholdPictureRecord.purged_at.is_(None),
             )
             rows = list(await session.scalars(query))
-        rows = [r for r in rows if (r.deleted_at is not None) == deleted]
+        rows = [r for r in rows if (r.deleted_at is not None) == deleted and r.id != besides]
         rows.sort(key=lambda r: r.created_at, reverse=True)
 
         def score(row: HouseholdPictureRecord) -> int:
@@ -437,7 +650,14 @@ class HouseholdPictures:
         best = max(rows, key=score, default=None)
         if best is None or (wanted and score(best) == 0):
             raise PictureError("I can't find that card on the board.")
-        return _card(best)
+        async with self._sessions() as session:
+            back = await session.scalar(
+                select(HouseholdPictureRecord.id).where(
+                    HouseholdPictureRecord.back_of == best.id,
+                    HouseholdPictureRecord.purged_at.is_(None),
+                )
+            )
+        return _card(best, UUID(str(back)) if back else None)
 
     async def image(self, business_id: UUID, picture_id: UUID, size: str) -> bytes:
         if size not in ("small", "large"):
