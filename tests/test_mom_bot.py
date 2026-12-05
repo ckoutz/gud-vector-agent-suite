@@ -242,7 +242,12 @@ async def test_event_writer_adds_to_the_family_calendar_only(
             business_id, start.date(), start.date() + timedelta(days=1)
         )
         assert [e.title for e in shown.events] == ["Vet"]
-        seen.pop()
+        await writer.delete(business_id, event_id=event_id, member_id=None)  # Undo: off at once
+        shown = await HouseholdCalendar(factory).view(
+            business_id, start.date(), start.date() + timedelta(days=1)
+        )
+        assert shown.events == []
+        del seen[-2:]
         async with factory() as session, session.begin():
             link = await session.get(SchedulingExternalLinkRecord, family)
             assert link is not None and link.sync_requested_at is not None

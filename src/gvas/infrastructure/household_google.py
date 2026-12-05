@@ -434,6 +434,20 @@ class HouseholdEventWriter:
         # 404/410: already gone.
         if response.status_code >= 400 and response.status_code not in (404, 410):
             raise HouseholdEventsUnavailableError(_TRY_LATER)
+        try:
+            async with self._sessions() as session, session.begin():
+                links = select(SchedulingExternalLinkRecord.id).where(
+                    SchedulingExternalLinkRecord.business_id == business_id,
+                    SchedulingExternalLinkRecord.read_calendar_id == calendar_id,
+                )
+                await session.execute(
+                    delete(SchedulingExternalEventRecord).where(
+                        SchedulingExternalEventRecord.link_id.in_(links),
+                        SchedulingExternalEventRecord.external_id == google_id,
+                    )
+                )
+        except Exception:
+            logger.warning("couldn't take the event off the screen yet", exc_info=True)
         await self._copy_soon(business_id, calendar_id)
 
 
