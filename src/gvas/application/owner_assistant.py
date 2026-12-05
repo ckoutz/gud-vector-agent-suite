@@ -10,7 +10,7 @@ import logging
 import re
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
-from typing import Any
+from typing import Any, Protocol
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -258,6 +258,10 @@ _EVENT_STATUS = {
 }
 
 
+class OwnerReadToolRunner(Protocol):
+    async def run(self, business: BusinessRecord, name: str, args: Mapping[str, Any]) -> Any: ...
+
+
 class OwnerReadTools:
     """The assistant's fixed read tools, each bound to one business."""
 
@@ -484,9 +488,11 @@ class OwnerAssistant:
         self,
         unit_of_work_factory: Callable[[], UnitOfWork],
         model: OwnerAssistantPort,
-        tools: OwnerReadTools,
+        tools: OwnerReadToolRunner,
         *,
         changes: Iterable[OwnerChangeTool] = (),
+        read_tools: tuple[OwnerAssistantTool, ...] | None = None,
+        system_prompt: str | None = None,
         ceilings: UsageCeilingGuard | None = None,
         alerts: OwnerAssistantAlertPort | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -494,6 +500,8 @@ class OwnerAssistant:
         self._unit_of_work_factory = unit_of_work_factory
         self._model = model
         self._tools = tools
+        self._read_specs = TOOLS if read_tools is None else read_tools
+        self._system_prompt = system_prompt
         self._changes = {change.spec.name: change for change in changes}
         self._ceilings = ceilings
         self._alerts = alerts
@@ -578,8 +586,9 @@ class OwnerAssistant:
             business_name=business.display_name or business.name,
             local_now=now.astimezone(business_zone(business)).strftime("%A %Y-%m-%d, %-I:%M %p %Z"),
             text=text,
-            tools=TOOLS + tuple(change.spec for change in self._changes.values()),
+            tools=self._read_specs + tuple(change.spec for change in self._changes.values()),
             history=history,
+            system_prompt=self._system_prompt,
         )
         staged: list[tuple[OwnerChangeTool, OwnerChangePlan]] = []
         more_asked: list[str] = []

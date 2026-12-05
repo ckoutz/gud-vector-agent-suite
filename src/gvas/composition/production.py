@@ -57,6 +57,7 @@ from gvas.domain.ports import (
 )
 from gvas.domain.usage import UsageCeilingGuard, UsageCeilings
 from gvas.infrastructure.calendar import IcsCalendarFeed
+from gvas.infrastructure.calendar_credentials import CalendarTokenCipher, StoredRefreshTokens
 from gvas.infrastructure.calendly.api import CalendlyAppointmentLookup
 from gvas.infrastructure.calendly.availability import CalendlyAvailability
 from gvas.infrastructure.calendly.calendar import CalendlyBookedEvents
@@ -80,8 +81,9 @@ from gvas.infrastructure.demo import (
     LoggedVisitEmail,
     NoAttachments,
 )
+from gvas.infrastructure.google_calendar import GoogleAccessTokens
 from gvas.infrastructure.google_connect import GoogleCalendarConnect
-from gvas.infrastructure.household_google import HouseholdGoogleConnect
+from gvas.infrastructure.household_google import HouseholdEventWriter, HouseholdGoogleConnect
 from gvas.infrastructure.object_storage import R2ObjectStorage
 from gvas.infrastructure.openai_checklist_evidence import OpenAIChecklistEvidenceAnnotator
 from gvas.infrastructure.openai_contradiction_guard import OpenAIContradictionGuard
@@ -251,6 +253,7 @@ def load_production_settings() -> ProductionSettings:
     _require_single_owner(settings.slack.installations)
     _require_complete_object_storage(settings.storage)
     _require_complete_telnyx_channel(settings.telnyx)
+    _require_separate_household_numbers(settings.telnyx)
     _require_same_business(settings.slack.installations, settings.telnyx)
     _require_complete_calendly_lookup(settings.calendly)
     _require_complete_portal_handoff(settings.portal)
@@ -425,6 +428,36 @@ def _require_complete_telnyx_channel(settings: TelnyxSettings) -> None:
         )
 
 
+def _require_separate_household_numbers(settings: TelnyxSettings) -> None:
+    """Mom Bot's numbers answer only households: none may be a business's number
+    or answer a business, so Gus texts never reach Mom Bot or the reverse."""
+
+    if not settings.household_installations:
+        return
+    if not settings.is_configured:
+        raise ProductionConfigurationError(
+            "GVAS_TELNYX_HOUSEHOLD_INSTALLATIONS needs the Telnyx channel configured"
+        )
+    try:
+        households = parse_telnyx_installations(settings.household_installations)
+    except TelnyxInstallationError as error:
+        raise ProductionConfigurationError(
+            f"GVAS_TELNYX_HOUSEHOLD_INSTALLATIONS: {error}"
+        ) from error
+    business = parse_telnyx_installations(settings.installations)
+    numbers = [installation.telnyx_number for installation in households]
+    taken = {installation.telnyx_number for installation in business}
+    owners = {installation.business_id for installation in business}
+    if (
+        len(set(numbers)) != len(numbers)
+        or taken & set(numbers)
+        or owners & {installation.business_id for installation in households}
+    ):
+        raise ProductionConfigurationError(
+            "GVAS_TELNYX_HOUSEHOLD_INSTALLATIONS must use its own numbers and households"
+        )
+
+
 def _require_same_business(slack_installations: str, telnyx: TelnyxSettings) -> None:
     """Texts and Slack must reach the same business.
 
@@ -587,6 +620,23 @@ def _calendar_connect(
     )
 
 
+def _household_events(
+    settings: ProductionSettings,
+    client: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> HouseholdEventWriter | None:
+    google = settings.google
+    if not google.is_configured:
+        return None
+    tokens = GoogleAccessTokens(
+        client,
+        client_id=google.oauth_client_id,
+        client_secret=google.oauth_client_secret,
+        refresh_token=StoredRefreshTokens(session_factory, CalendarTokenCipher(google.token_key)),
+    )
+    return HouseholdEventWriter(client, session_factory, tokens)
+
+
 def build_production_ports(
     settings: ProductionSettings,
     client: httpx.AsyncClient,
@@ -688,6 +738,7 @@ def build_production_ports(
         visit_editor=availability,
         calendar_connect=_calendar_connect(settings, client, session_factory),
         calendar_feed=IcsCalendarFeed(client),
+        household_events=_household_events(settings, client, session_factory),
         intake_agent=intake_agent,
         owner_assistant=owner_assistant,
         owner_assistant_alerts=EmailOwnerAssistantAlerts(

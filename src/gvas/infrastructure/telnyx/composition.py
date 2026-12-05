@@ -19,6 +19,7 @@ from gvas.infrastructure.telnyx.ingress import TelnyxMessagingIngress
 from gvas.infrastructure.telnyx.installations import (
     TELNYX_SOURCE_NAMESPACE,
     StaticTelnyxInstallationDirectory,
+    parse_telnyx_installations,
 )
 from gvas.infrastructure.telnyx.routing import SqlTelnyxRoutingResolver
 from gvas.interfaces.http.telnyx import create_telnyx_router
@@ -60,7 +61,10 @@ def build_telnyx_ingress(
     resolved = settings or TelnyxSettings()
     return TelnyxMessagingIngress(
         ingest_service,
-        StaticTelnyxInstallationDirectory.from_setting(resolved.installations),
+        StaticTelnyxInstallationDirectory(
+            parse_telnyx_installations(resolved.installations)
+            + parse_telnyx_installations(resolved.household_installations)
+        ),
         public_key=resolved.public_key,
         request_max_age=timedelta(seconds=resolved.request_max_age_seconds),
     )

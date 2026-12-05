@@ -1,0 +1,439 @@
+"""Mom Bot's reminders and logs. Reminders text the household members who
+agreed to texts, never in quiet hours (9 PM to 7 AM, the household's zone);
+a log records that something was done ("gave Murphy his Simparica"). Neither
+is written to Google. Sending is the caller's port; this keeps the schedule."""
+
+import calendar
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Protocol
+from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import and_, delete, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from gvas.scheduling.core.records import SchedulingResourceRecord
+from gvas.scheduling.household.records import (
+    HouseholdLogRecord,
+    HouseholdMemberRecord,
+    HouseholdReminderRecord,
+    HouseholdReminderSendRecord,
+    HouseholdTextConsentRecord,
+)
+
+#: No texts from 21:00 until 07:00 in the household's zone; they wait for 07:00.
+QUIET_HOURS = (time(21), time(7))
+ONCE, DAILY, WEEKLY, MONTHLY = "once", "daily", "weekly", "monthly"
+REPEATS = (ONCE, DAILY, WEEKLY, MONTHLY)
+TITLE_MAX = 120
+LOG_MAX = 240
+
+
+class ReminderError(ValueError):
+    """The reminder can't be made as asked; the message says why."""
+
+
+def in_quiet_hours(at: datetime, zone: ZoneInfo) -> bool:
+    starts, ends = QUIET_HOURS
+    local = at.astimezone(zone).time()
+    return local >= starts or local < ends
+
+
+def quiet_send_time(at: datetime, zone: ZoneInfo) -> datetime:
+    """``at``, or 07:00 after it when ``at`` falls in quiet hours."""
+
+    if not in_quiet_hours(at, zone):
+        return at
+    local = at.astimezone(zone)
+    day = local.date() if local.time() < QUIET_HOURS[1] else local.date() + timedelta(days=1)
+    return datetime.combine(day, QUIET_HOURS[1], tzinfo=zone).astimezone(UTC)
+
+
+def _month_day(year: int, month: int, day: int) -> date:
+    return date(year, month, min(day, calendar.monthrange(year, month)[1]))
+
+
+def next_due(
+    due: datetime, *, repeat: str, every: int, anchor_day: int | None, zone: ZoneInfo
+) -> datetime | None:
+    """The occurrence after ``due`` at the same local time; None for a one-off.
+    A monthly reminder on the 31st falls on the month's last day."""
+
+    if repeat == ONCE:
+        return None
+    local = due.astimezone(zone)
+    if repeat == DAILY:
+        day = local.date() + timedelta(days=every)
+    elif repeat == WEEKLY:
+        day = local.date() + timedelta(weeks=every)
+    elif repeat == MONTHLY:
+        months = local.year * 12 + local.month - 1 + every
+        day = _month_day(months // 12, months % 12 + 1, anchor_day or local.day)
+    else:
+        raise ReminderError(f"unknown repeat {repeat!r}")
+    return datetime.combine(day, local.time(), tzinfo=zone).astimezone(UTC)
+
+
+def repeat_words(repeat: str, every: int) -> str:
+    unit = {DAILY: "day", WEEKLY: "week", MONTHLY: "month"}.get(repeat)
+    if unit is None:
+        return "once"
+    return f"every {unit}" if every == 1 else f"every {every} {unit}s"
+
+
+@dataclass(frozen=True, slots=True)
+class Reminder:
+    id: UUID
+    title: str
+    member: str | None
+    due_at: datetime
+    repeat: str
+    every: int
+    last_done_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class LogEntry:
+    id: UUID
+    text: str
+    member: str | None
+    logged_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class Recipient:
+    member: str
+    phone: str
+
+
+class ReminderTexter(Protocol):
+    async def send(self, business_id: UUID, phone: str, text: str, *, key: str) -> None:
+        """Texts ``phone`` for the household; the same ``key`` is sent at most once."""
+        ...
+
+
+class HouseholdReminders:
+    def __init__(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        *,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._sessions = sessions
+        self._clock = clock
+
+    async def _names(self, session: AsyncSession, business_id: UUID) -> dict[UUID, str]:
+        rows = await session.execute(
+            select(SchedulingResourceRecord.id, SchedulingResourceRecord.name)
+            .join(
+                HouseholdMemberRecord,
+                HouseholdMemberRecord.resource_id == SchedulingResourceRecord.id,
+            )
+            .where(HouseholdMemberRecord.business_id == business_id)
+        )
+        return {row.id: row.name for row in rows}
+
+    async def member_id(self, business_id: UUID, name: str | None) -> UUID | None:
+        """The member called ``name`` (any case); None for no name."""
+
+        if not name or not name.strip():
+            return None
+        async with self._sessions() as session:
+            names = await self._names(session, business_id)
+        wanted = name.strip().casefold()
+        for member_id, member in names.items():
+            if member.casefold() == wanted:
+                return member_id
+        raise ReminderError(f"No one in the household is called {name.strip()}.")
+
+    async def add(
+        self,
+        business_id: UUID,
+        *,
+        title: str,
+        due_at: datetime,
+        repeat: str = ONCE,
+        every: int = 1,
+        member_id: UUID | None = None,
+        zone: ZoneInfo,
+    ) -> UUID:
+        title = " ".join(title.split())
+        if not title:
+            raise ReminderError("Say what the reminder is for.")
+        if len(title) > TITLE_MAX:
+            raise ReminderError(f"Keep the reminder under {TITLE_MAX} characters.")
+        if repeat not in REPEATS:
+            raise ReminderError(f"Repeat must be one of {', '.join(REPEATS)}.")
+        if not 1 <= every <= 52:
+            raise ReminderError("Repeat between every 1 and every 52.")
+        now = self._clock()
+        if due_at.tzinfo is None:
+            raise ReminderError("The reminder needs a time.")
+        if repeat == ONCE and due_at <= now:
+            raise ReminderError("That time has already passed.")
+        reminder_id = uuid4()
+        async with self._sessions() as session, session.begin():
+            session.add(
+                HouseholdReminderRecord(
+                    id=reminder_id,
+                    business_id=business_id,
+                    member_id=member_id,
+                    title=title,
+                    repeat=repeat,
+                    every=every,
+                    anchor_day=due_at.astimezone(zone).day if repeat == MONTHLY else None,
+                    due_at=due_at.astimezone(UTC),
+                    active=True,
+                    created_at=now,
+                )
+            )
+        return reminder_id
+
+    async def reminders(self, business_id: UUID) -> list[Reminder]:
+        async with self._sessions() as session:
+            names = await self._names(session, business_id)
+            rows = await session.scalars(
+                select(HouseholdReminderRecord)
+                .where(
+                    HouseholdReminderRecord.business_id == business_id,
+                    HouseholdReminderRecord.active.is_(True),
+                )
+                .order_by(HouseholdReminderRecord.due_at)
+            )
+            return [
+                Reminder(
+                    row.id, row.title, names.get(row.member_id) if row.member_id else None,
+                    row.due_at, row.repeat, row.every, row.last_done_at,
+                )
+                for row in rows
+            ]  # fmt: skip
+
+    async def get(self, business_id: UUID, reminder_id: UUID) -> Reminder | None:
+        """The reminder, also once ended (a sent one-off can still be logged done)."""
+
+        async with self._sessions() as session:
+            row = await session.get(HouseholdReminderRecord, reminder_id)
+            if row is None or row.business_id != business_id:
+                return None
+            names = await self._names(session, business_id)
+        member = names.get(row.member_id) if row.member_id else None
+        return Reminder(
+            row.id, row.title, member, row.due_at, row.repeat, row.every, row.last_done_at
+        )
+
+    async def cancel(self, business_id: UUID, reminder_id: UUID) -> bool:
+        async with self._sessions() as session, session.begin():
+            result = await session.execute(
+                update(HouseholdReminderRecord)
+                .where(
+                    HouseholdReminderRecord.id == reminder_id,
+                    HouseholdReminderRecord.business_id == business_id,
+                    HouseholdReminderRecord.active.is_(True),
+                )
+                .values(active=False)
+            )
+        return bool(getattr(result, "rowcount", 0))
+
+    async def log(
+        self,
+        business_id: UUID,
+        text: str,
+        *,
+        member_id: UUID | None = None,
+        reminder_id: UUID | None = None,
+        logged_at: datetime | None = None,
+    ) -> UUID:
+        """Records something done; with a reminder, also marks that reminder done."""
+
+        text = " ".join(text.split())
+        if not text:
+            raise ReminderError("Say what to log.")
+        if len(text) > LOG_MAX:
+            raise ReminderError(f"Keep the log under {LOG_MAX} characters.")
+        now = self._clock()
+        at = (logged_at or now).astimezone(UTC)
+        if at > now + timedelta(minutes=5):
+            raise ReminderError("A log is for something already done.")
+        log_id = uuid4()
+        async with self._sessions() as session, session.begin():
+            if reminder_id is not None:
+                reminder = await session.get(HouseholdReminderRecord, reminder_id)
+                if reminder is None or reminder.business_id != business_id:
+                    raise ReminderError("That reminder doesn't exist any more.")
+                reminder.last_done_at = at
+                member_id = member_id or reminder.member_id
+            session.add(
+                HouseholdLogRecord(
+                    id=log_id, business_id=business_id, member_id=member_id,
+                    reminder_id=reminder_id, text=text, logged_at=at, created_at=now,
+                )
+            )  # fmt: skip
+        return log_id
+
+    async def logs(self, business_id: UUID, *, search: str = "", limit: int = 10) -> list[LogEntry]:
+        async with self._sessions() as session:
+            names = await self._names(session, business_id)
+            query = select(HouseholdLogRecord).where(HouseholdLogRecord.business_id == business_id)
+            if search.strip():
+                query = query.where(HouseholdLogRecord.text.ilike(f"%{_like(search.strip())}%"))
+            rows = await session.scalars(
+                query.order_by(HouseholdLogRecord.logged_at.desc()).limit(limit)
+            )
+            return [
+                LogEntry(row.id, row.text, names.get(row.member_id) if row.member_id else None,
+                         row.logged_at)
+                for row in rows
+            ]  # fmt: skip
+
+    async def consent(self, business_id: UUID, member_id: UUID, phone: str, *, source: str) -> None:
+        """Records that this member agreed to be texted at ``phone``; replaces an
+        earlier answer for the member."""
+
+        now = self._clock()
+        async with self._sessions() as session, session.begin():
+            await self._revoke(session, business_id, member_id, now)
+            session.add(
+                HouseholdTextConsentRecord(
+                    id=uuid4(), business_id=business_id, member_id=member_id,
+                    phone=phone, source=source, consented_at=now,
+                )
+            )  # fmt: skip
+
+    async def revoke_consent(self, business_id: UUID, member_id: UUID) -> None:
+        async with self._sessions() as session, session.begin():
+            await self._revoke(session, business_id, member_id, self._clock())
+
+    async def _revoke(
+        self, session: AsyncSession, business_id: UUID, member_id: UUID, now: datetime
+    ) -> None:
+        await session.execute(
+            update(HouseholdTextConsentRecord)
+            .where(
+                HouseholdTextConsentRecord.business_id == business_id,
+                HouseholdTextConsentRecord.member_id == member_id,
+                HouseholdTextConsentRecord.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+
+    async def recipients(self, business_id: UUID) -> list[Recipient]:
+        async with self._sessions() as session:
+            names = await self._names(session, business_id)
+            rows = await session.scalars(
+                select(HouseholdTextConsentRecord).where(
+                    HouseholdTextConsentRecord.business_id == business_id,
+                    HouseholdTextConsentRecord.revoked_at.is_(None),
+                )
+            )
+            return [
+                Recipient(names[row.member_id], row.phone) for row in rows if row.member_id in names
+            ]
+
+    async def zone(self, business_id: UUID) -> ZoneInfo:
+        """The household's zone: its first member's, else Los Angeles."""
+
+        async with self._sessions() as session:
+            zone = await session.scalar(
+                select(SchedulingResourceRecord.time_zone)
+                .join(
+                    HouseholdMemberRecord,
+                    HouseholdMemberRecord.resource_id == SchedulingResourceRecord.id,
+                )
+                .where(HouseholdMemberRecord.business_id == business_id)
+                .order_by(SchedulingResourceRecord.created_at)
+                .limit(1)
+            )
+        return ZoneInfo(zone or "America/Los_Angeles")
+
+    async def send_due(self, texter: ReminderTexter) -> int:
+        """Texts every reminder that is due and outside quiet hours, then moves
+        it to its next time (a one-off ends). Each due time is sent once."""
+
+        now = self._clock()
+        async with self._sessions() as session:
+            due = list(
+                await session.scalars(
+                    select(HouseholdReminderRecord).where(
+                        and_(
+                            HouseholdReminderRecord.active.is_(True),
+                            HouseholdReminderRecord.due_at <= now,
+                        )
+                    )
+                )
+            )
+        sent = 0
+        for reminder in due:
+            zone = await self.zone(reminder.business_id)
+            if in_quiet_hours(now, zone):
+                continue
+            sent += await self._send_one(texter, reminder, zone, now)
+        return sent
+
+    async def _send_one(
+        self,
+        texter: ReminderTexter,
+        reminder: HouseholdReminderRecord,
+        zone: ZoneInfo,
+        now: datetime,
+    ) -> int:
+        async with self._sessions() as session, session.begin():
+            claimed = await session.execute(
+                insert(HouseholdReminderSendRecord)
+                .values(reminder_id=reminder.id, due_at=reminder.due_at, claimed_at=now)
+                .on_conflict_do_nothing()
+                .returning(HouseholdReminderSendRecord.reminder_id)
+            )
+            first = claimed.first() is not None
+        recipients = await self.recipients(reminder.business_id) if first else []
+        async with self._sessions() as session:
+            names = await self._names(session, reminder.business_id)
+        about = names.get(reminder.member_id) if reminder.member_id else None
+        text = f"Reminder: {reminder.title}" + (f" ({about})" if about else "")
+        text += '\nReply "done" when it\'s done.'
+        key = f"household.reminder:{reminder.id}:{reminder.due_at.isoformat()}"
+        try:
+            for recipient in recipients:
+                await texter.send(
+                    reminder.business_id, recipient.phone, text, key=f"{key}:{recipient.phone}"
+                )
+        except Exception:
+            # Let the next sweep try again; phones already texted are skipped by key.
+            async with self._sessions() as session, session.begin():
+                await session.execute(
+                    delete(HouseholdReminderSendRecord).where(
+                        HouseholdReminderSendRecord.reminder_id == reminder.id,
+                        HouseholdReminderSendRecord.due_at == reminder.due_at,
+                    )
+                )
+            raise
+        following = next_due(
+            reminder.due_at, repeat=reminder.repeat, every=reminder.every,
+            anchor_day=reminder.anchor_day, zone=zone,
+        )  # fmt: skip
+        while following is not None and following <= now:
+            following = next_due(
+                following, repeat=reminder.repeat, every=reminder.every,
+                anchor_day=reminder.anchor_day, zone=zone,
+            )  # fmt: skip
+        async with self._sessions() as session, session.begin():
+            values: dict[str, object] = {"last_sent_at": now}
+            if following is None:
+                values["active"] = False
+            else:
+                values["due_at"] = following
+            await session.execute(
+                update(HouseholdReminderRecord)
+                .where(
+                    HouseholdReminderRecord.id == reminder.id,
+                    HouseholdReminderRecord.due_at == reminder.due_at,
+                )
+                .values(**values)
+            )
+        return 1 if first and recipients else 0
+
+
+def _like(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
