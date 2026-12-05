@@ -19,7 +19,7 @@ def open_meteo(client: httpx.AsyncClient) -> FetchForecast:
                     "current": "temperature_2m,weather_code,is_day",
                     "hourly": "temperature_2m,precipitation_probability,weather_code",
                     "daily": "weather_code,temperature_2m_max,temperature_2m_min,"
-                    "precipitation_probability_max",
+                    "precipitation_probability_max,sunrise,sunset",
                     "temperature_unit": "fahrenheit", "timezone": time_zone,
                     "past_days": 7, "forecast_days": 10, "timeformat": "unixtime",
                 },

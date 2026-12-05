@@ -55,6 +55,8 @@ class WeatherDay:
     rain: int
     condition: str
     icon: str
+    sunrise: datetime | None = None
+    sunset: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -112,16 +114,19 @@ def parse_forecast(body: dict[str, Any], place: str, zone: ZoneInfo, now: dateti
             words, icon = condition(int(code or 0))
             hours.append(WeatherHour(moment, _round(temp), _round(rain), words, icon))
     days = []
-    for day, code, high, low, rain in zip(
+    rises, sets = daily.get("sunrise") or [], daily.get("sunset") or []
+    for n, (day, code, high, low, rain) in enumerate(zip(
         daily["time"], daily["weather_code"], daily["temperature_2m_max"],
         daily["temperature_2m_min"], daily["precipitation_probability_max"], strict=True,
-    ):  # fmt: skip
+    )):  # fmt: skip
         if high is None or low is None:
             continue
         words, icon = condition(int(code or 0))
         local = _day(day, int(body.get("utc_offset_seconds") or 0))
+        rise = _instant(rises[n], zone) if n < len(rises) and rises[n] else None
+        down = _instant(sets[n], zone) if n < len(sets) and sets[n] else None
         days.append(WeatherDay(local, _round(high), _round(low), _round(rain),
-                               words, icon))  # fmt: skip
+                               words, icon, rise, down))  # fmt: skip
     words, icon = condition(int(current.get("weather_code") or 0))
     return Weather(
         place=place, temp=_round(current["temperature_2m"]), condition=words, icon=icon,

@@ -309,7 +309,7 @@ def calendar_working_days(calendar: HouseholdCalendar) -> WorkingDays:
         view = await calendar.view(business_id, start, end)
         out: dict[date, set[UUID]] = {}
         for event in view.events:
-            if event.block != "working" or not isinstance(event.start, date):
+            if not event.away or not isinstance(event.start, date):
                 continue
             day = max(event.start, start)
             last = min(event.end, end) if isinstance(event.end, date) else end

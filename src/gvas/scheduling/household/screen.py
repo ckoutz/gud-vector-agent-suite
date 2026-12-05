@@ -1,0 +1,305 @@
+"""Counter screen settings. They change only how a screen looks and sounds:
+status tags (the ring and see-through fill an all-day event puts on a
+person's day), person colours, and one screen's own choices (night mode, text
+size, boxes, clock, ...). Nothing here reaches accounts, keys, texts,
+calendars or pairing. Every change is written to ``household_screen_changes``."""
+
+import json
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Literal
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from gvas.scheduling.core.records import SchedulingResourceRecord
+from gvas.scheduling.household.records import (
+    HouseholdMemberRecord,
+    HouseholdScreenChangeRecord,
+    HouseholdScreenSettingsRecord,
+    HouseholdStatusTagRecord,
+)
+from gvas.scheduling.household.rules import VACATION, WORKING
+
+#: The colours a person or a status tag may have (day-mode shades; the screen
+#: has a lighter night shade for each). Each keeps text readable on its tint.
+PALETTE: dict[str, str] = {
+    "#d0612a": "orange", "#b8456b": "rose", "#6a4bc4": "purple", "#1d6b8f": "blue",
+    "#4b5563": "slate", "#2f7d4f": "green", "#a16207": "amber", "#0f766e": "teal",
+    "#7a2445": "berry", "#7a4d10": "brown",
+}  # fmt: skip
+#: The first tags, in the order today's rings use these colours.
+_FIRST_COLORS = ("#d0612a", "#b8456b", "#6a4bc4", "#1d6b8f", "#4b5563")
+MAX_TAGS = 16
+
+
+class ScreenError(ValueError):
+    """A settings change the screen may not make; the message says why."""
+
+
+@dataclass(frozen=True, slots=True)
+class StatusTag:
+    id: UUID
+    name: str
+    trigger: str
+    member_id: UUID | None
+    color: str
+    enabled: bool
+    away: bool
+    position: int
+
+    def reads(self, title: str, member_id: UUID) -> bool:
+        return (
+            self.enabled
+            and (self.member_id is None or self.member_id == member_id)
+            and title.strip().casefold().startswith(self.trigger.casefold())
+        )
+
+
+def first_tag(tags: Sequence[StatusTag], title: str, member_id: UUID) -> StatusTag | None:
+    """The outermost live tag an all-day event with ``title`` makes."""
+
+    return next((tag for tag in tags if tag.reads(title, member_id)), None)
+
+
+class Boxes(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    chores: bool = True
+    due: bool = True
+    coming: bool = True
+    oma: bool = True
+
+
+class ScreenValues(BaseModel):
+    """One screen's own choices. Unknown keys are refused."""
+
+    model_config = ConfigDict(extra="forbid")
+    night: Literal["auto", "on", "off"] = "auto"
+    dim: bool = True
+    text: Literal["s", "m", "l"] = "m"
+    boxes: Boxes = Boxes()
+    view: Literal["day", "week", "month", "board"] = "day"
+    week_start: Literal["sun", "mon"] = "sun"
+    clock: Literal["12", "24"] = "12"
+    saver: bool = False
+    saver_minutes: int = Field(10, ge=2, le=60)
+    units: Literal["f", "c"] = "f"
+    #: Empty for the household's default voice.
+    voice: str = Field("", max_length=40)
+    volume: int = Field(80, ge=0, le=100)
+
+
+def _tag(row: HouseholdStatusTagRecord) -> StatusTag:
+    return StatusTag(
+        row.id, row.name, row.trigger, row.member_id, row.color, row.enabled, row.away,
+        row.position,
+    )  # fmt: skip
+
+
+def _clean(text: str, what: str) -> str:
+    text = " ".join(text.split())
+    if not 1 <= len(text) <= 40:
+        raise ScreenError(f"The {what} needs 1 to 40 letters.")
+    return text
+
+
+def _color(color: str) -> str:
+    color = color.strip().lower()
+    if color not in PALETTE:
+        raise ScreenError("Pick one of the colours shown.")
+    return color
+
+
+class HouseholdScreen:
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._sessions = session_factory
+        self._clock = clock
+
+    async def _members(self, session: AsyncSession, business_id: UUID) -> list[tuple[UUID, str, int, bool]]:
+        rows = await session.execute(
+            select(HouseholdMemberRecord, SchedulingResourceRecord.name)
+            .join(SchedulingResourceRecord,
+                  SchedulingResourceRecord.id == HouseholdMemberRecord.resource_id)
+            .where(HouseholdMemberRecord.business_id == business_id,
+                   SchedulingResourceRecord.active)
+        )  # fmt: skip
+        return [
+            (member.resource_id, name, member.ring_rank, member.work_blocks)
+            for member, name in rows.tuples()
+        ]
+
+    async def tags(self, business_id: UUID) -> list[StatusTag]:
+        """Outer to inner. A household's first read makes today's rings into
+        tags: a Vacation tag per person by ring rank, then Working for anyone
+        with work blocks (away for chores)."""
+
+        async with self._sessions() as session:
+            rows = list(await session.scalars(self._tag_query(business_id)))
+        if rows:
+            return [_tag(row) for row in rows]
+        async with self._sessions() as session, session.begin():
+            # One screen at a time sets them up.
+            await session.execute(
+                select(func.pg_advisory_xact_lock(func.hashtext(f"tags:{business_id}")))
+            )
+            rows = list(await session.scalars(self._tag_query(business_id)))
+            if rows:
+                return [_tag(row) for row in rows]
+            ranked = sorted(await self._members(session, business_id), key=lambda m: m[2])
+            first = [(m[0], VACATION) for m in ranked] + [(m[0], WORKING) for m in ranked if m[3]]
+            for i, (member_id, kind) in enumerate(first):
+                row = HouseholdStatusTagRecord(
+                    id=uuid4(), business_id=business_id,
+                    name="Vacation" if kind == VACATION else "Working",
+                    trigger="Vacation" if kind == VACATION else "Working",
+                    member_id=member_id, color=_FIRST_COLORS[i % len(_FIRST_COLORS)],
+                    enabled=True, away=kind == WORKING, position=i, updated_at=self._clock(),
+                )  # fmt: skip
+                session.add(row)
+                rows.append(row)
+            return [_tag(row) for row in rows]
+
+    @staticmethod
+    def _tag_query(business_id: UUID):  # type: ignore[no-untyped-def]
+        return (
+            select(HouseholdStatusTagRecord)
+            .where(HouseholdStatusTagRecord.business_id == business_id)
+            .order_by(HouseholdStatusTagRecord.position)
+        )
+
+    async def _check_member(
+        self, session: AsyncSession, business_id: UUID, member_id: UUID | None
+    ) -> str:
+        if member_id is None:
+            return "everyone"
+        for found, name, _, _ in await self._members(session, business_id):
+            if found == member_id:
+                return name
+        raise ScreenError("That person isn't in this household.")
+
+    async def add_tag(
+        self, business_id: UUID, *, name: str, trigger: str, member_id: UUID | None,
+        color: str, away: bool, link_id: UUID, by: str,
+    ) -> StatusTag:  # fmt: skip
+        tags = await self.tags(business_id)
+        if len(tags) >= MAX_TAGS:
+            raise ScreenError(f"A screen can have {MAX_TAGS} status tags; turn one off and edit it.")
+        name, trigger, color = _clean(name, "name"), _clean(trigger, "event title"), _color(color)
+        async with self._sessions() as session, session.begin():
+            whose = await self._check_member(session, business_id, member_id)
+            row = HouseholdStatusTagRecord(
+                id=uuid4(), business_id=business_id, name=name, trigger=trigger,
+                member_id=member_id, color=color, enabled=True, away=away,
+                position=max((t.position for t in tags), default=-1) + 1,
+                updated_at=self._clock(),
+            )  # fmt: skip
+            session.add(row)
+            self._log(session, business_id, link_id, by,
+                      f'Added status tag "{name}" ({trigger}, {whose}, {PALETTE[color]})')  # fmt: skip
+            return _tag(row)
+
+    async def edit_tag(
+        self, business_id: UUID, tag_id: UUID, *, name: str, trigger: str,
+        member_id: UUID | None, color: str, enabled: bool, away: bool, link_id: UUID, by: str,
+    ) -> StatusTag:  # fmt: skip
+        name, trigger, color = _clean(name, "name"), _clean(trigger, "event title"), _color(color)
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdStatusTagRecord, tag_id, with_for_update=True)
+            if row is None or row.business_id != business_id:
+                raise ScreenError("That status tag isn't on this screen.")
+            whose = await self._check_member(session, business_id, member_id)
+            before = _tag(row)
+            row.name, row.trigger, row.member_id = name, trigger, member_id
+            row.color, row.enabled, row.away = color, enabled, away
+            row.updated_at = self._clock()
+            after = _tag(row)
+            if after != before:
+                state = "on" if enabled else "off"
+                self._log(session, business_id, link_id, by,
+                          f'Status tag "{before.name}" is now "{name}" ({trigger}, {whose}, '
+                          f"{PALETTE[color]}, {state}{', away for chores' if away else ''})")  # fmt: skip
+            return after
+
+    async def set_color(
+        self, business_id: UUID, member_id: UUID, color: str, *, link_id: UUID, by: str
+    ) -> str:
+        """A person's colour tag, for every screen. Returns the person's name."""
+
+        color = _color(color)
+        async with self._sessions() as session, session.begin():
+            member = await session.scalar(
+                select(HouseholdMemberRecord).where(
+                    HouseholdMemberRecord.business_id == business_id,
+                    HouseholdMemberRecord.resource_id == member_id,
+                )
+            )
+            resource = await session.get(SchedulingResourceRecord, member_id) if member else None
+            if resource is None or resource.business_id != business_id:
+                raise ScreenError("That person isn't in this household.")
+            if resource.color != color:
+                resource.color = color
+                self._log(session, business_id, link_id, by,
+                          f"{resource.name}'s colour is now {PALETTE[color]}")  # fmt: skip
+            return resource.name
+
+    async def values(self, link_id: UUID) -> ScreenValues:
+        async with self._sessions() as session:
+            row = await session.get(HouseholdScreenSettingsRecord, link_id)
+        if row is None:
+            return ScreenValues()
+        try:
+            return ScreenValues.model_validate(json.loads(row.values))
+        except (ValueError, ValidationError):
+            return ScreenValues()
+
+    async def save_values(
+        self, business_id: UUID, link_id: UUID, values: ScreenValues, *, by: str
+    ) -> ScreenValues:
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdScreenSettingsRecord, link_id, with_for_update=True)
+            before = ScreenValues()
+            if row is not None:
+                try:
+                    before = ScreenValues.model_validate(json.loads(row.values))
+                except (ValueError, ValidationError):
+                    pass
+            else:
+                row = HouseholdScreenSettingsRecord(
+                    link_id=link_id, business_id=business_id, values="{}", updated_at=self._clock()
+                )
+                session.add(row)
+            old, new = before.model_dump(), values.model_dump()
+            changed = [f"{key} {old[key]} → {new[key]}" for key in new if old[key] != new[key]]
+            row.values = values.model_dump_json()
+            row.updated_at = self._clock()
+            if changed:
+                self._log(session, business_id, link_id, by, "Settings: " + "; ".join(changed))
+            return values
+
+    async def changes(self, business_id: UUID, limit: int = 50) -> list[tuple[datetime, str, str]]:
+        async with self._sessions() as session:
+            rows = await session.scalars(
+                select(HouseholdScreenChangeRecord)
+                .where(HouseholdScreenChangeRecord.business_id == business_id)
+                .order_by(HouseholdScreenChangeRecord.at.desc())
+                .limit(limit)
+            )
+            return [(row.at, row.by, row.what) for row in rows]
+
+    def _log(
+        self, session: AsyncSession, business_id: UUID, link_id: UUID, by: str, what: str
+    ) -> None:
+        session.add(
+            HouseholdScreenChangeRecord(
+                id=uuid4(), business_id=business_id, link_id=link_id, by=by[:80],
+                what=what[:240], at=self._clock(),
+            )
+        )  # fmt: skip

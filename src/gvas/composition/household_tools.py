@@ -264,9 +264,11 @@ class MomBotReadTools:
         days = max(1, min(31, int(args.get("days") or 1)))
         view = await self._calendar.view(household, start, start + timedelta(days=days))
         names = {member.id: member.name for member in view.members}
+        tag_names = {tag.id: tag.name for tag in view.tags}
         rows = [
             {"calendar_wrote": event.title, "who": names.get(event.member_id),
-             "when": _say_span(event.start, event.end, zone), "kind": event.block}
+             "when": _say_span(event.start, event.end, zone), "kind": event.block,
+             "status": tag_names.get(event.tag) if event.tag else None}
             for event in view.events
         ]  # fmt: skip
         return {
