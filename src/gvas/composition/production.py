@@ -792,6 +792,12 @@ def build_production_ports(
         calendar_connect=_calendar_connect(settings, client, session_factory),
         calendar_feed=IcsCalendarFeed(client),
         household_events=_household_events(settings, client, session_factory),
+        household_display_events=(
+            HouseholdDisplayEvents(session_factory, events_writer)
+            if (events_writer := _household_events(settings, client, session_factory))
+            else None
+        ),
+        household_editable=HouseholdScreenSettings().editable,
         household_forecast=open_meteo(client),
         household_pictures=household_pictures(settings, client, session_factory),
         household_approvals=household_approvals(settings, client, session_factory),

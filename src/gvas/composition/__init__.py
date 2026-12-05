@@ -134,6 +134,7 @@ from gvas.infrastructure.unit_of_work import (
 )
 from gvas.infrastructure.usage_ledger import SqlUsageLedger
 from gvas.scheduling.household.approvals import HouseholdApprovals
+from gvas.scheduling.household.display_events import HouseholdDisplayEvents
 from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.weather import FetchForecast
 
@@ -184,6 +185,9 @@ class ApplicationPorts:
     owner_change_tools: tuple[OwnerChangeTool, ...] = ()
     # Mom Bot adds texted-in events to the household's Family Google calendar.
     household_events: HouseholdEventPort | None = None
+    # Mom Bot deletes texted-in cancellations (Family and these people's calendars).
+    household_display_events: HouseholdDisplayEvents | None = None
+    household_editable: frozenset[str] = frozenset({"cam"})
     # Mom Bot's weather answers; absent means it says there's no forecast.
     household_forecast: FetchForecast | None = None
     # Pictures texted to the household number, pinned on the cork board.
@@ -404,7 +408,12 @@ def build_application(
             ceilings=ceiling_guard,
             alerts=ports.owner_assistant_alerts,
             changes=mom_bot_change_tools(
-                sessions, events=ports.household_events, pictures=ports.household_pictures, now=now
+                sessions,
+                events=ports.household_events,
+                pictures=ports.household_pictures,
+                display_events=ports.household_display_events,
+                editable=ports.household_editable,
+                now=now,
             ),
             read_tools=MOM_BOT_READ_TOOLS,
             system_prompt=MOM_BOT_PROMPT,
