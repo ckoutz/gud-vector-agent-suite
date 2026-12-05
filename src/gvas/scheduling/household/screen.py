@@ -128,6 +128,8 @@ class BoardLayout(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     boxes: dict[str, tuple[float, float, float, float]] = Field(default_factory=dict)
+    #: Items tapped to the front, front-most last; the rest keep their own stacking.
+    order: list[str] = Field(default_factory=list)
 
     def checked(self) -> "BoardLayout":
         if len(self.boxes) > BOARD_ITEMS:
@@ -145,7 +147,9 @@ class BoardLayout(BaseModel):
                 round(width, 4),
                 round(height, 4),
             )
-        return BoardLayout(boxes=boxes)
+        if len(self.order) > BOARD_ITEMS or not all(map(BOARD_KEY.fullmatch, self.order)):
+            raise ScreenError("That isn't something on the board.")
+        return BoardLayout(boxes=boxes, order=list(dict.fromkeys(reversed(self.order)))[::-1])
 
 
 class HouseholdScreen:
