@@ -2,6 +2,8 @@
 display key in the Authorization header, never the address), and the page
 Google sends the family account back to after the read-only sign-in."""
 
+import base64
+import logging
 import time
 from collections import deque
 from collections.abc import Callable
@@ -12,7 +14,7 @@ from typing import Annotated
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -40,9 +42,19 @@ from gvas.scheduling.household.screen import (
     StatusTag,
 )
 from gvas.scheduling.household.timers import HouseholdTimers, Timer, TimerError
+from gvas.scheduling.household.voice import (
+    ASKS_PER_HOUR,
+    MAX_AUDIO_BYTES,
+    SAMPLE,
+    VOICE_THREAD_SECONDS,
+    VOICE_TURNS,
+    HouseholdVoice,
+)
 from gvas.scheduling.household.weather import HouseholdWeather, Weather
 
 _NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+
+logger = logging.getLogger(__name__)
 
 
 class MemberOut(BaseModel):
@@ -325,6 +337,17 @@ class GroceryOut(BaseModel):
         return cls(id=str(item.id), text=item.text, done_at=item.done_at)
 
 
+class VoiceOut(BaseModel):
+    heard: str
+    reply: str
+    #: Oma saying ``reply``, base64 MP3; empty when speech is unavailable.
+    audio: str
+
+
+class VoiceText(BaseModel):
+    text: str = Field(max_length=300)
+
+
 class GroceryIn(BaseModel):
     text: str = Field(max_length=200)
 
@@ -373,6 +396,7 @@ def create_household_display_router(
     screen: HouseholdScreen | None = None,
     timers: HouseholdTimers | None = None,
     groceries: HouseholdGroceries | None = None,
+    voice: HouseholdVoice | None = None,
     changes_per_hour: int = 120,
     editable_members: frozenset[str] = frozenset(),
     monotonic: Callable[[], float] = time.monotonic,
@@ -533,6 +557,101 @@ def create_household_display_router(
             id=str(chore_id), member_id=str(body.member_id), text=text, done_at=None,
             added_here=True, due_on=body.due_on,
         )  # fmt: skip
+
+    voice_asks: dict[UUID, deque[float]] = {}
+    # The screen's last few spoken turns, so "Did you mean Cam?" can be answered.
+    voice_threads: dict[UUID, deque[tuple[float, str, str]]] = {}
+    sample_audio: list[str] = []
+
+    def speaking(household: UUID) -> HouseholdVoice:
+        if voice is None:
+            raise HTTPException(404, "Voice isn't set up.", headers=_NO_STORE)
+        now = monotonic()
+        recent = voice_asks.setdefault(household, deque())
+        while recent and now - recent[0] > 3600:
+            recent.popleft()
+        if len(recent) >= ASKS_PER_HOUR:
+            raise HTTPException(429, "That's a lot of talking; try again later.", headers=_NO_STORE)
+        recent.append(now)
+        return voice
+
+    async def said(talk: HouseholdVoice, text: str) -> str:
+        try:
+            return base64.b64encode(await talk.speech.speak(text)).decode()
+        except Exception:
+            logger.warning("household voice: speech failed", exc_info=True)
+            return ""
+
+    async def reply_to(talk: HouseholdVoice, household: UUID, screen: UUID, heard: str) -> VoiceOut:
+        if not heard:
+            reply = "I didn't catch that. Hold the button and try again."
+            return VoiceOut(heard="", reply=reply, audio=await said(talk, reply))
+        now = monotonic()
+        turns = voice_threads.setdefault(screen, deque(maxlen=VOICE_TURNS))
+        while turns and now - turns[0][0] > VOICE_THREAD_SECONDS:
+            turns.popleft()
+        history = tuple((role, words) for _, role, words in turns)
+        reply = await talk.answer(household, heard, f"display:{screen}", history)
+        turns.extend(((now, "owner", heard), (now, "assistant", reply)))
+        return VoiceOut(heard=heard, reply=reply, audio=await said(talk, reply))
+
+    @router.post(path + "/voice", response_model=VoiceOut)
+    async def voice_ask(
+        request: Request, response: Response, authorization: Annotated[str, Header()] = "",
+        content_type: Annotated[str, Header()] = "",
+    ) -> VoiceOut:  # fmt: skip
+        """A clip recorded while the mic button was held; Oma answers it.
+
+        The clip stays in memory only until it is turned into text."""
+
+        response.headers.update(_NO_STORE)
+        household, _, screen = await opened_screen(authorization)
+        if int(request.headers.get("content-length") or 0) > MAX_AUDIO_BYTES:
+            raise HTTPException(413, "That clip is too long.", headers=_NO_STORE)
+        talk = speaking(household)
+        clip = bytearray()
+        async for part in request.stream():
+            clip += part
+            if len(clip) > MAX_AUDIO_BYTES:
+                raise HTTPException(413, "That clip is too long.", headers=_NO_STORE)
+        audio = bytes(clip)
+        del clip
+        if not audio:
+            raise HTTPException(422, "No sound came through.", headers=_NO_STORE)
+        try:
+            heard = (
+                await talk.speech.transcribe(audio, content_type.split(";")[0].strip())
+            ).strip()
+        except Exception as error:
+            logger.warning("household voice: transcription failed", exc_info=True)
+            raise HTTPException(503, "Oma couldn't hear that.", headers=_NO_STORE) from error
+        finally:
+            del audio
+        return await reply_to(talk, household, screen, heard)
+
+    @router.post(path + "/voice/text", response_model=VoiceOut)
+    async def voice_text(
+        body: VoiceText, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> VoiceOut:
+        """The screen's YES and No buttons answer Oma's question, spoken back."""
+
+        response.headers.update(_NO_STORE)
+        household, _, screen = await opened_screen(authorization)
+        return await reply_to(speaking(household), household, screen, body.text.strip())
+
+    @router.post(path + "/voice/sample", response_model=VoiceOut)
+    async def voice_sample(
+        response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> VoiceOut:
+        """ "Hear it" in Settings."""
+
+        response.headers.update(_NO_STORE)
+        household, _ = await opened(authorization)
+        if not sample_audio:
+            audio = await said(speaking(household), SAMPLE)
+            if audio:
+                sample_audio.append(audio)
+        return VoiceOut(heard="", reply=SAMPLE, audio=sample_audio[0] if sample_audio else "")
 
     grocery_adds: dict[UUID, deque[float]] = {}
 

@@ -19,6 +19,7 @@ import os
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 import httpx
 from fastapi import FastAPI
@@ -34,6 +35,7 @@ from gvas.application.guarded_checklist_evidence import GuardedChecklistEvidence
 from gvas.application.public_quotes import DEFAULT_DEPLOYMENT
 from gvas.application.quotes import SiteAwareQuoteDelivery
 from gvas.composition import Application, ApplicationPorts, build_application
+from gvas.composition.household_tools import plain_text, without_name
 from gvas.composition.report_publication import ReportArtifactAccess
 from gvas.config import (
     CostCeilingSettings,
@@ -51,6 +53,7 @@ from gvas.config import (
     WorkerSettings,
     require_managed_postgres_url,
 )
+from gvas.domain.identifiers import BusinessId
 from gvas.domain.ports import (
     CustomerQuoteDeliveryPort,
     CustomerTextDeliveryPort,
@@ -99,6 +102,7 @@ from gvas.infrastructure.openai_intake_agent import OpenAIIntakeAgent
 from gvas.infrastructure.openai_owner_assistant import OpenAIOwnerAssistant
 from gvas.infrastructure.openai_quote_drafting import OpenAIFreeTextQuoteDrafter
 from gvas.infrastructure.openai_transcription import OpenAITranscriber
+from gvas.infrastructure.openai_voice import OpenAIVoice
 from gvas.infrastructure.owner_assistant_alerts import EmailOwnerAssistantAlerts
 from gvas.infrastructure.owner_reply_routing import ChannelOwnerReplyRouter
 from gvas.infrastructure.portal import PortalQuoteDelivery, PortalSettings, SqlPortalHandoffLedger
@@ -180,6 +184,7 @@ from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.routines import HouseholdChoreRules
 from gvas.scheduling.household.screen import HouseholdScreen
 from gvas.scheduling.household.timers import HouseholdTimers
+from gvas.scheduling.household.voice import HouseholdVoice
 from gvas.scheduling.household.weather import HouseholdWeather
 
 if TYPE_CHECKING:
@@ -909,6 +914,7 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
             screen=HouseholdScreen(session_factory),
             timers=HouseholdTimers(session_factory),
             groceries=HouseholdGroceries(session_factory),
+            voice=_voice(application, resolved.openai, client),
             editable_members=HouseholdScreenSettings().editable,
         )
     )
@@ -988,3 +994,23 @@ def create_production_app() -> FastAPI:
     configure_logging(runtime.settings.app.log_level)
     runtime.app.add_event_handler("shutdown", runtime.aclose)
     return runtime.app
+
+
+def _voice(
+    application: Application, openai: OpenAISettings, client: httpx.AsyncClient
+) -> HouseholdVoice | None:
+    """Tap to talk on the counter screen, answered by Oma in shared mode."""
+
+    mom_bot = application.mom_bot
+    if mom_bot is None or not openai.is_configured:
+        return None
+
+    async def answer(
+        household: UUID, text: str, ref: str, history: tuple[tuple[str, str], ...]
+    ) -> str:
+        reply = await mom_bot.answer(
+            BusinessId(household), without_name(text), history, conversation_ref=ref
+        )
+        return plain_text(reply)
+
+    return HouseholdVoice(OpenAIVoice(openai, client), answer)
