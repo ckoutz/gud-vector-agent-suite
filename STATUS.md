@@ -1,92 +1,96 @@
 # Güd Vector — Project Status Dashboard
 
-**Last updated 2026-11-27 14:05 UTC**
+**Last updated 2026-12-05 02:06 UTC**
 
 ## Where we are
 
-Railway production's last successful deployment recorded by GitHub is `af29c7a`. GVAS main is `a5ed75d`, so #96 (owner-text customers and invoices, migration `0033`) and #98 (same-business startup check) are **merged and still awaiting a web deploy**. The backend serves `/healthz` (200) and both site domains serve the quote portal. Telnyx toll-free verification is **Verified**. The Stripe sandbox webhook is enabled with seven events. GVAS #97 is ready to merge and #99 is on hold as a draft. Neither repo recorded a merge in the last seven days, and nothing changed since the 2026-11-27 08:05 UTC refresh (re-checked 14:05 UTC). The Devin git proxy still returns HTTP 403, so PR state, CI and this commit went through the GitHub API.
+Seven GVAS PRs (#99–#105: the full scheduling engine V1a–V1e and household counter calendar A–B) and one site PR (#49: `/display` iPad screen) merged on 2026-12-05. GitHub recorded successful Railway deployments of GVAS main `4bfe819` on both production and demo, and Vercel production deployed site main `9058574`. Because Railway's web service does not auto-deploy on push (worker does), confirm or trigger a manual web deploy for the recent backend merges. GVAS `/healthz` (200) and both `gudvector-site.vercel.app` and `gudvector.com` (200, quote portal wired) are live; `POST /calendly/events` still returns 404. Telnyx toll-free verification is **Verified**, and the Stripe sandbox webhook is `enabled` with 7 events. Three independent PRs are open and clean with green CI: GVAS #97, GVAS #106, and site #50. The Devin git proxy returned HTTP 403, so PR state, CI, and this commit went through the GitHub API.
 
 ## Demo pipeline
 
-Status reflects public GET probes, provider API results, and the last recorded deployments. This pass was read-only, so it did not book, send messages, sign in, or pay.
+Status reflects public GET/POST probes, provider API results, and GitHub deployment records. This pass was read-only, so it did not book, send messages, sign in, or pay.
 
 | Step | Status | Note |
 | --- | --- | --- |
-| Contact form | LIVE | Both site homepages return 200. The deployed contact form is wired to Resend. |
-| Calendly | LIVE / BLOCKED | Lookup, availability and booking are deployed. The optional `/calendly/events` webhook returned 404 at 14:05 UTC. Scheduling engine V1a is PR OPEN in draft #99. |
-| Quote drafting | LIVE / MERGED-NOT-DEPLOYED | Existing Slack and Telnyx owner flows are on `af29c7a`. The owner-text customer and invoice additions in #96 and the startup check in #98 await the web deploy. |
-| Owner approval | LIVE / PR OPEN | Slack/SMS commands, signed e-mail links and dashboard approve/decline are live. Natural "yea"-style yeses are in #97 (PR OPEN). |
+| Contact form | LIVE | Both site homepages return 200. Deployed contact form is wired to Resend. |
+| Calendly | LIVE / BLOCKED | Lookup, availability and booking are live; scheduling engine V1a–V1e (#99, #102–#105) is now merged (Calendly remains default). Optional `POST /calendly/events` webhook still returns 404. |
+| Quote drafting | LIVE / MERGED-NOT-DEPLOYED | Existing Slack and Telnyx owner flows are live; confirm Railway web deploy covers #96/#98 and the Dec 5 backend merges (`4bfe819`). |
+| Owner approval | LIVE / PR OPEN | Slack/SMS commands, signed e-mail links and dashboard approve/decline are live. Natural yeses are in GVAS #97 (PR OPEN). |
 | Email/SMS delivery | LIVE | Resend is wired and Telnyx toll-free verification is **Verified**. Customer SMS requires recorded consent. |
-| /q/\<token\> portal | LIVE | `/q/nonexistent-token` returns 200 "couldn't find" on both domains. |
-| Stripe payment | LIVE (sandbox) | Production callback is `enabled` in Stripe test mode with seven events. |
-| Customer portal | LIVE / MERGED-NOT-DEPLOYED | `/portal` returns 200 on Vercel. The owner portal's phone-only customer support (site #46) needs the GVAS #96 deployment. |
+| /q/\<token\> portal | LIVE | `/q/nonexistent-token` returns 200 with "couldn't find" on both `gudvector-site.vercel.app` and `gudvector.com`. |
+| Stripe payment | LIVE (sandbox) | Production webhook `web-production-9d848.up.railway.app/webhooks/stripe` is `enabled` in Stripe test mode with 7 events. |
+| Customer portal | LIVE | `/portal` and `/display` return 200 on Vercel (`9058574`). |
 | AI booking agent | LIVE | `/v1/businesses/{key}/intake/*` is deployed and the site chat widget is live. |
 
 ## Open PRs
 
 | Repo | PR | Title | Base | Mergeable | CI | Age | Merge order |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| gud-vector-agent-suite | [#97](https://github.com/ckoutz/gud-vector-agent-suite/pull/97) | Owner texts: natural yeses confirm; a short unclear reply keeps the change waiting | `main` | Clean, mergeable | 4/4 CI passed on `287143e`. | 36d 10h (opened Oct 22 03:23 UTC) | **1.** Merge before the web deploy if bundling with #96 and #98. |
-| gud-vector-agent-suite | [#99](https://github.com/ckoutz/gud-vector-agent-suite/pull/99) | Scheduling engine V1a: the engine, a database no-overlap guarantee, and a per-business switch (Calendly by default) | `main` | Clean, mergeable, **draft** | 4/4 CI passed on `a446d7c`. | 36d 9h (opened Oct 22 04:09 UTC) | **Hold.** The PR says “Do not merge yet.” Migration `0035_scheduling_engine` adds `btree_gist`. |
-| gudvector-site | — | No open PRs | — | — | — | — | — |
+| gud-vector-agent-suite | [#97](https://github.com/ckoutz/gud-vector-agent-suite/pull/97) | Owner texts: natural yeses confirm; a short unclear reply keeps the change waiting | `main` | Clean, mergeable | 4/4 CI passed (`ruff`, `mypy`, `pytest`, `alembic`) + Devin Review passed on `287143e` | 43d 23h (opened Oct 22 03:23 UTC) | **1.** Independent; merge before next web deploy. |
+| gud-vector-agent-suite | [#106](https://github.com/ckoutz/gud-vector-agent-suite/pull/106) | Mom Bot step 2: reminders and logs by text, adding events to the Family calendar, quiet hours | `main` | Clean, mergeable | 4/4 CI passed (`ruff`, `mypy`, `pytest`, `alembic`) + Devin Review passed on `cc55539` | <1h (opened Dec 5 01:29 UTC) | **2.** Independent; merge before next web deploy. |
+| gudvector-site | [#50](https://github.com/ckoutz/gudvector-site/pull/50) | Household counter calendar: Cork board view with handwritten per-person stickies (tick, then vanish) and made-up cards (step 3 preview) | `main` | Clean, mergeable | All Vercel previews + Devin Review passed on `87a5aa8` | <1h (opened Dec 5 01:17 UTC) | **3.** Independent; auto-deploys to Vercel on merge. |
 
-Both open PRs target `main` independently, so none are stacked. If the stacked branches become PRs, merge #99 → GVAS V1b → V1c → V1d → V1e, then site owner calendar views (`bf9da14`) → team calendars (`97c172b`, Vercel preview).
+None of the open PRs are stacked; all three target `main` independently and can merge in any order.
 
 ## Deploy & health
 
 | Target | Result |
 | --- | --- |
-| GVAS main | `a5ed75d` (#98), 2026-10-22 03:55 UTC. Main CI 4/4 passed (ruff, mypy, alembic, pytest). |
-| GVAS Railway production | Latest GitHub deployment `af29c7a` (#95), 2026-10-20 23:19 UTC, `success`. #96 and #98 are absent from the latest recorded deployment. |
-| GVAS Railway HTTP probes | `/health` **404** (416 ms) and fallback `/` **404** (300 ms). The app's `/healthz` returns **200** (352 ms). |
-| Larkspur demo on Railway | Latest GitHub deployment `bccabb5`, 2026-10-20 20:42 UTC, `inactive`. Current demo host health is unknown. |
-| gudvector-site main and Vercel production | Main `f82cb5d` (#46), 2026-10-22 02:43 UTC. `Production – gudvector-site` deployed the same commit at 02:44 UTC. |
-| gudvector-site.vercel.app | `/` **200** (238 ms). `/q/nonexistent-token` **200** with “couldn't find” (1511 ms), so the quote route reaches GVAS. `/portal` **200**. |
-| gudvector.com | Resolves to `216.198.79.1`. `/` **200** (276 ms), `/q/nonexistent-token` **200** with “couldn't find” (562 ms), and `www` redirects with **308**. |
-
-PR and deployment data came from GitHub deployment records. Railway and Vercel runtime commit IDs were inferred from those records.
+| GVAS main | `4bfe819` (#101), 2026-12-05 00:56 UTC. Main CI 4/4 passed (`alembic`, `mypy`, `ruff`, `pytest`). |
+| GVAS Railway production | Latest GitHub deployment `4bfe819`, 2026-12-05 00:57 UTC, `success`. Note: web service requires manual deploy after backend merges (worker auto-deploys). |
+| GVAS Railway HTTP probes | `GET /health` **404** (385 ms), fallback `GET /` **404** (350 ms), `GET /healthz` **200** `{ "status": "ok" }` (399 ms). |
+| Larkspur demo on Railway | Latest GitHub deployment `4bfe819`, 2026-12-05 00:57 UTC, `success`. |
+| gudvector-site main & Vercel production | Main `9058574` (#49), 2026-12-05 01:03 UTC. `Production – gudvector-site` deployed `9058574` at 01:05 UTC (`success`). |
+| gudvector-site.vercel.app | `/` **200** (322 ms), `/q/nonexistent-token` **200** with "couldn't find" (429 ms), `/portal` **200** (254 ms), `/display` **200** (192 ms). |
+| gudvector.com | Resolves to `216.198.79.1` (Vercel). `/` **200** (380 ms), `/q/nonexistent-token` **200** with "couldn't find" (338 ms), `www.gudvector.com` redirects **308** to `https://gudvector.com/`. |
 
 ## Integrations
 
 | Integration | Status |
 | --- | --- |
-| Calendly | Wired for lookup, availability and booking. Provider runtime is unknown from this pass. `POST /calendly/events` returned 404 at 14:05 UTC (webhook not mounted). |
-| Resend | Wired for contact forms, quote links, magic links and owner email. Delivery status is unknown. |
+| Calendly | Wired for lookup, availability and booking. `POST /calendly/events` returned **404** (393 ms; webhook not mounted). |
+| Resend | Wired for contact forms, quote links, magic links and owner email. Live delivery status unknown (read-only pass). |
 | Telnyx | Request `f77d0422-bdb9-5f33-9783-2cba342f865c` (+18775411550) is **Verified** (updated 2026-10-08 16:01 UTC). Separate campaign text status is unknown. |
-| Stripe | Sandbox (`livemode=false`). `web-production-9d848.up.railway.app/webhooks/stripe` is `enabled` with **7 events**. The demo endpoint `web-demo-5831.up.railway.app/webhooks/stripe` is also `enabled` with 7 events, but its host does not resolve in DNS (re-checked 14:05 UTC). |
-| Slack | `/slack/events` is wired on GVAS. Live Slack status is unknown; this pass made no Slack calls. |
-| OpenAI | Wired for review, free-text quotes, intake and owner texts. Runtime status is unknown. |
-| Cloudflare R2 | Wired when `GVAS_R2_*` is configured. Runtime status is unknown. |
+| Stripe | Sandbox (`livemode=false`). `web-production-9d848.up.railway.app/webhooks/stripe` is **`enabled`** with **7 events**. Demo endpoint `web-demo-5831.up.railway.app/webhooks/stripe` is also `enabled` with 7 events. |
+| Slack | `/slack/events` is wired on GVAS. Live Slack status unknown (read-only pass). |
+| OpenAI | Wired for review, free-text quotes, intake and owner texts. Runtime status unknown. |
+| Cloudflare R2 | Wired when `GVAS_R2_*` is configured. Runtime status unknown. |
 
 ## Owner to-do
 
-- [ ] **Trigger the Railway web deploy** for production and the Larkspur demo. The latest recorded production deploy is `af29c7a`. Main `a5ed75d` adds #96 (migration `0033`) and #98. Web needs a manual deploy after backend merges; the worker auto-deploys on push.
-- [ ] Merge GVAS #97 (natural yeses), then deploy web. Merging it before the deploy above lets one deploy cover all three.
-- [ ] Hold GVAS #99 (scheduling engine V1a, draft, "Do not merge yet"). Merging it runs migration `0035` on the next deploy. V1b–V1e (branches `scheduling-v1b` … `scheduling-v1e`, stacked on V1a) have no PRs yet.
-- [ ] Decide on site branches `devin/1792644805-owner-calendar-views` → `devin/1792677187-team-calendars` (Google Calendar connect, team view). They have no PRs and depend on the scheduling stack.
-- [x] GVAS #96 and #98 are merged. Site #46 and #48 are merged and live on Vercel prod `f82cb5d`.
-- [ ] Confirm whether the new Telnyx campaign text (matching the #35 consent wording) was approved or submitted. This dashboard can't check it.
-- [ ] Set `GVAS_CALENDLY_WEBHOOK_SIGNING_KEY` and register the Calendly webhook. `/calendly/events` still returns 404 (14:05 UTC).
-- [x] Namecheap: registrant WHOIS verification is done. gudvector.com resolves and returns 200.
-- [x] gudvector.com DNS points at Vercel and serves the current gudvector-site build.
-- [ ] Swap site_url/CORS/Telnyx URLs in the GVAS business config from gudvector-site.vercel.app to gudvector.com. Public checks can't confirm this.
+- [ ] **Merge open PRs:** GVAS [#97](https://github.com/ckoutz/gud-vector-agent-suite/pull/97) (natural yeses), GVAS [#106](https://github.com/ckoutz/gud-vector-agent-suite/pull/106) (Mom Bot step 2), and gudvector-site [#50](https://github.com/ckoutz/gudvector-site/pull/50) (Cork board view). All three are independent, clean, and have green CI.
+- [ ] **Trigger Railway web service deploy** after backend merges (web does not auto-deploy on push; worker does). Confirm web is running `4bfe819` (and #97/#106 once merged) with latest migrations applied.
+- [x] Scheduling engine V1a–V1e (GVAS #99, #102–#105) and household counter calendar A–C (GVAS #100–#101, site #49) are merged.
+- [x] GVAS #96 and #98 and site #46 and #48 are merged.
+- [ ] Decide on site branches `devin/1792644805-owner-calendar-views` → `devin/1792677187-team-calendars` (Google Calendar connect, team view) now that GVAS scheduling V1a–V1e is merged.
+- [ ] Confirm whether the updated Telnyx campaign text (matching site #35 consent wording) was approved or submitted.
+- [ ] Set `GVAS_CALENDLY_WEBHOOK_SIGNING_KEY` and register the Calendly webhook (`/calendly/events` still returns 404).
+- [x] Namecheap: registrant WHOIS verification is done; `gudvector.com` resolves to Vercel and returns 200.
+- [ ] Swap `site_url`/CORS/Telnyx URLs in the GVAS business config from `gudvector-site.vercel.app` to `gudvector.com` (public checks cannot confirm).
 - [x] Telnyx: toll-free verification is **Verified** (2026-10-08). Customer SMS stays consent-gated.
 - [ ] Fix intake threat-model finding **M1** before building more on the intake path.
-- [ ] Update `docs/roadmap.md`. It doesn't list the owner-texts assistant (#78–#98) or the scheduling engine (#99), and "Office manager" still reads "Not started".
-- [ ] Remove or disable the second Stripe webhook endpoint (`web-demo-5831.up.railway.app`). It is still enabled and its host still does not resolve in DNS.
+- [ ] Update `docs/roadmap.md` (last updated 2026-10-12; does not reflect owner-texts #78–#98, scheduling engine #99/#102–#105, or household counter calendar #100–#101).
+- [ ] Remove or disable the unused `web-demo-5831.up.railway.app` Stripe webhook endpoint if no longer needed.
 - [ ] Revoke temporary tokens given to Devin (Railway, Stripe test key, Calendly, Cloudflare R2, Telnyx, OpenRouter, Cursor, Vercel).
-- [ ] Stripe: switch to live keys at production cutover. Stripe Connect for multi-tenant payouts is deferred.
+- [ ] Stripe: switch to live keys at production cutover; Stripe Connect for multi-tenant payouts is deferred.
 
 ## Roadmap
 
-The [roadmap on main](https://github.com/ckoutz/gud-vector-agent-suite/blob/main/docs/roadmap.md) last changed on 2026-10-12 (`2348d85`). It predates the latest owner-text work and the scheduling PR.
+The [roadmap on main](https://github.com/ckoutz/gud-vector-agent-suite/blob/main/docs/roadmap.md) last changed on 2026-10-12 (`2348d85`).
 
-- **Done.** Text and voice field notes, evidence review, DOCX publishing and email, worker logging, R2 storage and plan custody, cost ceilings, Calendly lookup, Slack/Telnyx quotes, hosted quotes and Stripe Checkout, customer portal and recurring quotes, AI booking and per-business intake, owner notifications and dashboard, SMS consent, and reschedule/cancel with signed decision links.
-- **In progress.** The roadmap lists the September audit follow-ups here and records all four as landed (#23, #25, #26, #28).
-- **Next in order.** Business-specific DOCX letterhead templates, then the office manager over Slack/SMS with owner-confirmed writes (design review pending; intake finding M1 is a prerequisite), then retention and redaction of transcripts, media and reports.
-- **Open decisions.** Decide who supplies the DOCX templates and where the binding manifest lives. Resolve D1–D6 in the [office manager design](https://github.com/ckoutz/gud-vector-agent-suite/blob/main/docs/office_manager.md).
-- **Other follow-ups.** Stripe Connect payouts, business-key contact form API, per-business Calendly timezone, and customer-editable phone in the portal.
+- **Done:** Text and voice field notes, evidence review, DOCX publishing and email, worker logging, R2 storage and plan custody, cost ceilings, Calendly lookup, Slack/Telnyx quotes, hosted quotes and Stripe Checkout, customer portal and recurring quotes, AI booking and per-business intake, owner notifications and dashboard, SMS consent, and reschedule/cancel with signed decision links.
+- **In progress:** September 2026 audit follow-ups (all four items listed as landed: #23, #25, #26, #28).
+- **Next (ordered):** (1) Per-business letterhead DOCX templates, (2) Office manager assistant over Slack/SMS with confirmed writes (prerequisite: intake threat-model M1), (3) Retention and redaction of transcripts, media, and reports.
+- **Open decisions:** Who supplies DOCX templates and where the binding manifest lives; D1–D6 in [docs/office_manager.md](https://github.com/ckoutz/gud-vector-agent-suite/blob/main/docs/office_manager.md).
+- **Follow-ups not built:** Stripe Connect multi-tenant payouts, business-key contact form API, per-business Calendly timezone, customer-editable phone in portal.
 
-## Recent changes
+## Recent changes (last 7 days)
 
-Neither repo merged a PR in the seven days since 2026-11-20 14:05 UTC. The latest merges were GVAS #98 (2026-10-22 03:55 UTC) and gudvector-site #46 (2026-10-22 02:44 UTC).
+- **GVAS** [#101](https://github.com/ckoutz/gud-vector-agent-suite/pull/101) — Household counter calendar B: read-only display keys and display endpoint (2026-12-05 00:56 UTC)
+- **GVAS** [#100](https://github.com/ckoutz/gud-vector-agent-suite/pull/100) — Household counter calendar A: read-only copy of the family's Google calendars (2026-12-05 00:42 UTC)
+- **GVAS** [#105](https://github.com/ckoutz/gud-vector-agent-suite/pull/105) — Scheduling engine V1e: team calendars (employees as resources, assignment, per-person limits) (2026-12-05 00:40 UTC)
+- **GVAS** [#104](https://github.com/ckoutz/gud-vector-agent-suite/pull/104) — Scheduling engine V1d: owner connects Google, change notices, and add/move/cancel engine visits (2026-12-05 00:32 UTC)
+- **GVAS** [#103](https://github.com/ckoutz/gud-vector-agent-suite/pull/103) — Scheduling engine V1c: outside calendars (busy-time mirror, sealed Google tokens, push confirmed visits) (2026-12-05 00:23 UTC)
+- **GVAS** [#102](https://github.com/ckoutz/gud-vector-agent-suite/pull/102) — Scheduling engine V1b: visit confirmations, reminders and a one-visit change link (2026-12-05 00:19 UTC)
+- **GVAS** [#99](https://github.com/ckoutz/gud-vector-agent-suite/pull/99) — Scheduling engine V1a: the engine, a database no-overlap guarantee, and a per-business switch (Calendly by default) (2026-12-05 00:08 UTC)
+- **gudvector-site** [#49](https://github.com/ckoutz/gudvector-site/pull/49) — Household counter calendar C: /display iPad screen (Day, Week, Month, stacked rings, night mode) (2026-12-05 01:03 UTC)
