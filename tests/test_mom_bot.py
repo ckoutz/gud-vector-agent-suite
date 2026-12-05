@@ -48,6 +48,7 @@ from gvas.infrastructure.telnyx.delivery import (
 from gvas.infrastructure.telnyx.household_text import TelnyxHouseholdTexter
 from gvas.infrastructure.telnyx.installations import TelnyxInstallation
 from gvas.scheduling.core.records import SchedulingExternalLinkRecord
+from gvas.scheduling.core.sync import event_links_due
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.records import (
@@ -224,6 +225,16 @@ async def test_event_writer_adds_to_the_family_calendar_only(
                          end=start, time_zone="America/Los_Angeles")  # fmt: skip
         [request] = seen
         assert "family%40group.calendar.google.com/events" in str(request.url)
+        # The screen gets it next round, not after the five-minute poll.
+        async with factory() as session, session.begin():
+            link = await session.get(SchedulingExternalLinkRecord, family)
+            assert link is not None and link.sync_requested_at is not None
+            link.last_sync_at = datetime.now(UTC)
+        assert family not in await event_links_due(factory, timedelta(minutes=5))
+        await writer.add(business_id, event_id=uuid4(), title="Bath", start=start,
+                         end=start, time_zone="America/Los_Angeles")  # fmt: skip
+        assert family in await event_links_due(factory, timedelta(minutes=5))
+        seen.pop()
         with pytest.raises(HouseholdEventsUnavailableError, match="Sign the family account"):
             await writer.add(business_id, event_id=uuid4(), title="Vet", start=start, end=start,
                              time_zone="America/Los_Angeles", member_id=cam)  # fmt: skip
