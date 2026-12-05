@@ -3,6 +3,7 @@ only reads or proposes; a change happens on the household member's YES), with
 household tools: reminders and logs kept in Mom Bot, and the family
 calendar copy to read. Any channel that feeds owner messages can use it."""
 
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol
@@ -54,7 +55,10 @@ member is texting you. Today and the household's name are in the first message.
   reminder or event up with the tools to get its id and time). If a change
   still needs something the member didn't give (a day or time), ask for just
   that, in one short question.
-- Write plain sentences. Don't join words with hyphens or dashes.
+- Write plain sentences with commas and periods; no dashes.
+- For calendar questions, list each event once with its days (a multi-day
+  event as a range, like "Dec 6 through 12: Cam, Working"), and say when
+  nothing else is on.
 - A reminder is texted at its time (never between 9 PM and 7 AM; it waits for
   7 AM). "done"/"gave it" after a reminder means log it as done.
 - Chores go on a person's sticky on the counter screen; they are crossed off
@@ -98,6 +102,35 @@ def _local(text: object, zone: ZoneInfo) -> datetime:
 
 def _say(moment: datetime, zone: ZoneInfo) -> str:
     return moment.astimezone(zone).strftime("%a %b %-d, %-I:%M %p")
+
+
+def _say_span(start: date | datetime, end: date | datetime, zone: ZoneInfo) -> str:
+    """An event's days and times; an all-day ``end`` is exclusive."""
+
+    if not isinstance(start, datetime) or not isinstance(end, datetime):
+        last = end - timedelta(days=1)
+        if last <= start:
+            return f"{start:%a %b %-d}, all day"
+        return f"{start:%a %b %-d} through {last:%a %b %-d}, all day"
+    start, end = start.astimezone(zone), end.astimezone(zone)
+    if start.date() == end.date():
+        return f"{_say(start, zone)} to {end:%-I:%M %p}"
+    return f"{_say(start, zone)} to {_say(end, zone)}"
+
+
+_DASHES = (
+    (re.compile(r"(\d)\s*[\u2013\u2014]\s*(\d)"), r"\1 to \2"),
+    (re.compile(r"\s*[\u2013\u2014]\s*"), ", "),
+)
+_QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
+
+
+def plain_text(text: str) -> str:
+    """Texts in plain characters: phones show long dashes as a bare hyphen."""
+
+    for pattern, plain in _DASHES:
+        text = pattern.sub(plain, text)
+    return text.translate(_QUOTES).replace(", ,", ",")
 
 
 class MomBotReadTools:
@@ -148,14 +181,16 @@ class MomBotReadTools:
         days = max(1, min(31, int(args.get("days") or 1)))
         view = await self._calendar.view(household, start, start + timedelta(days=days))
         names = {member.id: member.name for member in view.members}
-        rows: list[dict[str, Any]] = []
-        for event in view.events:
-            when = (
-                f"{event.start.isoformat()} all day" if event.all_day else _say(event.start, zone)  # type: ignore[arg-type]
-            )
-            rows.append({"calendar_wrote": event.title, "who": names.get(event.member_id),
-                         "when": when, "kind": event.block})  # fmt: skip
-        return {"events": rows, "out_of_date": view.stale}
+        rows = [
+            {"calendar_wrote": event.title, "who": names.get(event.member_id),
+             "when": _say_span(event.start, event.end, zone), "kind": event.block}
+            for event in view.events
+        ]  # fmt: skip
+        return {
+            "events": rows,
+            "complete": "These are all the events in the range; days not covered are free.",
+            "out_of_date": view.stale,
+        }
 
 
 class _Change:
@@ -562,8 +597,10 @@ class HouseholdAwareAnswering:
             )
         if not history and conversation_ref:
             history = await self._thread(UUID(str(business_id)), text, conversation_ref)
-        return await self._mom_bot.answer(
-            business_id, text, history, conversation_ref=conversation_ref
+        return plain_text(
+            await self._mom_bot.answer(
+                business_id, text, history, conversation_ref=conversation_ref
+            )
         )
 
     async def _thread(

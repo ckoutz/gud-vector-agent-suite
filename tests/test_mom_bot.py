@@ -9,7 +9,13 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.composition.household_tools import AddEvent, HouseholdAwareAnswering, MoveReminder
+from gvas.composition.household_tools import (
+    AddEvent,
+    HouseholdAwareAnswering,
+    MoveReminder,
+    _say_span,
+    plain_text,
+)
 from gvas.composition.production import (
     ProductionConfigurationError,
     _require_separate_household_numbers,
@@ -368,3 +374,18 @@ async def test_moving_a_monthly_reminders_time_keeps_its_day(
     async with factory() as session:
         row = await session.get(HouseholdReminderRecord, rent)
         assert row is not None and row.anchor_day == 5
+
+
+def test_calendar_spans_and_plain_text() -> None:
+    assert _say_span(date(2026, 12, 6), date(2026, 12, 13), LA) == (
+        "Sun Dec 6 through Sat Dec 12, all day"
+    )
+    assert _say_span(date(2026, 12, 6), date(2026, 12, 7), LA) == "Sun Dec 6, all day"
+    start = datetime(2026, 12, 10, 9, tzinfo=LA)
+    assert _say_span(start, datetime(2026, 12, 10, 10, tzinfo=LA), LA) == (
+        "Thu Dec 10, 9:00 AM to 10:00 AM"
+    )
+    assert plain_text("Sure\u2014what day? It\u2019s Dec 6\u201312 \u201cWorking\u201d") == (
+        'Sure, what day? It\'s Dec 6 to 12 "Working"'
+    )
+    assert plain_text("about \u2014 an event") == "about, an event"
