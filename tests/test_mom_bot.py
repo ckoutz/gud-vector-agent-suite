@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.application.owner_assistant import _just_asked
 from gvas.composition.household_tools import (
+    AddChore,
     AddEvent,
     HouseholdAwareAnswering,
     MoveReminder,
@@ -48,6 +49,7 @@ from gvas.infrastructure.telnyx.household_text import TelnyxHouseholdTexter
 from gvas.infrastructure.telnyx.installations import TelnyxInstallation
 from gvas.scheduling.core.records import SchedulingExternalLinkRecord
 from gvas.scheduling.household.calendar import HouseholdCalendar
+from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.records import (
     HouseholdReminderRecord,
     HouseholdReminderSendRecord,
@@ -156,6 +158,26 @@ async def test_add_event_for_a_person_goes_on_their_calendar(
     await reminders.set_text_events(business_id, emily, on=True)
     plan = await tool.prepare(business, {**dentist, "about": "Emily"})
     assert "to Emily's calendar," in plan.summary
+
+    chores = HouseholdChores(factory, clock=clock)
+    flyer = AddEvent(events, pacific, reminders.event_calendar, todo=AddChore(reminders, chores))
+    plan = await flyer.prepare(
+        business, {**dentist, "title": "Maya's birthday party",
+                   "location": "45 Oak Street, Concord", "rsvp": "2030-12-14"}
+    )  # fmt: skip
+    assert plan.summary.endswith("2:00 PM to 3:00 PM, at 45 Oak Street, Concord?")
+    await flyer.apply(business, plan.arguments)
+    assert events.added[-1]["location"] == "45 Oak Street, Concord"
+    assert events.added[-1]["title"] == "Maya's birthday party"
+    offered = await flyer.follow_up(business, plan.arguments)
+    assert offered is not None
+    assert offered[0] == "change_add_chore"
+    assert offered[1].summary == "Also remind you to RSVP by Sat Dec 14?"
+    await AddChore(reminders, chores).apply(business, offered[1].arguments)
+    [todo] = [c for c in await chores.board(business_id, LA) if c.text.startswith("RSVP")]
+    assert (todo.text, todo.due_on) == ("RSVP for Maya's birthday party", date(2030, 12, 14))
+    plain = await flyer.prepare(business, dentist)
+    assert await flyer.follow_up(business, plain.arguments) is None
 
 
 @pytest.mark.asyncio

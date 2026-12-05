@@ -155,6 +155,8 @@ class HouseholdChoreRecord(Base):
     removed_by: Mapped[str | None] = mapped_column(String(80))
     #: When its person was told by text (or found to have no phone with a yes).
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: The day it is due (an invitation's RSVP date); None for an undated to-do.
+    due_on: Mapped[date | None] = mapped_column(Date)
 
 
 class HouseholdChoreRuleRecord(Base):

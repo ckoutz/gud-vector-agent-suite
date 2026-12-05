@@ -259,6 +259,7 @@ class HouseholdEventWriter:
         end: datetime | date,
         time_zone: str,
         member_id: UUID | None = None,
+        location: str = "",
     ) -> None:
         credentials_ref, calendar_id = await self._link(business_id, member_id)
         if isinstance(start, datetime) and isinstance(end, datetime):
@@ -269,6 +270,8 @@ class HouseholdEventWriter:
         else:
             when = {"start": {"date": start.isoformat()}, "end": {"date": end.isoformat()}}
         body = {"id": GoogleVisitWriter.google_event_id(str(event_id)), "summary": title, **when}
+        if location:
+            body["location"] = location
         try:
             token = await self._access_token(credentials_ref)
             response = await self._client.post(

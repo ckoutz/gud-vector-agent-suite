@@ -455,7 +455,9 @@ class AddChore(_Change):
     spec = OwnerAssistantTool(
         "change_add_chore",
         "Propose a chore for a person's sticky on the counter screen.",
-        {"what": {"type": "string"}, "about": _WHO},
+        {"what": {"type": "string"}, "about": _WHO,
+         "due": {"type": ["string", "null"],
+                 "description": "The day it is due (YYYY-MM-DD), or null for no date."}},
     )  # fmt: skip
 
     def __init__(self, reminders: HouseholdReminders, chores: HouseholdChores) -> None:
@@ -473,17 +475,28 @@ class AddChore(_Change):
             raise OwnerChangeRefusedError(str(error)) from error
         if member is None:
             raise OwnerChangeRefusedError("Say whose sticky it goes on (like Cam).")
+        try:
+            due = date.fromisoformat(str(args.get("due") or "")[:10])
+        except ValueError:
+            due = None
+        by = f", due {due:%a %b} {due.day}" if due else ""
         return OwnerChangePlan(
-            summary=f'Add the chore "{what}" for {args.get("about")}?',
-            arguments={"what": what, "member": str(member)},
+            summary=f'Add the chore "{what}" for {args.get("about")}{by}?',
+            arguments={
+                "what": what,
+                "member": str(member),
+                "due": due.isoformat() if due else None,
+            },
         )
 
     async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
         household, _ = await self.household(business)
         try:
+            due = arguments.get("due")
             await self._chores.add(
-                household, str(arguments["what"]), member_id=UUID(str(arguments["member"]))
-            )
+                household, str(arguments["what"]), member_id=UUID(str(arguments["member"])),
+                due_on=date.fromisoformat(str(due)) if due else None,
+            )  # fmt: skip
         except ValueError as error:
             raise OwnerChangeRefusedError(str(error)) from error
         return f'Added the chore "{arguments["what"]}".'
@@ -669,6 +682,7 @@ class HouseholdEventPort(Protocol):
         end: datetime | date,
         time_zone: str,
         member_id: UUID | None = None,
+        location: str = "",
     ) -> None:
         """Adds the event to the member's calendar (the Family calendar for
         None); the same ``event_id`` adds it once. Raises with a plain-words
@@ -692,7 +706,11 @@ class AddEvent:
          "start": {"type": "string", "description": "YYYY-MM-DDTHH:MM or YYYY-MM-DD"},
          "end": {"type": ["string", "null"], "description": "Same form as start, or null."},
          "about": {"type": ["string", "null"],
-                   "description": "Whose event it is (e.g. Cam), or null for the family."}},
+                   "description": "Whose event it is (e.g. Cam), or null for the family."},
+         "location": {"type": ["string", "null"],
+                      "description": "Street address or place, kept out of the title; or null."},
+         "rsvp": {"type": ["string", "null"],
+                  "description": "RSVP or reply-by date (YYYY-MM-DD) on an invitation, or null."}},
     )  # fmt: skip
 
     def __init__(
@@ -700,10 +718,13 @@ class AddEvent:
         events: HouseholdEventPort | None,
         zone_of: Callable[[UUID], Awaitable[ZoneInfo]],
         calendar_of: Callable[[UUID, str | None], Awaitable[tuple[UUID | None, str]]] | None = None,
+        *,
+        todo: "AddChore | None" = None,
     ) -> None:
         self._events = events
         self._zone_of = zone_of
         self._calendar_of = calendar_of
+        self._todo = todo
 
     async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
         if self._events is None:
@@ -730,11 +751,18 @@ class AddEvent:
                 )
             except ReminderError as error:
                 raise OwnerChangeRefusedError(str(error)) from error
+        location = " ".join(str(args.get("location") or "").split())[:200]
+        try:
+            rsvp = date.fromisoformat(str(args.get("rsvp") or "")[:10]).isoformat()
+        except ValueError:
+            rsvp = None
+        at = f", at {location}" if location else ""
         return OwnerChangePlan(
-            summary=f'Add "{title}" to {calendar}, {said}?',
+            summary=f'Add "{title}" to {calendar}, {said}{at}?',
             arguments={"title": title, "start": start.isoformat(), "end": end.isoformat(),
                        "event": str(uuid4()), "member": str(member) if member else None,
-                       "calendar": calendar.split(" (")[0]},
+                       "calendar": calendar.split(" (")[0], "location": location,
+                       "rsvp": rsvp, "about": args.get("about")},
         )  # fmt: skip
 
     async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
@@ -749,10 +777,34 @@ class AddEvent:
                 UUID(str(business.business_id)), event_id=UUID(str(arguments["event"])),
                 title=str(arguments["title"]), start=start, end=end, time_zone=zone.key,
                 member_id=UUID(str(member)) if member else None,
+                location=str(arguments.get("location") or ""),
             )  # fmt: skip
         except Exception as error:
             raise OwnerChangeRefusedError(str(error) or "Google didn't take it.") from error
         return f'Added "{arguments["title"]}" to {calendar}.'
+
+    async def follow_up(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, OwnerChangePlan] | None:
+        """An invitation's RSVP date: offer a to-do due that day (its own YES)."""
+
+        rsvp = arguments.get("rsvp")
+        if self._todo is None or not rsvp:
+            return None
+        day = date.fromisoformat(str(rsvp))
+        zone = await self._zone_of(UUID(str(business.business_id)))
+        if day < datetime.now(zone).date():
+            return None
+        about = arguments.get("about")
+        plan = await self._todo.prepare(
+            business,
+            {"what": f'RSVP for {arguments["title"]}', "due": day.isoformat(),
+             "about": about if isinstance(about, str) and about.strip() else "Family"},
+        )  # fmt: skip
+        return self._todo.spec.name, OwnerChangePlan(
+            summary=f"Also remind you to RSVP by {day:%a %b} {day.day}?",
+            arguments=plan.arguments,
+        )
 
 
 def _span(start: object, end: object, zone: ZoneInfo) -> tuple[datetime | date, datetime | date]:
@@ -879,7 +931,9 @@ def mom_bot_change_tools(
         LogDone(reminders),
         CancelReminder(reminders),
         MoveReminder(reminders),
-        AddEvent(events, reminders.zone, reminders.event_calendar),
+        AddEvent(
+            events, reminders.zone, reminders.event_calendar, todo=AddChore(reminders, chores)
+        ),
         *(
             tool(reminders, pictures)
             for tool in (TakeDownCard, PinCard, UnpinCard, PutCardBack)

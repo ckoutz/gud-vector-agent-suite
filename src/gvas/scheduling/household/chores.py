@@ -5,7 +5,7 @@ stays (shown crossed off) until the next local midnight, then leaves."""
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -34,6 +34,7 @@ class Chore:
     done_at: datetime | None
     #: Added on the counter screen (so the screen may also delete it).
     added_here: bool = False
+    due_on: date | None = None
 
 
 class HouseholdChores:
@@ -47,7 +48,13 @@ class HouseholdChores:
         self._clock = clock
 
     async def add(
-        self, business_id: UUID, text: str, *, member_id: UUID, added_by: str | None = None
+        self,
+        business_id: UUID,
+        text: str,
+        *,
+        member_id: UUID,
+        added_by: str | None = None,
+        due_on: date | None = None,
     ) -> UUID:
         text = " ".join(text.split())
         if not text or len(text) > 120:
@@ -68,6 +75,7 @@ class HouseholdChores:
                 HouseholdChoreRecord(
                     id=chore_id, business_id=business_id, member_id=member_id, text=text,
                     created_at=self._clock(), added_by=added_by[:80] if added_by else None,
+                    due_on=due_on,
                 )
             )  # fmt: skip
         return chore_id
@@ -202,4 +210,4 @@ class HouseholdChores:
 
 
 def _chore(row: HouseholdChoreRecord) -> Chore:
-    return Chore(row.id, row.member_id, row.text, row.done_at, row.added_by is not None)
+    return Chore(row.id, row.member_id, row.text, row.done_at, row.added_by is not None, row.due_on)

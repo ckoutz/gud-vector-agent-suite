@@ -53,6 +53,7 @@ class PictureEvent:
     start: time | None = None
     end: time | None = None
     place: str = ""
+    rsvp: date | None = None
 
 
 @dataclass(frozen=True)
@@ -152,8 +153,9 @@ def event_request(title: str, event: PictureEvent, who: str) -> str:
             when += f" to {_say_time(event.end)}"
     else:
         when += ", all day"
-    place = f" at {event.place}" if event.place else ""
-    return f"Add {title} {when}{place} for {who or 'family'}"
+    place = f", location {event.place}" if event.place else ""
+    rsvp = f", RSVP by {event.rsvp.isoformat()}" if event.rsvp else ""
+    return f'Add "{title}" {when}{place}{rsvp}, for {who or "family"}'
 
 
 class HouseholdPictures:
