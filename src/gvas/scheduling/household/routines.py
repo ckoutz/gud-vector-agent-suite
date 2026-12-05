@@ -307,14 +307,18 @@ def calendar_working_days(calendar: HouseholdCalendar) -> WorkingDays:
         business_id: UUID, start: date, end: date
     ) -> tuple[dict[date, set[UUID]], bool]:
         view = await calendar.view(business_id, start, end)
+        groups = {m.id for m in view.members if m.is_group}
+        people = {m.id for m in view.members if not m.is_group}
         out: dict[date, set[UUID]] = {}
         for event in view.events:
             if not event.away or not isinstance(event.start, date):
                 continue
+            # Away on the Family calendar is everyone away.
+            whose = people if event.member_id in groups else {event.member_id}
             day = max(event.start, start)
             last = min(event.end, end) if isinstance(event.end, date) else end
             while day < last:
-                out.setdefault(day, set()).add(event.member_id)
+                out.setdefault(day, set()).update(whose)
                 day += timedelta(days=1)
         return out, view.stale
 
