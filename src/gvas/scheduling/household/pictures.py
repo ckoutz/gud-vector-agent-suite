@@ -207,19 +207,25 @@ class HouseholdPictures:
         names = await self._reminders.names(business_id)
         pinned: list[str] = []
         requests: list[str] = []
+        failed = 0
         for picture_id in ids:
             async with self._sessions() as session:
                 row = await session.get(HouseholdPictureRecord, picture_id)
             if row is None or row.business_id != business_id or row.state != "new":
                 continue
-            original = await self._store.get(business_id, picture_id, "original")
-            reading = await self._reader.read(
-                original,
-                row.media_type,
-                caption=caption,
-                people=sorted(names.values()),
-                today=today,
-            )
+            try:
+                original = await self._store.get(business_id, picture_id, "original")
+                reading = await self._reader.read(
+                    original,
+                    row.media_type,
+                    caption=caption,
+                    people=sorted(names.values()),
+                    today=today,
+                )
+            except PictureError:
+                failed += 1
+                await self._discard(picture_id)
+                continue
             kind = reading.kind if reading.kind in KINDS else "photo"
             member: UUID | None = None
             if reading.about:
@@ -229,7 +235,12 @@ class HouseholdPictures:
                     member = None
             cleaned: CleanedPicture | None = None
             if not (kind in ("mail", "doc") and reading.unsure):
-                cleaned = self._cleaner.clean(original, reading.cover)
+                try:
+                    cleaned = self._cleaner.clean(original, reading.cover)
+                except PictureError:
+                    failed += 1
+                    await self._discard(picture_id)
+                    continue
                 await self._store.put(business_id, picture_id, "small", cleaned.small, "image/jpeg")
                 await self._store.put(business_id, picture_id, "large", cleaned.large, "image/jpeg")
             title = " ".join(reading.title.split())[:120]
@@ -259,7 +270,18 @@ class HouseholdPictures:
         if not pinned:
             return Processed("I couldn't use that picture.")
         reply = "Pinned " + ", ".join(pinned) + " on the board."
+        if failed:
+            reply += f" I couldn't open {'one picture' if failed == 1 else f'{failed} pictures'}."
         return Processed(reply, requests[0] if requests else None)
+
+    async def _discard(self, picture_id: UUID) -> None:
+        """An unusable picture is removed like a deleted card (sweep purges it)."""
+
+        async with self._sessions() as session, session.begin():
+            fresh = await session.get(HouseholdPictureRecord, picture_id)
+            if fresh is not None and fresh.deleted_at is None:
+                fresh.deleted_at = self._clock() - UNDO_FOR
+                fresh.deleted_by = "unreadable"
 
     async def _make_room(self, business_id: UUID) -> None:
         now = self._clock()
