@@ -40,6 +40,10 @@ from gvas.infrastructure.telnyx.household_text import TelnyxHouseholdTexter
 from gvas.infrastructure.telnyx.installations import TelnyxInstallation
 from gvas.scheduling.core.records import SchedulingExternalLinkRecord
 from gvas.scheduling.household.calendar import HouseholdCalendar
+from gvas.scheduling.household.records import (
+    HouseholdReminderRecord,
+    HouseholdReminderSendRecord,
+)
 from gvas.scheduling.household.reminders import HouseholdReminders
 from scheduling_fixtures import Clock, seed_business
 
@@ -291,6 +295,12 @@ async def test_mom_bot_sees_the_last_few_texts_of_its_thread(
                                             inbound_message_id=inbound, parts=text(reply),
                                             status="delivered",
                                             correlation_id=f"r{n}"))  # fmt: skip
+    reminders = HouseholdReminders(factory, clock=clock)
+    trash = await reminders.add(household, title="trash", repeat="weekly", zone=LA,
+                                due_at=now + timedelta(days=1))  # fmt: skip
+    async with factory() as session, session.begin():
+        session.add(HouseholdReminderSendRecord(reminder_id=trash, due_at=now,
+                                                claimed_at=now - timedelta(minutes=2)))  # fmt: skip
     mom_bot, gus = Recorder(), Recorder()
     router = HouseholdAwareAnswering(gus, mom_bot, factory, clock=clock)
     ref = str(ConversationRef(business_id=BusinessId(household), external_conversation_id=CAM))
@@ -300,6 +310,7 @@ async def test_mom_bot_sees_the_last_few_texts_of_its_thread(
         ("assistant", 'Remind you "trash"?'),
         ("user", "Yes"),
         ("assistant", 'Done: I\'ll remind you "trash".'),
+        ("assistant", "Reminder: trash"),
     )
     await router.answer(BusinessId(household), "When?", conversation_ref="unknown")
     assert mom_bot.history == ()
@@ -329,3 +340,30 @@ async def test_move_reminder_proposes_then_moves_it(
     await reminders.cancel(household, reminder)
     with pytest.raises(OwnerChangeRefusedError, match="already stopped"):
         await tool.apply(business, plan.arguments)
+
+
+@pytest.mark.asyncio
+async def test_moving_a_monthly_reminders_time_keeps_its_day(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, Clock()
+    household = await seed_business(factory, "household")
+    await HouseholdCalendar(factory, clock=clock).add_member(
+        household, name="Cam", time_zone="America/Los_Angeles"
+    )
+    reminders = HouseholdReminders(factory, clock=clock)
+    rent = await reminders.add(household, title="rent", repeat="monthly", zone=LA,
+                               due_at=datetime(2027, 1, 31, 9, tzinfo=LA))  # fmt: skip
+    async with factory() as session, session.begin():
+        row = await session.get(HouseholdReminderRecord, rent)
+        assert row is not None
+        row.due_at = datetime(2027, 2, 28, 9, tzinfo=LA)
+    assert await reminders.move(household, rent, due_at=datetime(2027, 2, 28, 19, tzinfo=LA),
+                                zone=LA)  # fmt: skip
+    async with factory() as session:
+        row = await session.get(HouseholdReminderRecord, rent)
+        assert row is not None and row.anchor_day == 31
+    await reminders.move(household, rent, due_at=datetime(2027, 3, 5, 19, tzinfo=LA), zone=LA)
+    async with factory() as session:
+        row = await session.get(HouseholdReminderRecord, rent)
+        assert row is not None and row.anchor_day == 5

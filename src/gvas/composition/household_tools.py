@@ -26,6 +26,7 @@ from gvas.domain.repositories import BusinessRecord
 from gvas.infrastructure.models import Conversation, InboundMessage, OutboundMessage
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
+from gvas.scheduling.household.records import HouseholdReminderRecord, HouseholdReminderSendRecord
 from gvas.scheduling.household.reminders import (
     REPEATS,
     HouseholdReminders,
@@ -590,13 +591,14 @@ class HouseholdAwareAnswering:
             )
             if conversation is None:
                 return ()
+            since = self._clock() - THREAD_WINDOW
             inbound = list(
                 await session.scalars(
                     select(InboundMessage)
                     .where(
                         InboundMessage.business_id == business_id,
                         InboundMessage.conversation_id == conversation.id,
-                        InboundMessage.received_at >= self._clock() - THREAD_WINDOW,
+                        InboundMessage.received_at >= since,
                     )
                     .order_by(InboundMessage.received_at.desc())
                     .limit(THREAD_TEXTS)
@@ -615,11 +617,32 @@ class HouseholdAwareAnswering:
                 for row in rows:
                     if row.inbound_message_id is not None:
                         replies.setdefault(row.inbound_message_id, []).append(_text(row.parts))
-        thread: list[tuple[str, str]] = []
-        for message in reversed(inbound):
-            thread.append(("user", _text(message.parts)))
-            thread.extend(("assistant", reply) for reply in replies.get(message.id, ()) if reply)
-        return tuple((role, said) for role, said in thread if said)[-THREAD_TEXTS:]
+            # Reminder texts go out apart from the thread; "done" or "cancel that"
+            # often answers one.
+            sent = await session.execute(
+                select(HouseholdReminderSendRecord.claimed_at, HouseholdReminderRecord.title)
+                .join(
+                    HouseholdReminderRecord,
+                    HouseholdReminderRecord.id == HouseholdReminderSendRecord.reminder_id,
+                )
+                .where(
+                    HouseholdReminderRecord.business_id == business_id,
+                    HouseholdReminderSendRecord.claimed_at >= since,
+                )
+                .order_by(HouseholdReminderSendRecord.claimed_at.desc())
+                .limit(THREAD_TEXTS)
+            )
+            said: list[tuple[datetime, int, str, str]] = [
+                (row.claimed_at, 0, "assistant", f"Reminder: {row.title}") for row in sent
+            ]
+        for message in inbound:
+            said.append((message.received_at, 1, "user", _text(message.parts)))
+            said.extend(
+                (message.received_at, 2, "assistant", reply)
+                for reply in replies.get(message.id, ())
+            )
+        said.sort(key=lambda entry: entry[:2])
+        return tuple((role, words) for _, _, role, words in said if words)[-THREAD_TEXTS:]
 
 
 def _text(parts: list[JsonValue]) -> str:
