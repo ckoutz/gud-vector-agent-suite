@@ -34,6 +34,10 @@ class HouseholdMemberRecord(Base):
     text_events: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )
+    #: Whether chores and to-dos may go to this member (off for a pet).
+    does_chores: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
 
 
 class HouseholdDisplayLinkRecord(Base):

@@ -61,16 +61,16 @@ class HouseholdChores:
             raise ValueError("A chore needs a short description (up to 120 characters).")
         chore_id = uuid4()
         async with self._sessions() as session, session.begin():
-            if (
-                await session.scalar(
-                    select(HouseholdMemberRecord.resource_id).where(
-                        HouseholdMemberRecord.resource_id == member_id,
-                        HouseholdMemberRecord.business_id == business_id,
-                    )
+            takes = await session.scalar(
+                select(HouseholdMemberRecord.does_chores).where(
+                    HouseholdMemberRecord.resource_id == member_id,
+                    HouseholdMemberRecord.business_id == business_id,
                 )
-                is None
-            ):
+            )
+            if takes is None:
                 raise ValueError("That person isn't in this household.")
+            if not takes:
+                raise ValueError("To-dos go to a person or Family, not a pet.")
             session.add(
                 HouseholdChoreRecord(
                     id=chore_id, business_id=business_id, member_id=member_id, text=text,

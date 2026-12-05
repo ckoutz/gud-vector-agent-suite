@@ -36,6 +36,8 @@ class MemberOut(BaseModel):
     is_group: bool
     # False while the person's own calendar can't take new events yet.
     own_calendar: bool = True
+    # False for a pet: no chores or to-dos go to them.
+    does_chores: bool = True
 
 
 class EventOut(BaseModel):
@@ -280,6 +282,7 @@ def create_household_display_router(
                     color=m.color,
                     is_group=m.is_group,
                     own_calendar=m.own_calendar,
+                    does_chores=m.does_chores,
                 )
                 for m in view.members
             ],

@@ -456,6 +456,18 @@ class HouseholdReminders:
                 raise ReminderError("That person isn't in this household.")
             row.text_events = on
 
+    async def set_does_chores(self, business_id: UUID, member_id: UUID, *, on: bool) -> None:
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdMemberRecord, member_id, with_for_update=True)
+            if row is None or row.business_id != business_id:
+                raise ReminderError("That person isn't in this household.")
+            row.does_chores = on
+
+    async def does_chores(self, business_id: UUID, member_id: UUID) -> bool:
+        async with self._sessions() as session:
+            row = await session.get(HouseholdMemberRecord, member_id)
+            return row is not None and row.business_id == business_id and row.does_chores
+
     async def recipients(self, business_id: UUID) -> list[Recipient]:
         async with self._sessions() as session:
             names = await self._names(session, business_id)

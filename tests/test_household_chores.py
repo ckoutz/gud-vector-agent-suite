@@ -146,3 +146,45 @@ async def test_screen_adds_and_deletes_only_its_own_todos_and_texts_once_an_hour
     assert await chores.send_notices(texter) == 0
     assert all(phone == "+19255550100" for phone, _ in texter.sent)
     assert other_id != business_id
+
+
+@pytest.mark.asyncio
+async def test_a_pet_gets_no_todos_and_family_does(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from types import SimpleNamespace
+    from typing import Any
+
+    from gvas.composition.household_tools import AddChore, AddChoreRule
+    from gvas.domain.owner_assistant import OwnerChangeRefusedError
+    from gvas.scheduling.household.reminders import HouseholdReminders
+    from gvas.scheduling.household.routines import HouseholdChoreRules
+
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 1, 17, tzinfo=LA))
+    business_id, ids = await _household(factory, clock)
+    family = await HouseholdCalendar(factory, clock=clock).add_member(
+        business_id, name="Family", time_zone="America/Los_Angeles", is_group=True
+    )
+    reminders = HouseholdReminders(factory, clock=clock)
+    await reminders.set_does_chores(business_id, ids["Murphy"], on=False)
+    chores = HouseholdChores(factory, clock=clock)
+    with pytest.raises(ValueError, match="not a pet"):
+        await chores.add(business_id, "Treat", member_id=ids["Murphy"])
+    await chores.add(business_id, "RSVP to Dana", member_id=family)
+    [view] = [m for m in (await HouseholdCalendar(factory, clock=clock).members(business_id))
+              if m.name == "Murphy"]  # fmt: skip
+    assert not view.does_chores
+
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    tool = AddChore(reminders, chores)
+    with pytest.raises(OwnerChangeRefusedError, match="Murphy can't have to-dos"):
+        await tool.prepare(business, {"what": "Feed Murphy", "about": "Murphy"})
+    plan = await tool.prepare(business, {"what": "Feed Murphy", "about": "Family"})
+    assert plan.arguments["member"] == str(family)
+    rules = AddChoreRule(reminders, HouseholdChoreRules(factory, clock=clock))
+    with pytest.raises(OwnerChangeRefusedError, match="Murphy can't have chores"):
+        await rules.prepare(
+            business, {"what": "Walk", "days": ["Monday"], "kind": "turns",
+                       "people": ["Cam", "Murphy"]},
+        )  # fmt: skip
