@@ -65,6 +65,7 @@ from gvas.composition.field_note_workflow import FieldNoteWorkflowHandler
 from gvas.composition.household_tools import (
     MOM_BOT_PROMPT,
     HouseholdAwareAnswering,
+    HouseholdEventPort,
     MomBotReadTools,
     mom_bot_change_tools,
 )
@@ -178,6 +179,8 @@ class ApplicationPorts:
     # Who hears when owner texts fail on a setup problem; absent means logs only.
     owner_assistant_alerts: OwnerAssistantAlertPort | None = None
     owner_change_tools: tuple[OwnerChangeTool, ...] = ()
+    # Mom Bot adds texted-in events to the household's Family Google calendar.
+    household_events: HouseholdEventPort | None = None
     availability: AvailabilityPort | None = None
     customer_email: CustomerQuoteDeliveryPort | None = None
     # The ledger the metered adapters write to; the ceiling guard reads the same
@@ -391,7 +394,7 @@ def build_application(
             MomBotReadTools(sessions, now=now),
             ceilings=ceiling_guard,
             alerts=ports.owner_assistant_alerts,
-            changes=mom_bot_change_tools(sessions, now=now),
+            changes=mom_bot_change_tools(sessions, events=ports.household_events, now=now),
             read_tools=MOM_BOT_READ_TOOLS,
             system_prompt=MOM_BOT_PROMPT,
             now=now,

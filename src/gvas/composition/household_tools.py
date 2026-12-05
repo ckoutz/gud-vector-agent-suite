@@ -5,8 +5,8 @@ calendar copy to read. Any channel that feeds owner messages can use it."""
 
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
-from uuid import UUID
+from typing import Any, Protocol
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -276,13 +276,112 @@ class CancelReminder(_Change):
         return f'Stopped the reminder "{arguments["what"]}".'
 
 
+class HouseholdEventPort(Protocol):
+    async def add(
+        self,
+        business_id: UUID,
+        *,
+        event_id: UUID,
+        title: str,
+        start: datetime | date,
+        end: datetime | date,
+        time_zone: str,
+    ) -> None:
+        """Adds the event to the household's Family calendar; the same
+        ``event_id`` adds it once. Raises with a plain-words reason."""
+        ...
+
+
+class AddEvent:
+    """Adds a texted-in event to the Family Google calendar, so it shows on
+    everyone's phone and, after the next copy, on the counter screen."""
+
+    sensitive = False
+    spec = OwnerAssistantTool(
+        "change_add_event",
+        "Propose adding an event to the Family Google calendar. Give `start` as a local "
+        "date and time, or a date alone for an all-day event; `end` the same way, or "
+        "null for an hour (or one day).",
+        {"title": {"type": "string"},
+         "start": {"type": "string", "description": "YYYY-MM-DDTHH:MM or YYYY-MM-DD"},
+         "end": {"type": ["string", "null"], "description": "Same form as start, or null."}},
+    )  # fmt: skip
+
+    def __init__(self, events: HouseholdEventPort | None) -> None:
+        self._events = events
+
+    async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
+        if self._events is None:
+            raise OwnerChangeRefusedError("Adding events to Google isn't set up yet.")
+        zone = ZoneInfo(str(business_zone(business)))
+        title = " ".join(str(args.get("title") or "").split())
+        if not title or len(title) > 120:
+            raise OwnerChangeRefusedError("Say what the event is, in under 120 characters.")
+        start, end = _span(args.get("start"), args.get("end"), zone)
+        if isinstance(start, datetime):
+            said = f"{_say(start, zone)} to {end.strftime('%-I:%M %p')}"
+        else:
+            last = end - timedelta(days=1)
+            said = (
+                start.strftime("%a %b %-d")
+                + ("" if last == start else last.strftime(" to %a %b %-d"))
+                + ", all day"
+            )
+        return OwnerChangePlan(
+            summary=f'Add "{title}" to the Family calendar, {said}?',
+            arguments={"title": title, "start": start.isoformat(), "end": end.isoformat(),
+                       "event": str(uuid4())},
+        )  # fmt: skip
+
+    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+        if self._events is None:
+            raise OwnerChangeRefusedError("Adding events to Google isn't set up yet.")
+        zone = str(business_zone(business))
+        start, end = _span(arguments["start"], arguments["end"], ZoneInfo(zone))
+        try:
+            await self._events.add(
+                UUID(str(business.business_id)), event_id=UUID(str(arguments["event"])),
+                title=str(arguments["title"]), start=start, end=end, time_zone=zone,
+            )  # fmt: skip
+        except Exception as error:
+            raise OwnerChangeRefusedError(str(error) or "Google didn't take it.") from error
+        return f'Added "{arguments["title"]}" to the Family calendar.'
+
+
+def _span(start: object, end: object, zone: ZoneInfo) -> tuple[datetime | date, datetime | date]:
+    """(start, end) as zone-aware datetimes, or as dates for all day (end exclusive)."""
+
+    text = str(start or "").strip()
+    if len(text) == 10:
+        try:
+            first = date.fromisoformat(text)
+            last = date.fromisoformat(str(end)) if end else first
+        except ValueError as error:
+            raise OwnerChangeRefusedError("Say the day, like Dec 5.") from error
+        stop = last if last > first else last + timedelta(days=1)
+        if stop <= first or (stop - first).days > 60:
+            raise OwnerChangeRefusedError("That event's days don't add up.")
+        return first, stop
+    begins = _local(text, zone)
+    ends = _local(end, zone) if end else begins + timedelta(hours=1)
+    if not begins < ends <= begins + timedelta(days=14):
+        raise OwnerChangeRefusedError("The event has to end after it starts.")
+    return begins, ends
+
+
 def mom_bot_change_tools(
     sessions: async_sessionmaker[AsyncSession],
     *,
+    events: HouseholdEventPort | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> tuple[OwnerChangeTool, ...]:
     reminders = HouseholdReminders(sessions, clock=now)
-    return (AddReminder(reminders), LogDone(reminders), CancelReminder(reminders))
+    return (
+        AddReminder(reminders),
+        LogDone(reminders),
+        CancelReminder(reminders),
+        AddEvent(events),
+    )
 
 
 class HouseholdAwareAnswering:

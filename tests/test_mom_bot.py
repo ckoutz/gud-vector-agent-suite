@@ -1,0 +1,224 @@
+import json
+from datetime import UTC, date, datetime
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
+
+import httpx
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from gvas.composition.household_tools import AddEvent, HouseholdAwareAnswering
+from gvas.composition.production import (
+    ProductionConfigurationError,
+    _require_separate_household_numbers,
+)
+from gvas.domain.identifiers import BusinessId
+from gvas.domain.owner_assistant import OwnerChangeRefusedError
+from gvas.infrastructure.household_google import (
+    ADD_EVENTS_SCOPE,
+    HOUSEHOLD_SCOPES,
+    HouseholdEventsUnavailableError,
+    HouseholdEventWriter,
+)
+from gvas.infrastructure.telnyx.config import TelnyxSettings
+from gvas.infrastructure.telnyx.delivery import (
+    InMemoryTelnyxDeliveryLedger,
+    TelnyxRoutingError,
+    TelnyxSendRequest,
+    TelnyxSendResult,
+)
+from gvas.infrastructure.telnyx.household_text import TelnyxHouseholdTexter
+from gvas.infrastructure.telnyx.installations import TelnyxInstallation
+from gvas.scheduling.core.records import SchedulingExternalLinkRecord
+from gvas.scheduling.household.calendar import HouseholdCalendar
+from scheduling_fixtures import Clock, seed_business
+
+LA = ZoneInfo("America/Los_Angeles")
+CAM = "+19255550100"
+GUS_NUMBER, MOM_NUMBER = "+19255946915", "+18775411550"
+
+
+class FakeEvents:
+    def __init__(self) -> None:
+        self.added: list[dict[str, Any]] = []
+
+    async def add(self, business_id: UUID, **event: Any) -> None:
+        self.added.append({"business_id": business_id, **event})
+
+
+def _household() -> Any:
+    return SimpleNamespace(business_id=uuid4(), timezone="America/Los_Angeles")
+
+
+@pytest.mark.asyncio
+async def test_add_event_proposes_then_adds_once_confirmed() -> None:
+    events, business = FakeEvents(), _household()
+    tool = AddEvent(events)
+    plan = await tool.prepare(
+        business, {"title": "Vet for Murphy", "start": "2026-12-05T15:00", "end": None}
+    )
+    assert (
+        plan.summary
+        == 'Add "Vet for Murphy" to the Family calendar, Sat Dec 5, 3:00 PM to 4:00 PM?'
+    )
+    assert events.added == []
+    assert (
+        await tool.apply(business, plan.arguments)
+        == 'Added "Vet for Murphy" to the Family calendar.'
+    )
+    [added] = events.added
+    assert added["start"] == datetime(2026, 12, 5, 15, tzinfo=LA)
+    assert added["end"] == datetime(2026, 12, 5, 16, tzinfo=LA)
+    assert added["event_id"] == UUID(str(plan.arguments["event"]))
+
+    trip = await tool.prepare(
+        business, {"title": "Vacation: Tahoe", "start": "2026-12-26", "end": "2026-12-28"}
+    )
+    assert trip.summary.endswith("Sat Dec 26 to Sun Dec 27, all day?")
+    await tool.apply(business, trip.arguments)
+    assert (events.added[1]["start"], events.added[1]["end"]) == (
+        date(2026, 12, 26), date(2026, 12, 28),
+    )  # fmt: skip
+
+    for bad in ({"title": "", "start": "2026-12-05T15:00"},
+                {"title": "x", "start": "2026-12-05T15:00", "end": "2026-12-05T14:00"},
+                {"title": "x", "start": "soon"}):  # fmt: skip
+        with pytest.raises(OwnerChangeRefusedError):
+            await tool.prepare(business, bad)
+    with pytest.raises(OwnerChangeRefusedError, match="isn't set up"):
+        await AddEvent(None).prepare(business, {"title": "x", "start": "2026-12-05"})
+
+
+@pytest.mark.asyncio
+async def test_event_writer_adds_to_the_family_calendar_only(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, Clock()
+    business_id = await seed_business(factory, "household")
+    calendar = HouseholdCalendar(factory, clock=clock)
+    await calendar.add_member(business_id, name="Cam", time_zone="America/Los_Angeles")
+    family = await calendar.add_member(
+        business_id, name="Family", time_zone="America/Los_Angeles", is_group=True
+    )
+    seen: list[httpx.Request] = []
+    status = {"code": 200}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(status["code"], json={})
+
+    async def token(ref: str) -> str:
+        return "access"
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        writer = HouseholdEventWriter(client, factory, token)
+        event_id = uuid4()
+        start = datetime(2026, 12, 5, 15, tzinfo=LA)
+        with pytest.raises(HouseholdEventsUnavailableError, match="Sign the family account"):
+            await writer.add(business_id, event_id=event_id, title="Vet", start=start,
+                             end=start, time_zone="America/Los_Angeles")  # fmt: skip
+        async with factory() as session, session.begin():
+            session.add(
+                SchedulingExternalLinkRecord(
+                    id=family, business_id=business_id, resource_id=family, provider="google",
+                    read_busy=False, write_events=False, read_events=True,
+                    read_calendar_id="family@group.calendar.google.com",
+                    credentials_ref=str(family), status="active", created_at=clock(),
+                )
+            )  # fmt: skip
+        await writer.add(business_id, event_id=event_id, title="Vet", start=start,
+                         end=start, time_zone="America/Los_Angeles")  # fmt: skip
+        [request] = seen
+        assert "family%40group.calendar.google.com/events" in str(request.url)
+        body = json.loads(request.content)
+        assert body["summary"] == "Vet" and body["id"] == "gv" + event_id.hex
+        assert body["start"] == {"dateTime": start.isoformat(), "timeZone": "America/Los_Angeles"}
+        status["code"] = 409  # the same add, retried
+        await writer.add(business_id, event_id=event_id, title="Vet", start=start,
+                         end=start, time_zone="America/Los_Angeles")  # fmt: skip
+        status["code"] = 403
+        with pytest.raises(HouseholdEventsUnavailableError, match="allow adding events"):
+            await writer.add(business_id, event_id=uuid4(), title="Vet", start=start,
+                             end=start, time_zone="America/Los_Angeles")  # fmt: skip
+
+
+def test_connect_asks_for_adding_events_but_needs_only_reading() -> None:
+    assert ADD_EVENTS_SCOPE not in HOUSEHOLD_SCOPES
+    assert ADD_EVENTS_SCOPE.endswith("calendar.events.owned")
+
+
+class Sender:
+    def __init__(self) -> None:
+        self.sent: list[TelnyxSendRequest] = []
+
+    async def send_message(self, request: TelnyxSendRequest) -> TelnyxSendResult:
+        self.sent.append(request)
+        return TelnyxSendResult(message_id=f"m{len(self.sent)}")
+
+
+@pytest.mark.asyncio
+async def test_reminder_texts_go_only_to_phones_allowed_on_the_household_number() -> None:
+    household = uuid4()
+    sender = Sender()
+    texter = TelnyxHouseholdTexter(
+        sender,
+        (
+            TelnyxInstallation(
+                business_id=BusinessId(household),
+                telnyx_number=MOM_NUMBER,
+                owner_numbers=frozenset({CAM}),
+            ),
+        ),  # fmt: skip
+        InMemoryTelnyxDeliveryLedger(),
+    )
+    await texter.send(household, CAM, "Reminder: trash", key="k1")
+    await texter.send(household, CAM, "Reminder: trash", key="k1")
+    [sent] = sender.sent
+    assert (sent.from_number, sent.to_number) == (MOM_NUMBER, CAM)
+    with pytest.raises(TelnyxRoutingError):
+        await texter.send(household, "+14155550123", "Reminder: trash", key="k2")
+    with pytest.raises(TelnyxRoutingError):
+        await texter.send(uuid4(), CAM, "Reminder: trash", key="k3")
+
+
+def test_household_numbers_must_stay_apart_from_the_business_numbers() -> None:
+    gus, home = uuid4(), uuid4()
+
+    def settings(household: str = "") -> TelnyxSettings:
+        return TelnyxSettings(
+            public_key="k", api_key="a", installations=f"{CAM}={gus}:{GUS_NUMBER}",
+            household_installations=household,
+        )  # fmt: skip
+
+    _require_separate_household_numbers(settings())
+    _require_separate_household_numbers(settings(f"{CAM}={home}:{MOM_NUMBER}"))
+    for clash in (f"{CAM}={home}:{GUS_NUMBER}", f"{CAM}={gus}:{MOM_NUMBER}", "nonsense"):
+        with pytest.raises(ProductionConfigurationError):
+            _require_separate_household_numbers(settings(clash))
+
+
+class Says:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    async def answer(self, business_id: Any, text: str, history: Any = (), *,
+                     conversation_ref: str = "") -> str:  # fmt: skip
+        return self.name
+
+
+@pytest.mark.asyncio
+async def test_households_get_mom_bot_and_businesses_keep_gus(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    business = await seed_business(factory, "plumber")
+    household = await seed_business(factory, "household")
+    await HouseholdCalendar(factory, clock=Clock()).add_member(
+        household, name="Cam", time_zone="America/Los_Angeles"
+    )
+    router = HouseholdAwareAnswering(Says("gus"), Says("mom bot"), factory)
+    assert await router.answer(BusinessId(business), "hi") == "gus"
+    assert await router.answer(BusinessId(household), "hi") == "mom bot"
+    assert UTC

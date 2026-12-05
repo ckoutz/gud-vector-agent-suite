@@ -538,6 +538,7 @@ Set on both services unless noted. Values below are placeholders; see
 | `GVAS_TELNYX_PUBLIC_KEY` | Optional set; base64 Ed25519 public key for webhook verification |
 | `GVAS_TELNYX_API_KEY` | Optional set; sent only as a bearer header to the Messaging API |
 | `GVAS_TELNYX_INSTALLATIONS` | Optional set; `owner_e164=business_uuid:telnyx_e164` |
+| `GVAS_TELNYX_HOUSEHOLD_INSTALLATIONS` | Optional; same format, for Mom Bot's own household number(s). Must not reuse a business number or business; reminders text only the phones listed here |
 | `GVAS_TELNYX_MESSAGING_PROFILE_ID` | Optional; added to outbound sends when set |
 | `GVAS_TELNYX_WEBHOOK_PATH` | Default `/telnyx/messaging` |
 | `GVAS_TELNYX_REQUEST_MAX_AGE_SECONDS` | Default 300 |

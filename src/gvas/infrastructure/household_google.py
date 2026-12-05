@@ -3,10 +3,10 @@ once (read-only), and each member's calendar is found by name and copied
 for the counter display. Google sends the browser straight back to the
 backend; the signed, expiring state is what proves which household it is."""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
-from urllib.parse import urlencode
+from datetime import UTC, date, datetime
+from urllib.parse import quote, urlencode
 from uuid import UUID, uuid4
 
 import httpx
@@ -16,16 +16,24 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from gvas.config import GoogleCalendarSettings
 from gvas.domain.owner import CalendarConnectError
 from gvas.infrastructure.calendar_credentials import CalendarTokenCipher, StoredRefreshTokens
-from gvas.infrastructure.google_calendar import TOKEN_URL, GoogleEventsCalendar
+from gvas.infrastructure.google_calendar import (
+    EVENTS_URL,
+    TOKEN_URL,
+    GoogleEventsCalendar,
+    GoogleVisitWriter,
+)
 from gvas.infrastructure.google_connect import AUTH_URL, OAuthState
 from gvas.scheduling.core.records import SchedulingExternalLinkRecord
-from gvas.scheduling.core.sync import ACTIVE
+from gvas.scheduling.core.sync import ACTIVE, ExternalAccessRevokedError
 from gvas.scheduling.household.calendar import HouseholdCalendar
 
 HOUSEHOLD_SCOPES = (
     "https://www.googleapis.com/auth/calendar.events.readonly",
     "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
 )
+#: Lets Mom Bot add events the family texts in. Asked for, not required: a
+#: sign-in without it still copies the calendars, and adding says to reconnect.
+ADD_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events.owned"
 _NOT_SET_UP = "Google Calendar isn't set up for the household yet."
 _REFUSED = "Google didn't accept the sign-in. Please try connecting again."
 
@@ -67,7 +75,7 @@ class HouseholdGoogleConnect:
             "client_id": self._settings.oauth_client_id,
             "redirect_uri": self._settings.household_redirect_uri,
             "response_type": "code",
-            "scope": " ".join(HOUSEHOLD_SCOPES),
+            "scope": " ".join((*HOUSEHOLD_SCOPES, ADD_EVENTS_SCOPE)),
             "access_type": "offline",
             "prompt": "consent",
             "state": self._state.make(business_id),
@@ -187,3 +195,90 @@ async def household_connect_url(
         return await HouseholdGoogleConnect(settings, client, session_factory).start_url(
             business_id
         )
+
+
+class HouseholdEventsUnavailableError(Exception):
+    """An event can't be added; the message says what to do, in plain words."""
+
+
+class HouseholdEventWriter:
+    """Adds an event the family texted in to the Family (group) calendar in
+    Google. The next copy round brings it onto the counter screen. The event
+    id comes from ours, so a retried add doesn't make a second event."""
+
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        session_factory: async_sessionmaker[AsyncSession],
+        access_token: Callable[[str], Awaitable[str]],
+        *,
+        timeout_seconds: float = 10.0,
+    ) -> None:
+        self._client = client
+        self._sessions = session_factory
+        self._access_token = access_token
+        self._timeout = timeout_seconds
+        self._household = HouseholdCalendar(session_factory)
+
+    async def _family_link(self, business_id: UUID) -> tuple[str, str]:
+        groups = [m.id for m in await self._household.members(business_id) if m.is_group]
+        if not groups:
+            raise HouseholdEventsUnavailableError("The household has no Family calendar.")
+        async with self._sessions() as session:
+            link = await session.scalar(
+                select(SchedulingExternalLinkRecord).where(
+                    SchedulingExternalLinkRecord.business_id == business_id,
+                    SchedulingExternalLinkRecord.resource_id == groups[0],
+                    SchedulingExternalLinkRecord.provider == "google",
+                    SchedulingExternalLinkRecord.read_events,
+                )
+            )
+        if link is None or not link.credentials_ref or not link.read_calendar_id:
+            raise HouseholdEventsUnavailableError(_RECONNECT)
+        if link.status != ACTIVE:
+            raise HouseholdEventsUnavailableError(_RECONNECT)
+        return link.credentials_ref, link.read_calendar_id
+
+    async def add(
+        self,
+        business_id: UUID,
+        *,
+        event_id: UUID,
+        title: str,
+        start: datetime | date,
+        end: datetime | date,
+        time_zone: str,
+    ) -> None:
+        credentials_ref, calendar_id = await self._family_link(business_id)
+        if isinstance(start, datetime) and isinstance(end, datetime):
+            when: dict[str, object] = {
+                "start": {"dateTime": start.isoformat(), "timeZone": time_zone},
+                "end": {"dateTime": end.isoformat(), "timeZone": time_zone},
+            }
+        else:
+            when = {"start": {"date": start.isoformat()}, "end": {"date": end.isoformat()}}
+        body = {"id": GoogleVisitWriter.google_event_id(str(event_id)), "summary": title, **when}
+        try:
+            token = await self._access_token(credentials_ref)
+            response = await self._client.post(
+                EVENTS_URL.format(calendar=quote(calendar_id, safe="")),
+                json=body,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=self._timeout,
+            )
+        except ExternalAccessRevokedError as error:
+            raise HouseholdEventsUnavailableError(_RECONNECT) from error
+        except httpx.HTTPError as error:
+            raise HouseholdEventsUnavailableError(_TRY_LATER) from error
+        if response.status_code in (401, 403):
+            raise HouseholdEventsUnavailableError(_RECONNECT)
+        # 409: this id is already there, from an earlier try of the same add.
+        if response.status_code >= 400 and response.status_code != 409:
+            raise HouseholdEventsUnavailableError(_TRY_LATER)
+
+
+_RECONNECT = (
+    "Google isn't letting me add events yet. Sign the family account in again "
+    "with the connect link and allow adding events."
+)
+_TRY_LATER = "Google didn't take the event. Please try again in a few minutes."

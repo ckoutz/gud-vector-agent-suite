@@ -57,6 +57,7 @@ from gvas.domain.ports import (
 )
 from gvas.domain.usage import UsageCeilingGuard, UsageCeilings
 from gvas.infrastructure.calendar import IcsCalendarFeed
+from gvas.infrastructure.calendar_credentials import CalendarTokenCipher, StoredRefreshTokens
 from gvas.infrastructure.calendly.api import CalendlyAppointmentLookup
 from gvas.infrastructure.calendly.availability import CalendlyAvailability
 from gvas.infrastructure.calendly.calendar import CalendlyBookedEvents
@@ -80,8 +81,9 @@ from gvas.infrastructure.demo import (
     LoggedVisitEmail,
     NoAttachments,
 )
+from gvas.infrastructure.google_calendar import GoogleAccessTokens
 from gvas.infrastructure.google_connect import GoogleCalendarConnect
-from gvas.infrastructure.household_google import HouseholdGoogleConnect
+from gvas.infrastructure.household_google import HouseholdEventWriter, HouseholdGoogleConnect
 from gvas.infrastructure.object_storage import R2ObjectStorage
 from gvas.infrastructure.openai_checklist_evidence import OpenAIChecklistEvidenceAnnotator
 from gvas.infrastructure.openai_contradiction_guard import OpenAIContradictionGuard
@@ -618,6 +620,23 @@ def _calendar_connect(
     )
 
 
+def _household_events(
+    settings: ProductionSettings,
+    client: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> HouseholdEventWriter | None:
+    google = settings.google
+    if not google.is_configured:
+        return None
+    tokens = GoogleAccessTokens(
+        client,
+        client_id=google.oauth_client_id,
+        client_secret=google.oauth_client_secret,
+        refresh_token=StoredRefreshTokens(session_factory, CalendarTokenCipher(google.token_key)),
+    )
+    return HouseholdEventWriter(client, session_factory, tokens)
+
+
 def build_production_ports(
     settings: ProductionSettings,
     client: httpx.AsyncClient,
@@ -719,6 +738,7 @@ def build_production_ports(
         visit_editor=availability,
         calendar_connect=_calendar_connect(settings, client, session_factory),
         calendar_feed=IcsCalendarFeed(client),
+        household_events=_household_events(settings, client, session_factory),
         intake_agent=intake_agent,
         owner_assistant=owner_assistant,
         owner_assistant_alerts=EmailOwnerAssistantAlerts(
