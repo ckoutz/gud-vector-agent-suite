@@ -20,6 +20,7 @@ from gvas.scheduling.core.records import (
 from gvas.scheduling.core.sync import RECONNECT
 from gvas.scheduling.household.records import HouseholdMemberRecord
 from gvas.scheduling.household.rules import VACATION, WORKING, block_kind
+from gvas.scheduling.household.screen import HouseholdScreen, StatusTag, first_tag
 
 MEMBER = "member"
 GROUP = "group"
@@ -51,6 +52,10 @@ class DisplayEvent:
     start: date | datetime
     end: date | datetime
     block: str | None
+    #: The status tag it puts on the day (all-day events only).
+    tag: UUID | None = None
+    #: The tag says the person is away for chores.
+    away: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +74,8 @@ class HouseholdView:
     synced_at: datetime | None
     stale: bool
     needs_reconnect: bool
+    #: Status tags, outer to inner (rings and fills on the screen).
+    tags: tuple[StatusTag, ...] = ()
 
 
 def ring_order(members: list[Member]) -> list[Ring]:
@@ -173,6 +180,7 @@ class HouseholdCalendar:
         if end <= start or end - start > MAX_RANGE:
             raise ValueError("the range must be 1 to 70 days")
         members = await self.members(business_id)
+        tags = await HouseholdScreen(self._sessions, clock=self._clock).tags(business_id)
         zone_name = await self.time_zone(business_id)
         zone = ZoneInfo(zone_name)
         by_id = {member.id: member for member in members}
@@ -226,8 +234,19 @@ class HouseholdCalendar:
             if begins is None or finishes is None:
                 continue
             kind = block_kind(row.title, all_day=row.all_day, work_blocks=member.work_blocks)
+            tag = first_tag(tags, row.title, member.id) if row.all_day else None
             events.append(
-                DisplayEvent(row.id, member.id, row.title, row.all_day, begins, finishes, kind)
+                DisplayEvent(
+                    row.id,
+                    member.id,
+                    row.title,
+                    row.all_day,
+                    begins,
+                    finishes,
+                    kind,
+                    tag.id if tag else None,
+                    bool(tag and tag.away),
+                )
             )
         synced = [link.last_sync_at for link in links if link.last_sync_at is not None]
         synced_at = min(synced) if len(synced) == len(links) and synced else None
@@ -239,4 +258,5 @@ class HouseholdCalendar:
             synced_at=synced_at,
             stale=synced_at is None or self._clock() - synced_at > STALE_AFTER,
             needs_reconnect=any(link.status == RECONNECT for link in links),
+            tags=tuple(tags),
         )

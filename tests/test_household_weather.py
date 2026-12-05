@@ -179,3 +179,19 @@ def test_unix_hours_stay_exact_across_daylight_saving() -> None:
         "02 PST",
     ]
     assert [d.day for d in parsed.days[:3]] == [date(2026, 11, d) for d in (1, 2, 3)]
+
+
+def test_days_carry_sunrise_and_sunset_when_given() -> None:
+    zone = ZoneInfo(LA)
+    body = forecast(date(2026, 12, 5))
+    days = body["daily"]["time"]
+    body["daily"]["sunrise"] = [f"{d}T07:11" for d in days]
+    body["daily"]["sunset"] = [f"{d}T16:51" for d in days[:-1]]
+    parsed = parse_forecast(body, CONCORD.name, zone, datetime(2026, 12, 5, 18, tzinfo=UTC))
+    first = parsed.days[0]
+    assert first.sunrise == datetime.fromisoformat(f"{days[0]}T07:11").replace(tzinfo=zone)
+    assert first.sunset is not None and first.sunset.hour == 16
+    assert parsed.days[-1].sunset is None
+    plain = parse_forecast(forecast(date(2026, 12, 5)), CONCORD.name, zone,
+                           datetime(2026, 12, 5, 18, tzinfo=UTC))  # fmt: skip
+    assert plain.days[0].sunrise is None

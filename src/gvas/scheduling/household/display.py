@@ -135,6 +135,12 @@ class HouseholdDisplayLinks:
     async def opened(self, token: str) -> tuple[UUID, str] | None:
         """The household and label of a live key, or None."""
 
+        found = await self.screen(token)
+        return (found[0], found[1]) if found else None
+
+    async def screen(self, token: str) -> tuple[UUID, str, UUID] | None:
+        """The household, label and link id of a live key, or None."""
+
         if not _MIN_KEY_LENGTH <= len(token) <= 128:
             return None
         async with self._sessions() as session, session.begin():
@@ -146,4 +152,4 @@ class HouseholdDisplayLinks:
             if link is None or link.revoked_at is not None:
                 return None
             link.last_seen_at = self._clock()
-            return link.business_id, link.label
+            return link.business_id, link.label, link.id

@@ -30,6 +30,13 @@ from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import DisplayEventError, HouseholdDisplayEvents
 from gvas.scheduling.household.pictures import Card, HouseholdPictures, PictureError
 from gvas.scheduling.household.routines import ChoreDay, HouseholdChoreRules
+from gvas.scheduling.household.screen import (
+    PALETTE,
+    HouseholdScreen,
+    ScreenError,
+    ScreenValues,
+    StatusTag,
+)
 from gvas.scheduling.household.weather import HouseholdWeather, Weather
 
 _NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
@@ -55,6 +62,59 @@ class EventOut(BaseModel):
     start: str
     end: str
     block: str | None
+    #: The status tag this all-day event puts on the day.
+    tag: str | None = None
+
+
+class TagOut(BaseModel):
+    """A status tag: an all-day event whose title starts with ``trigger``
+    rings and fills the day of ``member_id`` (None: everyone's)."""
+
+    id: str
+    name: str
+    trigger: str
+    member_id: str | None
+    color: str
+    enabled: bool
+    away: bool
+
+    @classmethod
+    def of(cls, tag: StatusTag) -> "TagOut":
+        return cls(
+            id=str(tag.id), name=tag.name, trigger=tag.trigger,
+            member_id=str(tag.member_id) if tag.member_id else None, color=tag.color,
+            enabled=tag.enabled, away=tag.away,
+        )  # fmt: skip
+
+
+class TagIn(BaseModel):
+    name: str
+    trigger: str
+    member_id: UUID | None = None
+    color: str
+    enabled: bool = True
+    away: bool = False
+
+
+class ColorIn(BaseModel):
+    color: str
+
+
+class ChangeOut(BaseModel):
+    at: datetime
+    by: str
+    what: str
+
+
+class SettingsOut(BaseModel):
+    """Everything the Settings screen shows. Colours are day-mode shades
+    from ``palette`` (hex to name)."""
+
+    values: ScreenValues
+    tags: list[TagOut]
+    members: list[MemberOut]
+    palette: dict[str, str]
+    changes: list[ChangeOut]
 
 
 class RingOut(BaseModel):
@@ -147,6 +207,8 @@ class WeatherDayOut(BaseModel):
     rain: int
     condition: str
     icon: str
+    sunrise: datetime | None = None
+    sunset: datetime | None = None
 
 
 class WeatherOut(BaseModel):
@@ -173,7 +235,8 @@ class WeatherOut(BaseModel):
             hours=[WeatherHourOut(at=h.at, temp=h.temp, rain=h.rain, condition=h.condition,
                                   icon=h.icon) for h in hours],
             days=[WeatherDayOut(day=d.day, high=d.high, low=d.low, rain=d.rain,
-                                condition=d.condition, icon=d.icon) for d in weather.days],
+                                condition=d.condition, icon=d.icon, sunrise=d.sunrise,
+                                sunset=d.sunset) for d in weather.days],
         )  # fmt: skip
 
 
@@ -213,6 +276,9 @@ class DisplayOut(BaseModel):
     stale: bool
     needs_reconnect: bool
     weather: WeatherOut | None = None
+    tags: list[TagOut] = []
+    #: This screen's own settings.
+    screen: ScreenValues = ScreenValues()
 
 
 def create_household_display_router(
@@ -228,17 +294,31 @@ def create_household_display_router(
     display_events: HouseholdDisplayEvents | None = None,
     events_per_hour: int = 10,
     pictures: HouseholdPictures | None = None,
+    screen: HouseholdScreen | None = None,
+    changes_per_hour: int = 120,
     monotonic: Callable[[], float] = time.monotonic,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> APIRouter:
     """The display key reads its household's screen and may cross a chore
-    off or back on; it can change nothing else."""
+    off or back on, add to-dos and events, and change how this screen looks
+    and sounds (Settings); it can change nothing else."""
 
     router = APIRouter()
 
     async def opened(authorization: str) -> tuple[UUID, str]:
         scheme, _, token = authorization.partition(" ")
         found = await links.opened(token.strip()) if scheme.lower() == "bearer" else None
+        if found is None:
+            raise HTTPException(
+                401,
+                "This screen's link was turned off.",
+                headers=_NO_STORE | {"WWW-Authenticate": "Bearer"},
+            )
+        return found
+
+    async def opened_screen(authorization: str) -> tuple[UUID, str, UUID]:
+        scheme, _, token = authorization.partition(" ")
+        found = await links.screen(token.strip()) if scheme.lower() == "bearer" else None
         if found is None:
             raise HTTPException(
                 401,
@@ -273,7 +353,7 @@ def create_household_display_router(
         authorization: Annotated[str, Header()] = "",
     ) -> DisplayOut:
         response.headers.update(_NO_STORE)
-        household, _ = await opened(authorization)
+        household, _, link_id = await opened_screen(authorization)
         try:
             view = await calendar.view(household, start, end)
         except ValueError as error:
@@ -301,6 +381,7 @@ def create_household_display_router(
                     start=e.start.isoformat(),
                     end=e.end.isoformat(),
                     block=e.block,
+                    tag=str(e.tag) if e.tag else None,
                 )  # fmt: skip
                 for e in view.events
             ],
@@ -318,6 +399,8 @@ def create_household_display_router(
             weather=(
                 WeatherOut.of(forecast, ZoneInfo(view.time_zone), clock()) if forecast else None
             ),
+            tags=[TagOut.of(t) for t in view.tags],
+            screen=await screen.values(link_id) if screen else ScreenValues(),
         )
 
     adds: dict[UUID, deque[float]] = {}
@@ -481,6 +564,112 @@ def create_household_display_router(
         if chore is None:
             raise HTTPException(404, "That chore isn't on today's list.", headers=_NO_STORE)
         return RoutineOut.of(chore)
+
+    changes: deque[tuple[UUID, float]] = deque()
+
+    def settings_allowed(household: UUID) -> HouseholdScreen:
+        if screen is None:
+            raise HTTPException(404, "Settings aren't on yet.", headers=_NO_STORE)
+        now = monotonic()
+        while changes and now - changes[0][1] > 3600:
+            changes.popleft()
+        if sum(1 for owner, _ in changes if owner == household) >= changes_per_hour:
+            raise HTTPException(429, "Too many changes; try again later.", headers=_NO_STORE)
+        changes.append((household, now))
+        return screen
+
+    async def settings_out(household: UUID, link_id: UUID) -> SettingsOut:
+        if screen is None:
+            raise HTTPException(404, "Settings aren't on yet.", headers=_NO_STORE)
+        members = await calendar.members(household)
+        return SettingsOut(
+            values=await screen.values(link_id),
+            tags=[TagOut.of(t) for t in await screen.tags(household)],
+            members=[
+                MemberOut(
+                    id=str(m.id),
+                    name=m.name,
+                    color=m.color,
+                    is_group=m.is_group,
+                    own_calendar=m.own_calendar,
+                    does_chores=m.does_chores,
+                )
+                for m in members
+            ],  # fmt: skip
+            palette=PALETTE,
+            changes=[
+                ChangeOut(at=at, by=by, what=what)
+                for at, by, what in await screen.changes(household, 20)
+            ],  # fmt: skip
+        )
+
+    def refused(error: ScreenError) -> HTTPException:
+        return HTTPException(422, str(error), headers=_NO_STORE)
+
+    @router.get(path + "/settings", response_model=SettingsOut)
+    async def settings(
+        response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> SettingsOut:
+        response.headers.update(_NO_STORE)
+        household, _, link_id = await opened_screen(authorization)
+        return await settings_out(household, link_id)
+
+    @router.put(path + "/settings", response_model=SettingsOut)
+    async def save_settings(
+        body: ScreenValues, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> SettingsOut:
+        response.headers.update(_NO_STORE)
+        household, label, link_id = await opened_screen(authorization)
+        await settings_allowed(household).save_values(household, link_id, body, by=label)
+        return await settings_out(household, link_id)
+
+    @router.post(path + "/settings/tags", response_model=SettingsOut, status_code=201)
+    async def add_tag(
+        body: TagIn, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> SettingsOut:
+        response.headers.update(_NO_STORE)
+        household, label, link_id = await opened_screen(authorization)
+        try:
+            await settings_allowed(household).add_tag(
+                household, name=body.name, trigger=body.trigger, member_id=body.member_id,
+                color=body.color, away=body.away, link_id=link_id, by=label,
+                enabled=body.enabled,
+            )  # fmt: skip
+        except ScreenError as error:
+            raise refused(error) from error
+        return await settings_out(household, link_id)
+
+    @router.put(path + "/settings/tags/{tag_id}", response_model=SettingsOut)
+    async def edit_tag(
+        tag_id: UUID, body: TagIn, response: Response,
+        authorization: Annotated[str, Header()] = "",
+    ) -> SettingsOut:  # fmt: skip
+        response.headers.update(_NO_STORE)
+        household, label, link_id = await opened_screen(authorization)
+        try:
+            await settings_allowed(household).edit_tag(
+                household, tag_id, name=body.name, trigger=body.trigger,
+                member_id=body.member_id, color=body.color, enabled=body.enabled,
+                away=body.away, link_id=link_id, by=label,
+            )  # fmt: skip
+        except ScreenError as error:
+            raise refused(error) from error
+        return await settings_out(household, link_id)
+
+    @router.put(path + "/settings/colors/{member_id}", response_model=SettingsOut)
+    async def set_color(
+        member_id: UUID, body: ColorIn, response: Response,
+        authorization: Annotated[str, Header()] = "",
+    ) -> SettingsOut:  # fmt: skip
+        response.headers.update(_NO_STORE)
+        household, label, link_id = await opened_screen(authorization)
+        try:
+            await settings_allowed(household).set_color(
+                household, member_id, body.color, link_id=link_id, by=label
+            )
+        except ScreenError as error:
+            raise refused(error) from error
+        return await settings_out(household, link_id)
 
     return router
 

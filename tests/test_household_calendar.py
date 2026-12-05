@@ -355,8 +355,12 @@ async def test_display_key_opens_only_its_household_until_revoked(
         assert [m["name"] for m in body["members"]] == ["Cam", "Emily", "Murphy", "Family"]
         assert body["events"] == [
             {"id": body["events"][0]["id"], "member_id": str(ids["Cam"]), "title": "working",
-             "all_day": True, "start": "2026-10-26", "end": "2026-11-02", "block": "working"},
+             "all_day": True, "start": "2026-10-26", "end": "2026-11-02", "block": "working",
+             "tag": body["events"][0]["tag"]},
         ]  # fmt: skip
+        working = next(t for t in body["tags"] if t["id"] == body["events"][0]["tag"])
+        assert working["trigger"] == "Working" and working["member_id"] == str(ids["Cam"])
+        assert working["away"] and body["screen"]["night"] == "auto"
         assert body["rings"][0] == {"member_id": str(ids["Family"]), "block": "vacation"}
         too_long = await api.get(
             "/v1/household/display", params={"start": "2026-01-01", "end": "2026-12-31"},

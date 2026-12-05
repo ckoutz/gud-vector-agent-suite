@@ -4,7 +4,17 @@ whole family) with how the counter display shows it."""
 from datetime import date, datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from gvas.infrastructure.models import Base
@@ -331,3 +341,61 @@ class HouseholdApprovalRecord(Base):
     outcome: Mapped[str | None] = mapped_column(String(10))
     #: The phone's label, or "text".
     decided_by: Mapped[str | None] = mapped_column(String(80))
+
+
+class HouseholdStatusTagRecord(Base):
+    """A status the screen shows as a ring and a see-through fill on a
+    person's day, from an all-day event whose title starts with ``trigger``."""
+
+    __tablename__ = "household_status_tags"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(40), nullable=False)
+    trigger: Mapped[str] = mapped_column(String(40), nullable=False)
+    #: Whose calendar it reads; None reads everyone's.
+    member_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("scheduling_resources.id", ondelete="CASCADE")
+    )
+    color: Mapped[str] = mapped_column(String(7), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    #: Not home for chores ("whoever is home" skips them).
+    away: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    #: Outer (0) to inner.
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class HouseholdScreenSettingsRecord(Base):
+    """How one counter screen looks and sounds, saved for its display link."""
+
+    __tablename__ = "household_screen_settings"
+
+    link_id: Mapped[UUID] = mapped_column(
+        ForeignKey("household_display_links.id", ondelete="CASCADE"), primary_key=True
+    )
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    values: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class HouseholdScreenChangeRecord(Base):
+    """A settings change made on a counter screen, for the record."""
+
+    __tablename__ = "household_screen_changes"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    link_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("household_display_links.id", ondelete="SET NULL")
+    )
+    #: The display link's label.
+    by: Mapped[str] = mapped_column(String(80), nullable=False)
+    what: Mapped[str] = mapped_column(String(240), nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
