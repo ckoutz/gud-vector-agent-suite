@@ -1,0 +1,74 @@
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from gvas.interfaces.http.household import create_household_display_router
+from gvas.scheduling.household.calendar import HouseholdCalendar
+from gvas.scheduling.household.chores import HouseholdChores
+from gvas.scheduling.household.display import HouseholdDisplayLinks
+from gvas.scheduling.household.screen import HouseholdScreen
+from scheduling_fixtures import Clock
+from test_household_calendar import household
+
+WEEK = {"start": "2026-10-25", "end": "2026-11-01"}
+PATH = "/v1/household/display/board/layout"
+
+
+@pytest.mark.asyncio
+async def test_moved_cards_keep_their_spot_on_every_screen_of_the_household(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, Clock()
+    business_id, _ = await household(factory, clock)
+    other_id, _ = await household(factory, clock)
+    links = HouseholdDisplayLinks(factory, clock=clock)
+    kitchen = await links.issue(business_id, "Kitchen")
+    hall = await links.issue(business_id, "Hall")
+    theirs = await links.issue(other_id, "Theirs")
+    app = FastAPI()
+    app.include_router(
+        create_household_display_router(
+            links, HouseholdCalendar(factory, clock=clock), HouseholdChores(factory, clock=clock),
+            screen=HouseholdScreen(factory, clock=clock),
+        )
+    )  # fmt: skip
+
+    def key(issued) -> dict[str, str]:  # type: ignore[no-untyped-def]
+        return {"Authorization": f"Bearer {issued.token}"}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as api:
+        assert (await api.put(PATH, json={"boxes": {}})).status_code == 401
+        first = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
+        assert first.json()["layout"] == {"boxes": {}}
+
+        boxes = {"s-abc-0": [0.1, 0.2, 0.3, 0.3], "c-1f2e": [0.95, -0.2, 0.2, 0.4]}
+        saved = await api.put(PATH, json={"boxes": boxes}, headers=key(kitchen))
+        assert saved.status_code == 200 and saved.headers["cache-control"] == "no-store"
+        # Spots stay on the board: a card past the edge is pulled back in.
+        assert saved.json()["boxes"] == {
+            "s-abc-0": [0.1, 0.2, 0.3, 0.3],
+            "c-1f2e": [0.8, 0.0, 0.2, 0.4],
+        }
+
+        hall_view = await api.get("/v1/household/display", params=WEEK, headers=key(hall))
+        assert hall_view.json()["layout"] == saved.json()
+        their_view = await api.get("/v1/household/display", params=WEEK, headers=key(theirs))
+        assert their_view.json()["layout"] == {"boxes": {}}
+
+        for bad in (
+            {"boxes": {"<script>": [0, 0, 0.1, 0.1]}},
+            {"boxes": {"s-x": [0, 0, 0.1]}},
+            {"boxes": {f"c-{i}": [0, 0, 0.1, 0.1] for i in range(61)}},
+            {"boxes": {}, "extra": 1},
+        ):
+            assert (await api.put(PATH, json=bad, headers=key(hall))).status_code == 422
+        again = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
+        assert again.json()["layout"] == saved.json()
+
+        # Saving leaves out a key: that item goes back to its automatic spot.
+        await api.put(PATH, json={"boxes": {"s-abc-0": [0, 0, 0.5, 0.5]}}, headers=key(hall))
+        last = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
+        assert last.json()["layout"] == {"boxes": {"s-abc-0": [0.0, 0.0, 0.5, 0.5]}}

@@ -411,6 +411,19 @@ class HouseholdScreenSettingsRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class HouseholdBoardLayoutRecord(Base):
+    """Where cards and stickies sit on the cork board, shared by every screen."""
+
+    __tablename__ = "household_board_layouts"
+
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), primary_key=True
+    )
+    #: JSON: item key -> [left, top, width, height], fractions of the board.
+    boxes: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class HouseholdScreenChangeRecord(Base):
     """A settings change made on a counter screen, for the record."""
 
