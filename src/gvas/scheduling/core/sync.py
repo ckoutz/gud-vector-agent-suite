@@ -275,7 +275,8 @@ async def event_links_due(
     every: timedelta,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> list[UUID]:
-    """Active display-copy links not copied within ``every``."""
+    """Active display-copy links not copied within ``every``, or asked to be
+    copied again since (an event was just added to them)."""
 
     now = clock()
     async with session_factory() as session:
@@ -286,7 +287,11 @@ async def event_links_due(
             )
         )
         return [
-            row.id for row in rows if row.last_sync_at is None or now - row.last_sync_at >= every
+            row.id
+            for row in rows
+            if row.last_sync_at is None
+            or now - row.last_sync_at >= every
+            or (row.sync_requested_at is not None and row.sync_requested_at > row.last_sync_at)
         ]
 
 

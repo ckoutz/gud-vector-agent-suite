@@ -289,6 +289,20 @@ class HouseholdEventWriter:
         # 409: this id is already there, from an earlier try of the same add.
         if response.status_code >= 400 and response.status_code != 409:
             raise HouseholdEventsUnavailableError(_TRY_LATER)
+        await self._copy_soon(business_id, calendar_id)
+
+    async def _copy_soon(self, business_id: UUID, calendar_id: str) -> None:
+        """Copy this calendar to the screen next round, not in five minutes."""
+
+        async with self._sessions() as session, session.begin():
+            for link in await session.scalars(
+                select(SchedulingExternalLinkRecord).where(
+                    SchedulingExternalLinkRecord.business_id == business_id,
+                    SchedulingExternalLinkRecord.read_calendar_id == calendar_id,
+                    SchedulingExternalLinkRecord.read_events,
+                )
+            ):
+                link.sync_requested_at = datetime.now(UTC)
 
     async def delete(self, business_id: UUID, *, event_id: UUID, member_id: UUID | None) -> None:
         """Removes an event this app added (its id comes from ``event_id``)."""
@@ -311,6 +325,7 @@ class HouseholdEventWriter:
         # 404/410: already gone.
         if response.status_code >= 400 and response.status_code not in (404, 410):
             raise HouseholdEventsUnavailableError(_TRY_LATER)
+        await self._copy_soon(business_id, calendar_id)
 
 
 _RECONNECT = (
