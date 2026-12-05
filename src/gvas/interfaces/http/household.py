@@ -2,6 +2,9 @@
 display key in the Authorization header, never the address), and the page
 Google sends the family account back to after the read-only sign-in."""
 
+import time
+from collections import deque
+from collections.abc import Callable
 from datetime import date, datetime
 from html import escape
 from typing import Annotated
@@ -60,6 +63,14 @@ class ChoreTick(BaseModel):
     done: bool
 
 
+class PairIn(BaseModel):
+    code: str
+
+
+class PairOut(BaseModel):
+    token: str
+
+
 class DisplayOut(BaseModel):
     time_zone: str
     members: list[MemberOut]
@@ -77,6 +88,8 @@ def create_household_display_router(
     chores: HouseholdChores,
     *,
     path: str = "/v1/household/display",
+    pair_misses_per_minute: int = 10,
+    monotonic: Callable[[], float] = time.monotonic,
 ) -> APIRouter:
     """The display key reads its household's screen and may cross a chore
     off or back on; it can change nothing else."""
@@ -93,6 +106,24 @@ def create_household_display_router(
                 headers=_NO_STORE | {"WWW-Authenticate": "Bearer"},
             )
         return found
+
+    misses: deque[float] = deque()
+
+    @router.post(path + "/pair", response_model=PairOut)
+    async def pair(body: PairIn, response: Response) -> PairOut:
+        # Codes are typed by hand, so a few misses a minute is plenty; capping
+        # misses for everyone keeps guessing a live code out of reach.
+        response.headers.update(_NO_STORE)
+        now = monotonic()
+        while misses and now - misses[0] > 60:
+            misses.popleft()
+        if len(misses) >= pair_misses_per_minute:
+            raise HTTPException(429, "Too many tries; wait a minute.", headers=_NO_STORE)
+        token = await links.redeem(body.code[:40])
+        if token is None:
+            misses.append(now)
+            raise HTTPException(404, "That code didn't work.", headers=_NO_STORE)
+        return PairOut(token=token)
 
     @router.get(path, response_model=DisplayOut)
     async def display(
