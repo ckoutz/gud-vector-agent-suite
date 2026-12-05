@@ -476,7 +476,7 @@ class AddChore(_Change):
         household, _ = await self.household(business)
         what = " ".join(str(args.get("what") or "").split())
         if not what or len(what) > 120:
-            raise OwnerChangeRefusedError("Say the chore in a few words.")
+            raise OwnerChangeRefusedError("Say the to-do in a few words.")
         try:
             member = await self._reminders.member_id(household, args.get("about"))
         except ReminderError as error:
@@ -493,7 +493,7 @@ class AddChore(_Change):
             due = None
         by = f", due {due:%a %b} {due.day}" if due else ""
         return OwnerChangePlan(
-            summary=f'Add the chore "{what}" for {args.get("about")}{by}?',
+            summary=f'Add the to-do "{what}" for {args.get("about")}{by}?',
             arguments={
                 "what": what,
                 "member": str(member),
@@ -511,7 +511,7 @@ class AddChore(_Change):
             )  # fmt: skip
         except ValueError as error:
             raise OwnerChangeRefusedError(str(error)) from error
-        return f'Added the chore "{arguments["what"]}".'
+        return f'Added the to-do "{arguments["what"]}".'
 
 
 class AddChoreRule(_Change):
