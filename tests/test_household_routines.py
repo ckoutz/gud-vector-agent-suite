@@ -256,6 +256,10 @@ async def test_a_chore_comes_up_the_day_before_each_working_stretch(
 
     [laundry] = await rules.today(business_id)
     assert (laundry.text, laundry.member_id) == ("Laundry and pack for work", ids["Cam"])
+    moved = Tagged()
+    moved.days = {d: p for d, p in tagged.days.items() if d != date(2026, 12, 10)}
+    rules_moved = HouseholdChoreRules(factory, working=Calendar(), tag_days=moved, clock=clock)
+    assert [c.id for c in await rules_moved.today(business_id)] == [laundry.id]
     ahead = await rules.ahead(business_id, days=8)
     # Not mid-stretch (Thu, Fri), only before each start.
     assert [d for d, _, _, _ in ahead] == [date(2026, 12, 9), date(2026, 12, 14)]

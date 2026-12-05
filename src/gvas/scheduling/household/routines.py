@@ -221,7 +221,17 @@ class HouseholdChoreRules:
             if any(r.before_tag for r in rules)
             else {}
         )
-        due = [r for r in rules if _due(r, day, tagged)]
+        async with self._sessions() as session:
+            made_today = set(
+                await session.scalars(
+                    select(HouseholdChoreDayRecord.rule_id).where(
+                        HouseholdChoreDayRecord.business_id == business_id,
+                        HouseholdChoreDayRecord.day == day,
+                    )
+                )
+            )
+        # A chore given out today stays, even if tomorrow's status moves later.
+        due = [r for r in rules if r.id in made_today or _due(r, day, tagged)]
         if not due:
             return []
         names = await self._reminders.names(business_id)
