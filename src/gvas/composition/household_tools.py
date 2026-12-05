@@ -188,7 +188,10 @@ class MomBotReadTools:
         ]  # fmt: skip
         return {
             "events": rows,
-            "complete": "These are all the events in the range; days not covered are free.",
+            "complete": (
+                "These are all the copied events in the range (the copy covers the last"
+                " month through the next year); other days in that span are free."
+            ),
             "out_of_date": view.stale,
         }
 
