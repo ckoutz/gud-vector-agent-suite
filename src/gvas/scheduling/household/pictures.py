@@ -619,7 +619,14 @@ class HouseholdPictures:
         best = max(rows, key=score, default=None)
         if best is None or (wanted and score(best) == 0):
             raise PictureError("I can't find that card on the board.")
-        return _card(best)
+        async with self._sessions() as session:
+            back = await session.scalar(
+                select(HouseholdPictureRecord.id).where(
+                    HouseholdPictureRecord.back_of == best.id,
+                    HouseholdPictureRecord.purged_at.is_(None),
+                )
+            )
+        return _card(best, UUID(str(back)) if back else None)
 
     async def image(self, business_id: UUID, picture_id: UUID, size: str) -> bytes:
         if size not in ("small", "large"):
