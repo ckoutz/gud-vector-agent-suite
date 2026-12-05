@@ -260,7 +260,8 @@ class HouseholdDisplayEventRecord(Base):
 
 class HouseholdPictureRecord(Base):
     """A picture texted to the household number, pinned on the cork board.
-    ``state``: new (not read yet), board, shelf. Bytes live in object storage;
+    ``state``: new (not read yet), board, shelf, or back (the back of the card
+    ``back_of``, shown only with it). Bytes live in object storage;
     after ``deleted_at`` + 24 hours they are deleted and ``purged_at`` is set."""
 
     __tablename__ = "household_pictures"
@@ -287,6 +288,9 @@ class HouseholdPictureRecord(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_by: Mapped[str | None] = mapped_column(String(80))
     purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    back_of: Mapped[UUID | None] = mapped_column(
+        ForeignKey("household_pictures.id", ondelete="CASCADE"), index=True
+    )
 
 
 class HouseholdApprovalDeviceRecord(Base):
