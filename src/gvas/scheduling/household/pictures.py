@@ -425,9 +425,7 @@ class HouseholdPictures:
         async with self._sessions() as session:
             rows = list(
                 await session.scalars(
-                    select(HouseholdPictureRecord).where(
-                        HouseholdPictureRecord.purged_at.is_(None)
-                    )
+                    select(HouseholdPictureRecord).where(HouseholdPictureRecord.purged_at.is_(None))
                 )
             )
         zones: dict[UUID, date] = {}
