@@ -192,6 +192,10 @@ class HouseholdChoreRuleRecord(Base):
     weekdays: Mapped[int] = mapped_column(Integer, nullable=False)
     #: For "turns": index into ``people`` of whose turn is next.
     turn: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    #: Instead of weekdays (then 0): the day before each stretch of this status starts.
+    before_tag_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("household_status_tags.id", ondelete="SET NULL")
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

@@ -15,9 +15,11 @@ from gvas.scheduling.household.reminders import HouseholdReminders, ReminderErro
 from gvas.scheduling.household.routines import (
     HouseholdChoreRules,
     pick,
+    say_days,
     say_weekdays,
     weekday_mask,
 )
+from gvas.scheduling.household.screen import HouseholdScreen
 from scheduling_fixtures import Clock
 from test_household_reminders import _household
 
@@ -203,3 +205,59 @@ async def test_display_shows_and_ticks_todays_chores_only_for_its_household(
         assert (await api.post(other, json={"done": True}, headers=key)).status_code == 404
         ticked = await api.post(url, json={"done": True}, headers=key)
         assert ticked.status_code == 200 and ticked.json()["done_at"] is not None
+
+
+class Tagged:
+    """Which (person, status tag) pairs each day has."""
+
+    def __init__(self) -> None:
+        self.days: dict[date, set[tuple[UUID, UUID]]] = {}
+
+    async def __call__(
+        self, business_id: UUID, start: date, end: date
+    ) -> dict[date, set[tuple[UUID, UUID]]]:
+        return {d: p for d, p in self.days.items() if start <= d < end}
+
+    def mark(self, member: UUID, tag: UUID, first: date, last: date) -> None:
+        day = first
+        while day <= last:
+            self.days.setdefault(day, set()).add((member, tag))
+            day += timedelta(days=1)
+
+
+@pytest.mark.asyncio
+async def test_a_chore_comes_up_the_day_before_each_working_stretch(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 9, 6, tzinfo=LA))  # Wednesday Dec 9
+    business_id, ids = await _household(factory, clock)
+    link = (await HouseholdDisplayLinks(factory, clock=clock).issue(business_id, "Kitchen")).id
+    work = await HouseholdScreen(factory, clock=clock).add_tag(
+        business_id, name="Work", trigger="Work", member_id=ids["Cam"], color="#2f7d4f",
+        away=True, link_id=link, by="Kitchen",
+    )  # fmt: skip
+    other_id, other = await _household(factory, clock)
+    tagged = Tagged()
+    tagged.mark(ids["Cam"], work.id, date(2026, 12, 10), date(2026, 12, 12))
+    tagged.mark(ids["Cam"], work.id, date(2026, 12, 15), date(2026, 12, 15))
+    rules = HouseholdChoreRules(factory, working=Calendar(), tag_days=tagged, clock=clock)
+    with pytest.raises(ValueError, match="status"):
+        await rules.add(business_id, "Laundry", kind="fixed", people=[ids["Cam"]],
+                        weekdays=0, before_tag=uuid4())  # fmt: skip
+    with pytest.raises(ValueError):
+        await rules.add(other_id, "Laundry", kind="fixed", people=[other["Cam"]],
+                        weekdays=0, before_tag=work.id)  # fmt: skip
+    await rules.add(business_id, "Laundry and pack for work", kind="fixed",
+                    people=[ids["Cam"]], weekdays=WEDNESDAY, before_tag=work.id)  # fmt: skip
+    [rule] = await rules.rules(business_id)
+    assert (rule.weekdays, rule.before_tag) == (0, work.id)
+    assert say_days(rule, {work.id: "Work"}) == "The day before each Work stretch"
+
+    [laundry] = await rules.today(business_id)
+    assert (laundry.text, laundry.member_id) == ("Laundry and pack for work", ids["Cam"])
+    ahead = await rules.ahead(business_id, days=8)
+    # Not mid-stretch (Thu, Fri), only before each start.
+    assert [d for d, _, _, _ in ahead] == [date(2026, 12, 9), date(2026, 12, 14)]
+    clock.advance(timedelta(days=1))
+    assert await rules.today(business_id) == []
