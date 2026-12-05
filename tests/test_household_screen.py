@@ -130,7 +130,7 @@ async def test_settings_are_per_screen_logged_and_only_change_the_screen(
         assert body["values"] == ScreenValues().model_dump(mode="json")
         assert len(body["tags"]) == 5 and "#2f7d4f" in body["palette"]
 
-        values = body["values"] | {"night": "on", "text": "l", "clock": "24", "saver": True,
+        values = body["values"] | {"night": "on", "text": "l", "clock": "24", "saver": True, "idle": "board",
                                    "boxes": {"chores": True, "due": True, "coming": True,
                                              "oma": False}}  # fmt: skip
         saved = await api.put("/v1/household/display/settings", json=values, headers=key(kitchen))
@@ -195,7 +195,7 @@ async def test_settings_are_per_screen_logged_and_only_change_the_screen(
     assert {row.what for row in log} >= {
         "Settings: night auto → on; text m → l; boxes {'chores': True, 'due': True, "
         "'coming': True, 'oma': True} → {'chores': True, 'due': True, 'coming': True, "
-        "'oma': False}; clock 12 → 24; saver False → True",
+        "'oma': False}; clock 12 → 24; saver False → True; idle photos → board",
         'Added status tag "Trip" (Trip, everyone, teal)',
         "Emily's colour is now rose",
     }

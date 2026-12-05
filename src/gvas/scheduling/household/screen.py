@@ -85,6 +85,8 @@ class ScreenValues(BaseModel):
     week_start: Literal["sun", "mon"] = "sun"
     clock: Literal["12", "24"] = "12"
     saver: bool = False
+    #: What shows once idle: the board's photos, or the cork board full screen.
+    idle: Literal["photos", "board"] = "photos"
     saver_minutes: int = Field(10, ge=2, le=60)
     units: Literal["f", "c"] = "f"
     #: Empty for the household's default voice.
