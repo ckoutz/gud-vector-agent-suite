@@ -80,3 +80,11 @@ async def test_moved_cards_keep_their_spot_on_every_screen_of_the_household(
         await api.put(PATH, json={"boxes": {}, "order": order}, headers=key(kitchen))
         stacked = await api.get("/v1/household/display", params=WEEK, headers=key(hall))
         assert stacked.json()["layout"] == {"boxes": {}, "order": ["s-abc-0", "c-1f2e"]}
+        # An older screen saves spots without a stacking: the stacking stays.
+        await api.put(PATH, json={"boxes": {"s-abc-0": [0, 0, 0.5, 0.5]}}, headers=key(hall))
+        kept = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
+        assert kept.json()["layout"]["order"] == ["s-abc-0", "c-1f2e"]
+        # Put everything back sends an empty stacking.
+        await api.put(PATH, json={"boxes": {}, "order": []}, headers=key(hall))
+        back = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
+        assert back.json()["layout"] == {"boxes": {}, "order": []}

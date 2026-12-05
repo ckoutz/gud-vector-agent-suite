@@ -373,7 +373,7 @@ class DisplayOut(BaseModel):
     #: This screen's own settings.
     screen: ScreenValues = ScreenValues()
     #: Where cork-board items were moved to, shared by every screen.
-    layout: BoardLayout = BoardLayout()
+    layout: BoardLayout = BoardLayout(order=[])
     #: Kitchen timers counting down or ringing, soonest first.
     timers: list[TimerOut] = []
     #: The shared grocery list: open lines, then today's checked ones.
@@ -516,7 +516,7 @@ def create_household_display_router(
             ),
             tags=[TagOut.of(t) for t in view.tags],
             screen=await screen.values(link_id) if screen else ScreenValues(),
-            layout=await screen.layout(household) if screen else BoardLayout(),
+            layout=await screen.layout(household) if screen else BoardLayout(order=[]),
             timers=[TimerOut.of(t) for t in await timers.running(household)] if timers else [],
             groceries=[GroceryOut.of(g) for g in await groceries.items(household)]
             if groceries
