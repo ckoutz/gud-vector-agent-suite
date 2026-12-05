@@ -178,6 +178,7 @@ from gvas.scheduling.household.display_events import HouseholdDisplayEvents
 from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.routines import HouseholdChoreRules
 from gvas.scheduling.household.screen import HouseholdScreen
+from gvas.scheduling.household.timers import HouseholdTimers
 from gvas.scheduling.household.weather import HouseholdWeather
 
 if TYPE_CHECKING:
@@ -905,6 +906,7 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
             ),
             pictures=household_pictures(resolved, client, session_factory),
             screen=HouseholdScreen(session_factory),
+            timers=HouseholdTimers(session_factory),
             editable_members=HouseholdScreenSettings().editable,
         )
     )

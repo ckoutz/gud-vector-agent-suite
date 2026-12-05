@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from gvas.domain.owner import CalendarConnectError
 from gvas.infrastructure.household_google import HouseholdGoogleConnect
@@ -38,6 +38,7 @@ from gvas.scheduling.household.screen import (
     ScreenValues,
     StatusTag,
 )
+from gvas.scheduling.household.timers import HouseholdTimers, Timer, TimerError
 from gvas.scheduling.household.weather import HouseholdWeather, Weather
 
 _NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
@@ -300,6 +301,24 @@ class CardOut(BaseModel):
         )  # fmt: skip
 
 
+class TimerOut(BaseModel):
+    id: str
+    label: str
+    seconds: int
+    ends_at: datetime
+
+    @classmethod
+    def of(cls, timer: Timer) -> "TimerOut":
+        return cls(
+            id=str(timer.id), label=timer.label, seconds=timer.seconds, ends_at=timer.ends_at
+        )
+
+
+class TimerIn(BaseModel):
+    label: str = Field(default="", max_length=60)
+    seconds: int
+
+
 class DisplayOut(BaseModel):
     cards: list[CardOut] = []
     time_zone: str
@@ -317,6 +336,8 @@ class DisplayOut(BaseModel):
     screen: ScreenValues = ScreenValues()
     #: Where cork-board items were moved to, shared by every screen.
     layout: BoardLayout = BoardLayout()
+    #: Kitchen timers counting down or ringing, soonest first.
+    timers: list[TimerOut] = []
 
 
 def create_household_display_router(
@@ -333,6 +354,7 @@ def create_household_display_router(
     events_per_hour: int = 10,
     pictures: HouseholdPictures | None = None,
     screen: HouseholdScreen | None = None,
+    timers: HouseholdTimers | None = None,
     changes_per_hour: int = 120,
     editable_members: frozenset[str] = frozenset(),
     monotonic: Callable[[], float] = time.monotonic,
@@ -453,6 +475,7 @@ def create_household_display_router(
             tags=[TagOut.of(t) for t in view.tags],
             screen=await screen.values(link_id) if screen else ScreenValues(),
             layout=await screen.layout(household) if screen else BoardLayout(),
+            timers=[TimerOut.of(t) for t in await timers.running(household)] if timers else [],
         )
 
     adds: dict[UUID, deque[float]] = {}
@@ -489,6 +512,44 @@ def create_household_display_router(
             id=str(chore_id), member_id=str(body.member_id), text=text, done_at=None,
             added_here=True, due_on=body.due_on,
         )  # fmt: skip
+
+    timer_starts: dict[UUID, deque[float]] = {}
+
+    @router.post(path + "/timers", response_model=TimerOut, status_code=201)
+    async def start_timer(
+        body: TimerIn, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> TimerOut:
+        """The screen starts a named kitchen timer; every screen counts it down."""
+
+        response.headers.update(_NO_STORE)
+        household, label = await opened(authorization)
+        if timers is None:
+            raise HTTPException(404, "Timers aren't set up.", headers=_NO_STORE)
+        now = monotonic()
+        recent = timer_starts.setdefault(household, deque())
+        while recent and now - recent[0] > 3600:
+            recent.popleft()
+        if len(recent) >= adds_per_hour:
+            raise HTTPException(429, "That's a lot of timers; try again later.", headers=_NO_STORE)
+        recent.append(now)
+        try:
+            timer = await timers.start(household, body.label, body.seconds, by=label)
+        except TimerError as error:
+            recent.remove(now)
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        return TimerOut.of(timer)
+
+    @router.delete(path + "/timers/{timer_id}", status_code=204)
+    async def stop_timer(
+        timer_id: UUID, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> None:
+        """Stops a timer, counting down or ringing; stopping it twice is fine."""
+
+        response.headers.update(_NO_STORE)
+        household, _ = await opened(authorization)
+        if timers is None:
+            raise HTTPException(404, "Timers aren't set up.", headers=_NO_STORE)
+        await timers.stop(household, timer_id)
 
     event_adds: dict[UUID, deque[float]] = {}
 
