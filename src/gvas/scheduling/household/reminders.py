@@ -136,6 +136,10 @@ class HouseholdReminders:
         )
         return {row.id: row.name for row in rows}
 
+    async def names(self, business_id: UUID) -> dict[UUID, str]:
+        async with self._sessions() as session:
+            return await self._names(session, business_id)
+
     async def member_id(self, business_id: UUID, name: str | None) -> UUID | None:
         """The member called ``name`` (any case); None for no name."""
 

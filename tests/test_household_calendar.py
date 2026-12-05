@@ -21,6 +21,7 @@ from gvas.scheduling.core.records import SchedulingExternalLinkRecord
 from gvas.scheduling.core.sync import ExternalAccessRevokedError, ExternalEvent
 from gvas.scheduling.core.sync_job import run_sync_round
 from gvas.scheduling.household.calendar import HouseholdCalendar
+from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.records import HouseholdDisplayLinkRecord
 from gvas.scheduling.household.rules import VACATION, WORKING, block_kind, block_title
@@ -334,7 +335,9 @@ async def test_display_key_opens_only_its_household_until_revoked(
 
     app = FastAPI()
     app.include_router(
-        create_household_display_router(links, HouseholdCalendar(factory, clock=clock))
+        create_household_display_router(
+            links, HouseholdCalendar(factory, clock=clock), HouseholdChores(factory, clock=clock)
+        )
     )
     week = {"start": "2026-10-25", "end": "2026-11-01"}
     async with httpx.AsyncClient(
@@ -389,7 +392,10 @@ async def test_pairing_code_swaps_once_for_a_key_within_30_minutes(
     app = FastAPI()
     app.include_router(
         create_household_display_router(
-            links, HouseholdCalendar(factory, clock=clock), monotonic=lambda: ticks[0]
+            links,
+            HouseholdCalendar(factory, clock=clock),
+            HouseholdChores(factory, clock=clock),
+            monotonic=lambda: ticks[0],
         )
     )
     async with httpx.AsyncClient(

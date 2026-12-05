@@ -8,6 +8,8 @@ from collections.abc import Callable
 from datetime import date, datetime
 from html import escape
 from typing import Annotated
+from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response
 from fastapi.responses import HTMLResponse
@@ -16,6 +18,7 @@ from pydantic import BaseModel
 from gvas.domain.owner import CalendarConnectError
 from gvas.infrastructure.household_google import HouseholdGoogleConnect
 from gvas.scheduling.household.calendar import HouseholdCalendar
+from gvas.scheduling.household.chores import Chore, HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 
 _NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
@@ -44,6 +47,22 @@ class RingOut(BaseModel):
     block: str
 
 
+class ChoreOut(BaseModel):
+    id: str
+    member_id: str | None
+    text: str
+    done_at: datetime | None
+
+    @classmethod
+    def of(cls, chore: Chore) -> "ChoreOut":
+        member = str(chore.member_id) if chore.member_id else None
+        return cls(id=str(chore.id), member_id=member, text=chore.text, done_at=chore.done_at)
+
+
+class ChoreTick(BaseModel):
+    done: bool
+
+
 class PairIn(BaseModel):
     code: str
 
@@ -57,6 +76,7 @@ class DisplayOut(BaseModel):
     members: list[MemberOut]
     events: list[EventOut]
     rings: list[RingOut]
+    chores: list[ChoreOut]
     synced_at: datetime | None
     stale: bool
     needs_reconnect: bool
@@ -65,12 +85,27 @@ class DisplayOut(BaseModel):
 def create_household_display_router(
     links: HouseholdDisplayLinks,
     calendar: HouseholdCalendar,
+    chores: HouseholdChores,
     *,
     path: str = "/v1/household/display",
     pair_misses_per_minute: int = 10,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> APIRouter:
+    """The display key reads its household's screen and may cross a chore
+    off or back on; it can change nothing else."""
+
     router = APIRouter()
+
+    async def opened(authorization: str) -> tuple[UUID, str]:
+        scheme, _, token = authorization.partition(" ")
+        found = await links.opened(token.strip()) if scheme.lower() == "bearer" else None
+        if found is None:
+            raise HTTPException(
+                401,
+                "This screen's link was turned off.",
+                headers=_NO_STORE | {"WWW-Authenticate": "Bearer"},
+            )
+        return found
 
     misses: deque[float] = deque()
 
@@ -98,14 +133,7 @@ def create_household_display_router(
         authorization: Annotated[str, Header()] = "",
     ) -> DisplayOut:
         response.headers.update(_NO_STORE)
-        scheme, _, token = authorization.partition(" ")
-        household = await links.household(token.strip()) if scheme.lower() == "bearer" else None
-        if household is None:
-            raise HTTPException(
-                401,
-                "This screen's link was turned off.",
-                headers=_NO_STORE | {"WWW-Authenticate": "Bearer"},
-            )
+        household, _ = await opened(authorization)
         try:
             view = await calendar.view(household, start, end)
         except ValueError as error:
@@ -129,10 +157,27 @@ def create_household_display_router(
                 for e in view.events
             ],
             rings=[RingOut(member_id=str(r.member_id), block=r.block) for r in view.rings],
+            chores=[
+                ChoreOut.of(c) for c in await chores.board(household, ZoneInfo(view.time_zone))
+            ],
             synced_at=view.synced_at,
             stale=view.stale,
             needs_reconnect=view.needs_reconnect,
         )
+
+    @router.post(path + "/chores/{chore_id}", response_model=ChoreOut)
+    async def tick(
+        chore_id: UUID,
+        body: ChoreTick,
+        response: Response,
+        authorization: Annotated[str, Header()] = "",
+    ) -> ChoreOut:
+        response.headers.update(_NO_STORE)
+        household, label = await opened(authorization)
+        chore = await chores.mark(household, chore_id, done=body.done, by=label)
+        if chore is None:
+            raise HTTPException(404, "That chore isn't on the board.", headers=_NO_STORE)
+        return ChoreOut.of(chore)
 
     return router
 
