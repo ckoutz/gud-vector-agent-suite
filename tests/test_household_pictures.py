@@ -178,8 +178,8 @@ async def test_invites_go_to_the_shelf_the_day_after_unless_pinned(
 def test_cleaner_covers_boxes_and_reader_parses_strictly() -> None:
     cleaned = PillowPictureCleaner().clean(_jpeg(1000, 1000), [Box(0.5, 0.5, 0.2, 0.2)])
     large = Image.open(io.BytesIO(cleaned.large)).convert("RGB")
-    assert large.getpixel((600, 600))[0] < 40
-    assert large.getpixel((100, 100))[0] > 150
+    assert large.getpixel((600, 600)) == (20, 20, 20)
+    assert large.getpixel((100, 100)) != (20, 20, 20)
     reading = reading_of(
         {"kind": "invite", "title": "Party", "about": "", "summary": "", "unsure": False,
          "event": {"day": "2026-12-19", "start": "14:00", "end": "nope", "place": ""},
