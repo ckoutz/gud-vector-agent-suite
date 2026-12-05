@@ -13,6 +13,8 @@ from uuid import UUID
 SAMPLE = "Hi, I'm Oma. Did you eat today? Take a jacket, it's cold out."
 MAX_AUDIO_BYTES = 2 * 1024 * 1024
 ASKS_PER_HOUR = 60
+VOICE_TURNS = 6
+VOICE_THREAD_SECONDS = 600
 
 
 class SpeechPort(Protocol):
@@ -21,8 +23,8 @@ class SpeechPort(Protocol):
     async def speak(self, text: str) -> bytes: ...
 
 
-#: (household, what was said, conversation ref) -> Oma's reply.
-Answer = Callable[[UUID, str, str], Awaitable[str]]
+#: (household, what was said, conversation ref, recent turns) -> Oma's reply.
+Answer = Callable[[UUID, str, str, tuple[tuple[str, str], ...]], Awaitable[str]]
 
 
 @dataclass(frozen=True)

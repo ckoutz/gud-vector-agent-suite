@@ -35,6 +35,7 @@ from gvas.application.guarded_checklist_evidence import GuardedChecklistEvidence
 from gvas.application.public_quotes import DEFAULT_DEPLOYMENT
 from gvas.application.quotes import SiteAwareQuoteDelivery
 from gvas.composition import Application, ApplicationPorts, build_application
+from gvas.composition.household_tools import plain_text, without_name
 from gvas.composition.report_publication import ReportArtifactAccess
 from gvas.config import (
     CostCeilingSettings,
@@ -1004,7 +1005,12 @@ def _voice(
     if mom_bot is None or not openai.is_configured:
         return None
 
-    async def answer(household: UUID, text: str, ref: str) -> str:
-        return await mom_bot.answer(BusinessId(household), text, conversation_ref=ref)
+    async def answer(
+        household: UUID, text: str, ref: str, history: tuple[tuple[str, str], ...]
+    ) -> str:
+        reply = await mom_bot.answer(
+            BusinessId(household), without_name(text), history, conversation_ref=ref
+        )
+        return plain_text(reply)
 
     return HouseholdVoice(OpenAIVoice(openai, client), answer)

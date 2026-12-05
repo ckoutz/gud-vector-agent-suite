@@ -50,7 +50,7 @@ class OpenAIVoice:
         try:
             response = await self._client.post(
                 f"{self._settings.api_base_url}/audio/speech",
-                json={"model": TTS_MODEL, "voice": VOICE, "input": text[:1500],
+                json={"model": TTS_MODEL, "voice": VOICE, "input": text[:4096],
                       "instructions": INSTRUCTIONS, "response_format": "mp3"},
                 headers=self._headers(),
                 timeout=30.0,

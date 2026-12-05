@@ -46,6 +46,8 @@ from gvas.scheduling.household.voice import (
     ASKS_PER_HOUR,
     MAX_AUDIO_BYTES,
     SAMPLE,
+    VOICE_THREAD_SECONDS,
+    VOICE_TURNS,
     HouseholdVoice,
 )
 from gvas.scheduling.household.weather import HouseholdWeather, Weather
@@ -557,6 +559,8 @@ def create_household_display_router(
         )  # fmt: skip
 
     voice_asks: dict[UUID, deque[float]] = {}
+    # The screen's last few spoken turns, so "Did you mean Cam?" can be answered.
+    voice_threads: dict[UUID, deque[tuple[float, str, str]]] = {}
     sample_audio: list[str] = []
 
     def speaking(household: UUID) -> HouseholdVoice:
@@ -579,11 +583,16 @@ def create_household_display_router(
             return ""
 
     async def reply_to(talk: HouseholdVoice, household: UUID, screen: UUID, heard: str) -> VoiceOut:
-        reply = (
-            await talk.answer(household, heard, f"display:{screen}")
-            if heard
-            else "I didn't catch that. Hold the button and try again."
-        )
+        if not heard:
+            reply = "I didn't catch that. Hold the button and try again."
+            return VoiceOut(heard="", reply=reply, audio=await said(talk, reply))
+        now = monotonic()
+        turns = voice_threads.setdefault(screen, deque(maxlen=VOICE_TURNS))
+        while turns and now - turns[0][0] > VOICE_THREAD_SECONDS:
+            turns.popleft()
+        history = tuple((role, words) for _, role, words in turns)
+        reply = await talk.answer(household, heard, f"display:{screen}", history)
+        turns.extend(((now, "owner", heard), (now, "assistant", reply)))
         return VoiceOut(heard=heard, reply=reply, audio=await said(talk, reply))
 
     @router.post(path + "/voice", response_model=VoiceOut)
@@ -600,8 +609,14 @@ def create_household_display_router(
         if int(request.headers.get("content-length") or 0) > MAX_AUDIO_BYTES:
             raise HTTPException(413, "That clip is too long.", headers=_NO_STORE)
         talk = speaking(household)
-        audio = await request.body()
-        if not audio or len(audio) > MAX_AUDIO_BYTES:
+        clip = bytearray()
+        async for part in request.stream():
+            clip += part
+            if len(clip) > MAX_AUDIO_BYTES:
+                raise HTTPException(413, "That clip is too long.", headers=_NO_STORE)
+        audio = bytes(clip)
+        del clip
+        if not audio:
             raise HTTPException(422, "No sound came through.", headers=_NO_STORE)
         try:
             heard = (

@@ -48,9 +48,13 @@ async def test_tap_to_talk_answers_by_voice_and_yes_buttons_use_the_same_thread(
     kitchen = await links.issue(business_id, "Kitchen")
     speech = FakeSpeech()
     asked: list[tuple[UUID, str, str]] = []
+    histories: list[tuple[tuple[str, str], ...]] = []
 
-    async def answer(household: UUID, text: str, ref: str) -> str:
+    async def answer(
+        household: UUID, text: str, ref: str, history: tuple[tuple[str, str], ...]
+    ) -> str:
         asked.append((household, text, ref))
+        histories.append(history)
         return "Done." if text == "YES" else 'Start a "pasta" timer for 9 minutes? Reply YES.'
 
     def app_with(voice: HouseholdVoice | None) -> FastAPI:
@@ -83,6 +87,10 @@ async def test_tap_to_talk_answers_by_voice_and_yes_buttons_use_the_same_thread(
 
         yes = await api.post(PATH + "/voice/text", json={"text": "YES"}, headers=key)
         assert yes.json()["reply"] == "Done." and asked[1] == (business_id, "YES", ref)
+        assert histories[0] == () and histories[1] == (
+            ("owner", "Oma, pasta timer 9 minutes"),
+            ("assistant", body["reply"]),
+        )
 
         quiet = await api.post(PATH + "/voice", content=b"hush", headers=key)
         assert quiet.json()["reply"].startswith("I didn't catch that") and len(asked) == 2
