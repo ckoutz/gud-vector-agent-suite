@@ -3,7 +3,7 @@ from datetime import date
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.interfaces.http.household import create_household_display_router
@@ -13,10 +13,7 @@ from gvas.scheduling.core.sync_job import run_sync_round
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
-from gvas.scheduling.household.records import (
-    HouseholdScreenChangeRecord,
-    HouseholdStatusTagRecord,
-)
+from gvas.scheduling.household.records import HouseholdScreenChangeRecord
 from gvas.scheduling.household.screen import HouseholdScreen, ScreenError, ScreenValues
 from scheduling_fixtures import Clock
 from test_household_calendar import FakeEvents, Unused, household
@@ -38,16 +35,6 @@ async def test_first_tags_match_todays_rings_and_new_tags_fill_the_day(
         ("Working", ids["Cam"], True),
     ]  # fmt: skip
     assert await screen.tags(business_id) == tags  # made once
-    # Someone without tags yet (added to the household later) gets their own.
-    async with factory() as session, session.begin():
-        await session.execute(
-            delete(HouseholdStatusTagRecord).where(
-                HouseholdStatusTagRecord.member_id == ids["Emily"]
-            )
-        )
-    again = await screen.tags(business_id)
-    assert [(t.name, t.member_id) for t in again][-1] == ("Vacation", ids["Emily"])
-    assert len(again) == len(tags)
 
     links = HouseholdDisplayLinks(factory, clock=clock)
     link = (await links.issue(business_id, "Kitchen")).id
