@@ -1,6 +1,8 @@
 """Recurring chores for the counter screen's side column. A rule says which
 weekdays and who: one fixed person, the first person in order who is home, or
 taking turns. Home means no all-day Working event that day (Vacation is home).
+Instead of weekdays a rule can follow a status tag: it comes up the day before
+each stretch of that status starts ("the day before Cam's work, laundry").
 
 Who has a chore on a day is decided the first time that day is read and then
 kept, so a late calendar change doesn't move it. A turn skipped because the
@@ -20,8 +22,10 @@ from gvas.scheduling.household.records import (
     HouseholdChoreDayRecord,
     HouseholdChoreRuleRecord,
     HouseholdMemberRecord,
+    HouseholdStatusTagRecord,
 )
 from gvas.scheduling.household.reminders import HouseholdReminders
+from gvas.scheduling.household.screen import HouseholdScreen, StatusTag
 
 KINDS = ("fixed", "home", "turns")
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -31,6 +35,8 @@ MAX_PEOPLE = 8
 #: Who is working on each day from ``start`` up to ``end``, and whether the
 #: calendar copy is out of date.
 WorkingDays = Callable[[UUID, date, date], Awaitable[tuple[dict[date, set[UUID]], bool]]]
+#: (member, status tag) pairs on each day from ``start`` up to ``end``.
+TagDays = Callable[[UUID, date, date], Awaitable[dict[date, set[tuple[UUID, UUID]]]]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +46,7 @@ class ChoreRule:
     kind: str
     people: tuple[UUID, ...]
     weekdays: int
+    before_tag: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +82,22 @@ def say_weekdays(mask: int) -> str:
     return "Every " + (days[0] if len(days) == 1 else ", ".join(days[:-1]) + " and " + days[-1])
 
 
+def say_days(rule: ChoreRule, tag_names: dict[UUID, str]) -> str:
+    if rule.before_tag is None:
+        return say_weekdays(rule.weekdays)
+    return f"The day before each {tag_names.get(rule.before_tag, 'status')} stretch"
+
+
+def _due(rule: ChoreRule, day: date, tagged: dict[date, set[tuple[UUID, UUID]]]) -> bool:
+    if rule.before_tag is None:
+        return bool(rule.weekdays & (1 << day.weekday()))
+
+    def on(d: date) -> bool:
+        return any((p, rule.before_tag) in tagged.get(d, set()) for p in rule.people)
+
+    return on(day + timedelta(days=1)) and not on(day)
+
+
 def pick(
     kind: str, people: tuple[UUID, ...], turn: int, working: set[UUID], names: dict[UUID, str]
 ) -> tuple[UUID, str, int]:
@@ -108,16 +131,23 @@ class HouseholdChoreRules:
         sessions: async_sessionmaker[AsyncSession],
         *,
         working: WorkingDays | None = None,
+        tag_days: TagDays | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._sessions = sessions
         self._clock = clock
         self._reminders = HouseholdReminders(sessions, clock=clock)
-        self._working = working or calendar_working_days(HouseholdCalendar(sessions, clock=clock))
+        calendar = HouseholdCalendar(sessions, clock=clock)
+        self._working = working or calendar_working_days(calendar)
+        self._tag_days = tag_days or calendar_tag_days(calendar)
+
+    async def tags(self, business_id: UUID) -> list[StatusTag]:
+        return await HouseholdScreen(self._sessions, clock=self._clock).tags(business_id)
 
     async def add(
-        self, business_id: UUID, text: str, *, kind: str, people: list[UUID], weekdays: int
-    ) -> UUID:
+        self, business_id: UUID, text: str, *, kind: str, people: list[UUID], weekdays: int,
+        before_tag: UUID | None = None,
+    ) -> UUID:  # fmt: skip
         text = " ".join(text.split())
         if not text or len(text) > 120:
             raise ValueError("A chore needs a short description (up to 120 characters).")
@@ -125,7 +155,9 @@ class HouseholdChoreRules:
             raise ValueError("A chore needs one or more different people.")
         if kind == "fixed" and len(people) != 1:
             raise ValueError("A fixed chore is for one person.")
-        if not 0 < weekdays < 128:
+        if before_tag is not None:
+            weekdays = 0
+        elif not 0 < weekdays < 128:
             raise ValueError("Say which days (like Wednesday).")
         if len(people) > MAX_PEOPLE:
             raise ValueError(f"A chore can rotate among at most {MAX_PEOPLE} people.")
@@ -145,11 +177,15 @@ class HouseholdChoreRules:
                 raise ValueError(
                     "A chore goes to people in this household, not the Family or a pet."
                 )
+            if before_tag is not None:
+                tag = await session.get(HouseholdStatusTagRecord, before_tag)
+                if tag is None or tag.business_id != business_id:
+                    raise ValueError("I don't know that status. The status tags are in Settings.")
             session.add(
                 HouseholdChoreRuleRecord(
                     id=rule_id, business_id=business_id, text=text, kind=kind,
                     people=",".join(str(p) for p in people), weekdays=weekdays, turn=0,
-                    created_at=self._clock(),
+                    before_tag_id=before_tag, created_at=self._clock(),
                 )
             )  # fmt: skip
         return rule_id
@@ -180,7 +216,22 @@ class HouseholdChoreRules:
         zone = await self._reminders.zone(business_id)
         day = self._clock().astimezone(zone).date()
         rules = await self.rules(business_id)
-        due = [r for r in rules if r.weekdays & (1 << day.weekday())]
+        tagged = (
+            await self._tag_days(business_id, day, day + timedelta(days=2))
+            if any(r.before_tag for r in rules)
+            else {}
+        )
+        async with self._sessions() as session:
+            made_today = set(
+                await session.scalars(
+                    select(HouseholdChoreDayRecord.rule_id).where(
+                        HouseholdChoreDayRecord.business_id == business_id,
+                        HouseholdChoreDayRecord.day == day,
+                    )
+                )
+            )
+        # A chore given out today stays, even if tomorrow's status moves later.
+        due = [r for r in rules if r.id in made_today or _due(r, day, tagged)]
         if not due:
             return []
         names = await self._reminders.names(business_id)
@@ -254,6 +305,11 @@ class HouseholdChoreRules:
         rules = await self.rules(business_id)
         names = await self._reminders.names(business_id)
         working, _ = await self._working(business_id, start, start + timedelta(days=days))
+        tagged = (
+            await self._tag_days(business_id, start, start + timedelta(days=days + 1))
+            if any(r.before_tag for r in rules)
+            else {}
+        )
         async with self._sessions() as session:
             turns = {
                 r.id: r.turn
@@ -266,7 +322,7 @@ class HouseholdChoreRules:
         for offset in range(1, days):
             day = start + timedelta(days=offset)
             for rule in rules:
-                if not rule.weekdays & (1 << day.weekday()):
+                if not _due(rule, day, tagged):
                     continue
                 member, note, turns[rule.id] = pick(
                     rule.kind, rule.people, turns[rule.id], working.get(day, set()), names
@@ -299,7 +355,7 @@ class HouseholdChoreRules:
 
 def _rule(row: HouseholdChoreRuleRecord) -> ChoreRule:
     people = tuple(UUID(p) for p in row.people.split(",") if p)
-    return ChoreRule(row.id, row.text, row.kind, people, row.weekdays)
+    return ChoreRule(row.id, row.text, row.kind, people, row.weekdays, row.before_tag_id)
 
 
 def calendar_working_days(calendar: HouseholdCalendar) -> WorkingDays:
@@ -323,3 +379,25 @@ def calendar_working_days(calendar: HouseholdCalendar) -> WorkingDays:
         return out, view.stale
 
     return working
+
+
+def calendar_tag_days(calendar: HouseholdCalendar) -> TagDays:
+    async def tagged(
+        business_id: UUID, start: date, end: date
+    ) -> dict[date, set[tuple[UUID, UUID]]]:
+        view = await calendar.view(business_id, start, end)
+        groups = {m.id for m in view.members if m.is_group}
+        people = {m.id for m in view.members if not m.is_group}
+        out: dict[date, set[tuple[UUID, UUID]]] = {}
+        for event in view.events:
+            if event.tag is None or not isinstance(event.start, date):
+                continue
+            whose = people if event.member_id in groups else {event.member_id}
+            day = max(event.start, start)
+            last = min(event.end, end) if isinstance(event.end, date) else end
+            while day < last:
+                out.setdefault(day, set()).update((m, event.tag) for m in whose)
+                day += timedelta(days=1)
+        return out
+
+    return tagged
