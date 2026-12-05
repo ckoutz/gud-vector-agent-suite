@@ -385,9 +385,12 @@ async def test_pairing_code_swaps_once_for_a_key_within_30_minutes(
     assert await links.household(issued.token) is None
     assert await links.household(issued.token.replace("-", "")) is None
 
+    ticks = [0.0]
     app = FastAPI()
     app.include_router(
-        create_household_display_router(links, HouseholdCalendar(factory, clock=clock))
+        create_household_display_router(
+            links, HouseholdCalendar(factory, clock=clock), monotonic=lambda: ticks[0]
+        )
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://api"
@@ -415,3 +418,10 @@ async def test_pairing_code_swaps_once_for_a_key_within_30_minutes(
         revoked = await links.issue_code(business_id, "Revoked")
         assert await links.revoke(business_id, revoked.id)
         assert (await pair(revoked.token)).status_code == 404
+
+        for _ in range(6):
+            assert (await pair("WRONG-ONE")).status_code == 404
+        fresh = await links.issue_code(business_id, "After misses")
+        assert (await pair(fresh.token)).status_code == 429
+        ticks[0] += 61
+        assert (await pair(fresh.token)).status_code == 200
