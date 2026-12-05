@@ -55,7 +55,11 @@ def _household() -> Any:
 @pytest.mark.asyncio
 async def test_add_event_proposes_then_adds_once_confirmed() -> None:
     events, business = FakeEvents(), _household()
-    tool = AddEvent(events)
+
+    async def pacific(_: UUID) -> ZoneInfo:
+        return LA
+
+    tool = AddEvent(events, pacific)
     plan = await tool.prepare(
         business, {"title": "Vet for Murphy", "start": "2026-12-05T15:00", "end": None}
     )
@@ -88,7 +92,7 @@ async def test_add_event_proposes_then_adds_once_confirmed() -> None:
         with pytest.raises(OwnerChangeRefusedError):
             await tool.prepare(business, bad)
     with pytest.raises(OwnerChangeRefusedError, match="isn't set up"):
-        await AddEvent(None).prepare(business, {"title": "x", "start": "2026-12-05"})
+        await AddEvent(None, pacific).prepare(business, {"title": "x", "start": "2026-12-05"})
 
 
 @pytest.mark.asyncio
