@@ -371,3 +371,47 @@ async def test_display_key_opens_only_its_household_until_revoked(
     [listed] = await links.links(business_id)
     assert listed.revoked_at == clock() and listed.last_seen_at == clock()
     assert await links.links(other_id) == []
+
+
+@pytest.mark.asyncio
+async def test_pairing_code_swaps_once_for_a_key_within_30_minutes(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, Clock()
+    business_id, _ = await household(factory, clock)
+    links = HouseholdDisplayLinks(factory, clock=clock)
+    issued = await links.issue_code(business_id, "Kitchen iPad")
+    assert len(issued.token) == 9 and issued.token[4] == "-"
+    assert await links.household(issued.token) is None
+    assert await links.household(issued.token.replace("-", "")) is None
+
+    app = FastAPI()
+    app.include_router(
+        create_household_display_router(links, HouseholdCalendar(factory, clock=clock))
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as api:
+
+        async def pair(code: str) -> httpx.Response:
+            return await api.post("/v1/household/display/pair", json={"code": code})
+
+        typed = f"  {issued.token.replace('-', '').lower()} "
+        paired = await pair(typed)
+        assert paired.status_code == 200 and paired.headers["cache-control"] == "no-store"
+        token = paired.json()["token"]
+        assert await links.household(token) == business_id
+        again = await api.post("/v1/household/display/pair", json={"code": issued.token})
+        assert again.status_code == 404
+        assert (
+            await api.post("/v1/household/display/pair", json={"code": "nope"})
+        ).status_code == 404
+
+        late = await links.issue_code(business_id, "Late")
+        clock.advance(timedelta(minutes=31))
+        assert (
+            await api.post("/v1/household/display/pair", json={"code": late.token})
+        ).status_code == 404
+        revoked = await links.issue_code(business_id, "Revoked")
+        assert await links.revoke(business_id, revoked.id)
+        assert (await pair(revoked.token)).status_code == 404

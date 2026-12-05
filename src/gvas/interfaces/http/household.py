@@ -41,6 +41,14 @@ class RingOut(BaseModel):
     block: str
 
 
+class PairIn(BaseModel):
+    code: str
+
+
+class PairOut(BaseModel):
+    token: str
+
+
 class DisplayOut(BaseModel):
     time_zone: str
     members: list[MemberOut]
@@ -58,6 +66,14 @@ def create_household_display_router(
     path: str = "/v1/household/display",
 ) -> APIRouter:
     router = APIRouter()
+
+    @router.post(path + "/pair", response_model=PairOut)
+    async def pair(body: PairIn, response: Response) -> PairOut:
+        response.headers.update(_NO_STORE)
+        token = await links.redeem(body.code[:40])
+        if token is None:
+            raise HTTPException(404, "That code didn't work.", headers=_NO_STORE)
+        return PairOut(token=token)
 
     @router.get(path, response_model=DisplayOut)
     async def display(
