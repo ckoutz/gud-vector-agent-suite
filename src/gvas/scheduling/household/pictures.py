@@ -208,6 +208,7 @@ class HouseholdPictures:
         pinned: list[str] = []
         requests: list[str] = []
         failed = 0
+        unread = 0
         for picture_id in ids:
             async with self._sessions() as session:
                 row = await session.get(HouseholdPictureRecord, picture_id)
@@ -223,8 +224,9 @@ class HouseholdPictures:
                     today=today,
                 )
             except PictureError:
-                failed += 1
-                await self._discard(picture_id)
+                # Often a passing outage: keep the original (it stays unused
+                # and is cleared after NEW_KEPT_FOR) and ask for it again.
+                unread += 1
                 continue
             kind = reading.kind if reading.kind in KINDS else "photo"
             member: UUID | None = None
@@ -267,9 +269,12 @@ class HouseholdPictures:
             elif cleaned is None:
                 pinned[-1] += " (as a text card; I couldn't hide the private bits on the picture)"
         await self._make_room(business_id)
+        again = " I couldn't read it just now; please send it again in a bit."
         if not pinned:
-            return Processed("I couldn't use that picture.")
+            return Processed(("" if unread else "I couldn't use that picture.") + again.strip() if unread else "I couldn't use that picture.")
         reply = "Pinned " + ", ".join(pinned) + " on the board."
+        if unread:
+            reply += f" I couldn't read {'one picture' if unread == 1 else f'{unread} pictures'} just now; please send it again in a bit."
         if failed:
             reply += f" I couldn't open {'one picture' if failed == 1 else f'{failed} pictures'}."
         return Processed(reply, requests[0] if requests else None)
