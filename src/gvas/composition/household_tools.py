@@ -569,22 +569,27 @@ class AddChoreRule(_Change):
         kind = str(args.get("kind") or "")
         names = [str(n) for n in args.get("people") or []]
         status = " ".join(str(args.get("before_status") or "").split()).casefold()
-        tag = None
-        if status:
-            tags = [t for t in await self._rules.tags(household) if t.enabled]
-            tag = next(
-                (t for t in tags if status in (t.name.casefold(), t.trigger.casefold())), None
-            )
-            if tag is None:
-                known = ", ".join(t.name for t in tags) or "none yet"
-                raise OwnerChangeRefusedError(
-                    f"I don't know that status. The ones in Settings: {known}."
-                )
         try:
-            mask = 0 if tag else weekday_mask([str(d) for d in args.get("days") or []])
+            mask = 0 if status else weekday_mask([str(d) for d in args.get("days") or []])
             people = [await self._reminders.member_id(household, n) for n in names]
         except (ValueError, ReminderError) as error:
             raise OwnerChangeRefusedError(str(error)) from error
+        tag = None
+        if status:
+            tags = [t for t in await self._rules.tags(household) if t.enabled]
+            named = [t for t in tags if status in (t.name.casefold(), t.trigger.casefold())]
+            # A tag only reads its own person's calendar (or everyone's), so
+            # take the one for these people: theirs first, then everyone's.
+            tag = next((t for t in named if t.member_id in people), None) or next(
+                (t for t in named if t.member_id is None), None
+            )
+            if tag is None:
+                known = ", ".join(dict.fromkeys(t.name for t in tags)) or "none yet"
+                raise OwnerChangeRefusedError(
+                    f"I don't know that status for them. The ones in Settings: {known}."
+                    if named
+                    else f"I don't know that status. The ones in Settings: {known}."
+                )
         if kind not in ("fixed", "home", "turns") or not people or None in people:
             raise OwnerChangeRefusedError("Say who does it (like Cam, or Emily if he's working).")
         for name, member in zip(names, people, strict=True):
