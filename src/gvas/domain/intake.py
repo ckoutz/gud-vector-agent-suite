@@ -632,9 +632,10 @@ def pick_offer_slots(
 ) -> tuple[AvailableSlot, ...]:
     """Up to ``limit`` slots spread over the next business days.
 
-    Only slots inside the following ``SLOT_OFFER_BUSINESS_DAYS`` weekdays are
-    considered; one slot per day is taken first, then days are revisited so a
-    sparse week still yields up to ``limit`` options.
+    Only slots from tomorrow through the ``SLOT_OFFER_BUSINESS_DAYS``-th
+    weekday ahead (weekends inside that span included) are considered; one
+    slot per day is taken first, then days are revisited so a sparse week
+    still yields up to ``limit`` options.
     """
 
     if not slots:
@@ -643,7 +644,13 @@ def pick_offer_slots(
     # same zone or a business a day behind the server's clock loses the first
     # day entirely.
     anchor = now.astimezone(slots[0].start.tzinfo)
-    allowed_days = next_business_days(anchor, SLOT_OFFER_BUSINESS_DAYS)
+    # The window spans the next business days, and a weekend inside it counts
+    # too: the calendar only returns days the business is actually open.
+    last_day = max(next_business_days(anchor, SLOT_OFFER_BUSINESS_DAYS))
+    first_day = anchor.date() + timedelta(days=1)
+    allowed_days = {
+        first_day + timedelta(days=offset) for offset in range((last_day - first_day).days + 1)
+    }
     by_day: dict[date, list[AvailableSlot]] = {}
     for slot in sorted(slots, key=lambda slot: slot.start):
         if slot.start <= now:
@@ -1285,6 +1292,9 @@ class BookingResult(IntakeModel):
     # The provider event type used for the booking, when the adapter knows
     # it — lets webhooks confirm they belong to this request.
     event_type_uri: str | None = None
+    # The booked event itself, when the adapter creates it directly (our
+    # engine); a provider that books through a webhook leaves it unset.
+    event_uri: str | None = None
 
 
 class BookingEventKind(StrEnum):
