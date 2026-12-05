@@ -120,7 +120,13 @@ class EngineAvailability:
                 start=request.slot_start,
                 end=request.slot_end,
                 title=request.invitee_name,
-                details=VisitDetails(address=request.address, job_description=request.details),
+                details=VisitDetails(
+                    name=request.invitee_name,
+                    email=request.invitee_email,
+                    phone=request.invitee_phone,
+                    address=request.address,
+                    job_description=request.details,
+                ),
                 reference=request.reference,
             )
         except SlotTakenError:
@@ -132,7 +138,10 @@ class EngineAvailability:
                 raise AvailabilityError("that time is already booked") from None
             return BookingResult(kind=BookingKind.LINK, link=site_url, event_type_uri=uri)
         return BookingResult(
-            kind=BookingKind.BOOKED, event_type_uri=uri, event_uri=f"{EVENT_URI_PREFIX}{event_id}"
+            kind=BookingKind.BOOKED,
+            event_type_uri=uri,
+            sends_own_messages=True,
+            event_uri=f"{EVENT_URI_PREFIX}{event_id}",
         )
 
     async def find_booking(self, request: BookingRequest) -> BookingResult | None:

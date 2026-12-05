@@ -76,6 +76,7 @@ from gvas.infrastructure.demo import (
     LoggedOwnerReply,
     LoggedPortalLoginEmail,
     LoggedReportEmail,
+    LoggedVisitEmail,
     NoAttachments,
 )
 from gvas.infrastructure.object_storage import R2ObjectStorage
@@ -99,6 +100,7 @@ from gvas.infrastructure.resend import (
     ResendPortalLoginEmailAdapter,
     ResendQuoteDeliveryAdapter,
     ResendReportEmailAdapter,
+    ResendVisitEmailAdapter,
 )
 from gvas.infrastructure.scheduler_switch import (
     SchedulerBookedEvents,
@@ -139,11 +141,14 @@ from gvas.infrastructure.telnyx.installations import (
     parse_telnyx_installations,
 )
 from gvas.infrastructure.usage_ledger import SqlUsageLedger
+from gvas.infrastructure.visit_links import VisitLinkService
 from gvas.interfaces.http.app import create_app
 from gvas.interfaces.http.owner import create_owner_router
 from gvas.interfaces.http.portal import create_portal_router
 from gvas.interfaces.http.public import PerIpRateLimiter, create_public_router
+from gvas.interfaces.http.visits import create_visit_router
 from gvas.interfaces.logging_setup import configure_logging
+from gvas.scheduling.core.engine import SchedulingEngine
 
 if TYPE_CHECKING:
     from gvas.interfaces.demo_sandboxes import DemoSandboxes
@@ -530,6 +535,7 @@ def build_demo_ports(
         intake_agent=OpenAIIntakeAgent(settings.openai, client, usage_ledger=usage_ledger),
         owner_assistant=OpenAIOwnerAssistant(settings.openai, client, usage_ledger=usage_ledger),
         customer_email=customer_email,
+        visit_email=LoggedVisitEmail(),
         owner_email=LoggedOwnerEmail(),
         quote_delivery=SiteAwareQuoteDelivery(customer_email),
         customer_text=LoggedCustomerText(),
@@ -659,6 +665,7 @@ def build_production_ports(
             owner_email, settings.resend.alert_to_address
         ),
         customer_email=resend_quotes,
+        visit_email=ResendVisitEmailAdapter(settings.resend, client),
         owner_email=owner_email,
         quote_delivery=quote_delivery,
         customer_text=customer_text,
@@ -728,6 +735,9 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
             site_urls = await SqlBusinessRepository(session).list_site_urls()
         return frozenset(site_urls) | resolved.public_api.extra_origins()
 
+    routers.append(
+        create_visit_router(VisitLinkService(session_factory, SchedulingEngine(session_factory)))
+    )
     routers.append(
         create_public_router(
             application.public_quotes,
