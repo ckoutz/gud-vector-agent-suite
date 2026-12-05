@@ -254,9 +254,12 @@ class HouseholdReminders:
                 return False
             if row.repeat == ONCE and due_at <= self._clock():
                 raise ReminderError("That time has already passed.")
-            row.due_at = due_at.astimezone(UTC)
-            if row.repeat == MONTHLY:
+            # A time-only change keeps the repeat day (a 31st shown on Feb 28 stays the 31st).
+            if row.repeat == MONTHLY and due_at.astimezone(zone).date() != (
+                row.due_at.astimezone(zone).date()
+            ):
                 row.anchor_day = due_at.astimezone(zone).day
+            row.due_at = due_at.astimezone(UTC)
         return True
 
     async def log(
