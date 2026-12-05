@@ -241,6 +241,27 @@ class HouseholdReminders:
             )
         return bool(getattr(result, "rowcount", 0))
 
+    async def move(
+        self, business_id: UUID, reminder_id: UUID, *, due_at: datetime, zone: ZoneInfo
+    ) -> bool:
+        """Moves an active reminder's next time (and a monthly one's day)."""
+
+        if due_at.tzinfo is None:
+            raise ReminderError("The reminder needs a time.")
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdReminderRecord, reminder_id, with_for_update=True)
+            if row is None or row.business_id != business_id or not row.active:
+                return False
+            if row.repeat == ONCE and due_at <= self._clock():
+                raise ReminderError("That time has already passed.")
+            # A time-only change keeps the repeat day (a 31st shown on Feb 28 stays the 31st).
+            if row.repeat == MONTHLY and due_at.astimezone(zone).date() != (
+                row.due_at.astimezone(zone).date()
+            ):
+                row.anchor_day = due_at.astimezone(zone).day
+            row.due_at = due_at.astimezone(UTC)
+        return True
+
     async def log(
         self,
         business_id: UUID,

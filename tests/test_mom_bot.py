@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -9,18 +9,31 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.composition.household_tools import AddEvent, HouseholdAwareAnswering
+from gvas.composition.household_tools import (
+    AddEvent,
+    HouseholdAwareAnswering,
+    MoveReminder,
+    _say_span,
+    plain_text,
+)
 from gvas.composition.production import (
     ProductionConfigurationError,
     _require_separate_household_numbers,
 )
 from gvas.domain.identifiers import BusinessId
+from gvas.domain.messages import ConversationRef
 from gvas.domain.owner_assistant import OwnerChangeRefusedError
 from gvas.infrastructure.household_google import (
     ADD_EVENTS_SCOPE,
     HOUSEHOLD_SCOPES,
     HouseholdEventsUnavailableError,
     HouseholdEventWriter,
+)
+from gvas.infrastructure.models import (
+    Conversation,
+    InboundMessage,
+    OutboundMessage,
+    OwnerChannelEndpoint,
 )
 from gvas.infrastructure.telnyx.config import TelnyxSettings
 from gvas.infrastructure.telnyx.delivery import (
@@ -33,6 +46,11 @@ from gvas.infrastructure.telnyx.household_text import TelnyxHouseholdTexter
 from gvas.infrastructure.telnyx.installations import TelnyxInstallation
 from gvas.scheduling.core.records import SchedulingExternalLinkRecord
 from gvas.scheduling.household.calendar import HouseholdCalendar
+from gvas.scheduling.household.records import (
+    HouseholdReminderRecord,
+    HouseholdReminderSendRecord,
+)
+from gvas.scheduling.household.reminders import HouseholdReminders
 from scheduling_fixtures import Clock, seed_business
 
 LA = ZoneInfo("America/Los_Angeles")
@@ -226,3 +244,148 @@ async def test_households_get_mom_bot_and_businesses_keep_gus(
     assert await router.answer(BusinessId(business), "hi") == "gus"
     assert await router.answer(BusinessId(household), "hi") == "mom bot"
     assert UTC
+
+
+class Recorder:
+    def __init__(self) -> None:
+        self.history: Any = None
+
+    async def answer(self, business_id: Any, text: str, history: Any = (), *,
+                     conversation_ref: str = "") -> str:  # fmt: skip
+        self.history = history
+        return "ok"
+
+
+@pytest.mark.asyncio
+async def test_mom_bot_sees_the_last_few_texts_of_its_thread(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, Clock()
+    household = await seed_business(factory, "household")
+    await HouseholdCalendar(factory, clock=clock).add_member(
+        household, name="Cam", time_zone="America/Los_Angeles"
+    )
+    endpoint, mine, other = uuid4(), uuid4(), uuid4()
+    now = clock()
+
+    def text(words: str) -> list[Any]:
+        return [{"kind": "text", "text": words}]
+
+    async with factory() as session, session.begin():
+        session.add(OwnerChannelEndpoint(id=endpoint, business_id=household,
+                                         source_namespace="test", external_endpoint_id="e",
+                                         routing={}))  # fmt: skip
+        await session.flush()
+        for conversation, external in ((mine, CAM), (other, "+14155550123")):
+            session.add(Conversation(id=conversation, business_id=household,
+                                     endpoint_id=endpoint, external_conversation_id=external,
+                                     routing={}))  # fmt: skip
+        await session.flush()
+        said = (
+            (mine, "old news", "old reply", timedelta(hours=3)),
+            (mine, "every Wed 6 PM remind me trash", 'Remind you "trash"?', timedelta(minutes=5)),
+            (mine, "Yes", 'Done: I\'ll remind you "trash".', timedelta(minutes=4)),
+            (other, "someone else", "their reply", timedelta(minutes=3)),
+            (mine, "When?", None, timedelta(0)),
+        )  # fmt: skip
+        for n, (conversation, words, reply, ago) in enumerate(said):
+            inbound = uuid4()
+            session.add(InboundMessage(id=inbound, business_id=household, endpoint_id=endpoint,
+                                       conversation_id=conversation, message_key=f"m{n}",
+                                       sender_external_id=CAM, sender_role="owner",
+                                       received_at=now - ago, parts=text(words),
+                                       routing={}))  # fmt: skip
+            await session.flush()
+            if reply:
+                session.add(OutboundMessage(business_id=household, conversation_id=conversation,
+                                            inbound_message_id=inbound, parts=text(reply),
+                                            status="delivered",
+                                            correlation_id=f"r{n}"))  # fmt: skip
+    reminders = HouseholdReminders(factory, clock=clock)
+    cam = await reminders.member_id(household, "Cam")
+    trash = await reminders.add(household, title="trash", repeat="weekly", zone=LA,
+                                member_id=cam, due_at=now + timedelta(days=1))  # fmt: skip
+    async with factory() as session, session.begin():
+        session.add(HouseholdReminderSendRecord(reminder_id=trash, due_at=now,
+                                                claimed_at=now - timedelta(minutes=2)))  # fmt: skip
+    mom_bot, gus = Recorder(), Recorder()
+    router = HouseholdAwareAnswering(gus, mom_bot, factory, clock=clock)
+    ref = str(ConversationRef(business_id=BusinessId(household), external_conversation_id=CAM))
+    await router.answer(BusinessId(household), "When?", conversation_ref=ref)
+    assert mom_bot.history == (
+        ("user", "every Wed 6 PM remind me trash"),
+        ("assistant", 'Remind you "trash"?'),
+        ("user", "Yes"),
+        ("assistant", 'Done: I\'ll remind you "trash".'),
+        ("assistant", "Reminder: trash (Cam)"),
+    )
+    await router.answer(BusinessId(household), "When?", conversation_ref="unknown")
+    assert mom_bot.history == ()
+
+
+@pytest.mark.asyncio
+async def test_move_reminder_proposes_then_moves_it(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, Clock()
+    household = await seed_business(factory, "household")
+    await HouseholdCalendar(factory, clock=clock).add_member(
+        household, name="Cam", time_zone="America/Los_Angeles"
+    )
+    reminders = HouseholdReminders(factory, clock=clock)
+    reminder = await reminders.add(household, title="trash", repeat="weekly", zone=LA,
+                                   due_at=datetime(2026, 12, 9, 18, tzinfo=LA))  # fmt: skip
+    business: Any = SimpleNamespace(business_id=household, timezone="America/Los_Angeles")
+    tool = MoveReminder(reminders)
+    plan = await tool.prepare(business, {"reminder_id": str(reminder), "when": "2026-12-09T19:00"})
+    assert plan.summary == 'Move the reminder "trash" to Wed Dec 9, 7:00 PM, every week?'
+    assert (await reminders.get(household, reminder)).due_at == datetime(2026, 12, 9, 18, tzinfo=LA)  # type: ignore[union-attr]
+    assert await tool.apply(business, plan.arguments) == 'Moved the reminder "trash".'
+    assert (await reminders.get(household, reminder)).due_at == datetime(2026, 12, 9, 19, tzinfo=LA)  # type: ignore[union-attr]
+    with pytest.raises(OwnerChangeRefusedError, match="can't find"):
+        await tool.prepare(business, {"reminder_id": str(uuid4()), "when": "2026-12-09T19:00"})
+    await reminders.cancel(household, reminder)
+    with pytest.raises(OwnerChangeRefusedError, match="already stopped"):
+        await tool.apply(business, plan.arguments)
+
+
+@pytest.mark.asyncio
+async def test_moving_a_monthly_reminders_time_keeps_its_day(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, Clock()
+    household = await seed_business(factory, "household")
+    await HouseholdCalendar(factory, clock=clock).add_member(
+        household, name="Cam", time_zone="America/Los_Angeles"
+    )
+    reminders = HouseholdReminders(factory, clock=clock)
+    rent = await reminders.add(household, title="rent", repeat="monthly", zone=LA,
+                               due_at=datetime(2027, 1, 31, 9, tzinfo=LA))  # fmt: skip
+    async with factory() as session, session.begin():
+        row = await session.get(HouseholdReminderRecord, rent)
+        assert row is not None
+        row.due_at = datetime(2027, 2, 28, 9, tzinfo=LA)
+    assert await reminders.move(household, rent, due_at=datetime(2027, 2, 28, 19, tzinfo=LA),
+                                zone=LA)  # fmt: skip
+    async with factory() as session:
+        row = await session.get(HouseholdReminderRecord, rent)
+        assert row is not None and row.anchor_day == 31
+    await reminders.move(household, rent, due_at=datetime(2027, 3, 5, 19, tzinfo=LA), zone=LA)
+    async with factory() as session:
+        row = await session.get(HouseholdReminderRecord, rent)
+        assert row is not None and row.anchor_day == 5
+
+
+def test_calendar_spans_and_plain_text() -> None:
+    assert _say_span(date(2026, 12, 6), date(2026, 12, 13), LA) == (
+        "Sun Dec 6 through Sat Dec 12, all day"
+    )
+    assert _say_span(date(2026, 12, 6), date(2026, 12, 7), LA) == "Sun Dec 6, all day"
+    start = datetime(2026, 12, 10, 9, tzinfo=LA)
+    assert _say_span(start, datetime(2026, 12, 10, 10, tzinfo=LA), LA) == (
+        "Thu Dec 10, 9:00 AM to 10:00 AM"
+    )
+    assert plain_text("Sure\u2014what day? It\u2019s Dec 6\u201312 \u201cWorking\u201d") == (
+        'Sure, what day? It\'s Dec 6 to 12 "Working"'
+    )
+    assert plain_text("about \u2014 an event") == "about, an event"
