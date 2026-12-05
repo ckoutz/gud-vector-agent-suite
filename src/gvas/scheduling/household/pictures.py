@@ -27,6 +27,7 @@ UNDO_FOR = timedelta(hours=24)
 MAX_BYTES = 5_000_000
 KINDS = ("photo", "invite", "mail", "doc")
 IMAGE_NAMES = ("original", "small", "large")
+PICTURE_PREFIX = "[picture:"
 FILLER = {"the", "a", "my", "that", "this", "card", "picture", "down", "take"}
 
 

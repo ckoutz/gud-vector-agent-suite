@@ -28,6 +28,7 @@ from gvas.infrastructure.models import Conversation, InboundMessage, OutboundMes
 from gvas.scheduling.core.records import SchedulingResourceRecord
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
+from gvas.scheduling.household.pictures import PICTURE_PREFIX, HouseholdPictures, PictureError
 from gvas.scheduling.household.records import HouseholdReminderRecord, HouseholdReminderSendRecord
 from gvas.scheduling.household.reminders import (
     REPEATS,
@@ -774,10 +775,94 @@ def _span(start: object, end: object, zone: ZoneInfo) -> tuple[datetime | date, 
     return begins, ends
 
 
+class _CardChange(_Change):
+    """Take down, pin or unpin a picture card on the cork board (after YES)."""
+
+    action = ""
+
+    def __init__(self, reminders: HouseholdReminders, pictures: HouseholdPictures) -> None:
+        super().__init__(reminders)
+        self._pictures = pictures
+
+    async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
+        household, _ = await self.household(business)
+        which = " ".join(str(args.get("which") or "").split())
+        try:
+            card = await self._pictures.find(household, which, deleted=self.action == "back")
+        except PictureError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+        name = card.title or {"photo": "the photo", "invite": "the invitation"}.get(
+            card.kind, "that card"
+        )
+        asks = {
+            "down": f"Take down {name}? You can bring it back for a day.",
+            "pin": f"Pin {name} so it stays on the board?",
+            "unpin": f"Unpin {name}?",
+            "back": f"Put {name} back on the board?",
+        }
+        return OwnerChangePlan(
+            summary=asks[self.action], arguments={"card": str(card.id), "name": name}
+        )
+
+    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+        household, _ = await self.household(business)
+        card, name = UUID(str(arguments["card"])), str(arguments["name"])
+        try:
+            if self.action == "down":
+                await self._pictures.delete(household, card, by="text")
+                return f'Took down {name}. Text "put it back" within a day to undo.'
+            if self.action == "pin":
+                await self._pictures.pin(household, card)
+                return f"Pinned {name}."
+            if self.action == "unpin":
+                await self._pictures.unpin(household, card)
+                return f"Unpinned {name}."
+            await self._pictures.undelete(household, card)
+            return f"Put {name} back on the board."
+        except PictureError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+
+
+_WHICH = {
+    "which": {"type": "string", "description": "Words naming the card, like 'dentist letter'."}
+}
+
+
+class TakeDownCard(_CardChange):
+    action = "down"
+    spec = OwnerAssistantTool(
+        "change_take_down_card", "Propose taking a picture card off the cork board.", _WHICH
+    )
+
+
+class PinCard(_CardChange):
+    action = "pin"
+    spec = OwnerAssistantTool(
+        "change_pin_card",
+        "Propose pinning (keeping) a picture card so it never moves to the shelf.",
+        _WHICH,
+    )
+
+
+class UnpinCard(_CardChange):
+    action = "unpin"
+    spec = OwnerAssistantTool("change_unpin_card", "Propose unpinning a picture card.", _WHICH)
+
+
+class PutCardBack(_CardChange):
+    action = "back"
+    spec = OwnerAssistantTool(
+        "change_put_card_back",
+        "Propose putting back a picture card taken down in the last day.",
+        _WHICH,
+    )
+
+
 def mom_bot_change_tools(
     sessions: async_sessionmaker[AsyncSession],
     *,
     events: HouseholdEventPort | None = None,
+    pictures: HouseholdPictures | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> tuple[OwnerChangeTool, ...]:
     reminders = HouseholdReminders(sessions, clock=now)
@@ -794,6 +879,11 @@ def mom_bot_change_tools(
         CancelReminder(reminders),
         MoveReminder(reminders),
         AddEvent(events, reminders.zone, reminders.event_calendar),
+        *(
+            tool(reminders, pictures)
+            for tool in (TakeDownCard, PinCard, UnpinCard, PutCardBack)
+            if pictures is not None
+        ),
     )
 
 
@@ -810,8 +900,10 @@ class HouseholdAwareAnswering:
         mom_bot: OwnerAnswering,
         sessions: async_sessionmaker[AsyncSession],
         *,
+        pictures: HouseholdPictures | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
+        self._pictures = pictures
         self._owner = owner
         self._mom_bot = mom_bot
         self._sessions = sessions
@@ -830,6 +922,8 @@ class HouseholdAwareAnswering:
             return await self._owner.answer(
                 business_id, text, history, conversation_ref=conversation_ref
             )
+        if text.startswith(PICTURE_PREFIX):
+            return await self._picture(business_id, text, conversation_ref)
         if not history and conversation_ref:
             history = await self._thread(UUID(str(business_id)), text, conversation_ref)
         return plain_text(
@@ -837,6 +931,32 @@ class HouseholdAwareAnswering:
                 business_id, text, history, conversation_ref=conversation_ref
             )
         )
+
+    async def _picture(self, business_id: BusinessId, text: str, conversation_ref: str) -> str:
+        """Pins the pictures the text brought; an invitation's event goes to
+        Mom Bot's usual add-an-event step, so it still waits for YES."""
+
+        if self._pictures is None:
+            return "Pictures aren't set up yet."
+        listed, _, caption = text[len(PICTURE_PREFIX) :].partition("]")
+        ids = []
+        for raw in listed.split(","):
+            try:
+                ids.append(UUID(raw.strip()))
+            except ValueError:
+                continue
+        try:
+            done = await self._pictures.process(UUID(str(business_id)), ids, caption.strip())
+        except PictureError as error:
+            return str(error)
+        if done.event_request is None:
+            return done.reply
+        offer = plain_text(
+            await self._mom_bot.answer(
+                business_id, done.event_request, (), conversation_ref=conversation_ref
+            )
+        )
+        return f"{done.reply} {offer}"
 
     async def _thread(
         self, business_id: UUID, text: str, conversation_ref: str
