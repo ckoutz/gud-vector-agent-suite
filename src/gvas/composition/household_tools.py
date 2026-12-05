@@ -9,9 +9,11 @@ from typing import Any, Protocol
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.domain.identifiers import BusinessId, JsonValue
+from gvas.domain.messages import ConversationRef
 from gvas.domain.owner_assistant import (
     OWNER_ASSISTANT_REPLY_MAX_CHARS,
     OwnerAnswering,
@@ -21,6 +23,7 @@ from gvas.domain.owner_assistant import (
     OwnerChangeTool,
 )
 from gvas.domain.repositories import BusinessRecord
+from gvas.infrastructure.models import Conversation, InboundMessage, OutboundMessage
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.reminders import (
@@ -43,10 +46,13 @@ member is texting you. Today and the household's name are in the first message.
   happens until the member replies YES, and the system asks for that itself.
   Never say a change is done, and never ask for YES in your own words.
   Propose at most one change per message.
-- Read typos and shorthand as what they plainly mean. You don't see earlier
-  texts, so when a change needs something the member didn't give (a day or
-  time), ask them to send the whole request again with it, with an example
-  (like "Remind me Murphy's Simparica Jan 1 at 9am").
+- Read typos and shorthand as what they plainly mean. The last few texts of
+  this thread come before the new one; use them for short follow-ups like
+  "When?", "What time?", "Cancel that" or "Change it to 7 PM" (look the
+  reminder or event up with the tools to get its id and time). If a change
+  still needs something the member didn't give (a day or time), ask for just
+  that, in one short question.
+- Write plain sentences. Don't join words with hyphens or dashes.
 - A reminder is texted at its time (never between 9 PM and 7 AM; it waits for
   7 AM). "done"/"gave it" after a reminder means log it as done.
 - Chores go on a person's sticky on the counter screen; they are crossed off
@@ -288,6 +294,46 @@ class CancelReminder(_Change):
         return f'Stopped the reminder "{arguments["what"]}".'
 
 
+class MoveReminder(_Change):
+    spec = OwnerAssistantTool(
+        "change_move_reminder",
+        "Propose moving a reminder (its id from `reminders`) to a new time; a repeating "
+        "one keeps repeating from there.",
+        {"reminder_id": {"type": "string"}, "when": _WHEN},
+    )
+
+    async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
+        household, zone = await self.household(business)
+        try:
+            reminder = await self._reminders.get(household, UUID(str(args.get("reminder_id"))))
+        except ValueError:
+            reminder = None
+        if reminder is None:
+            raise OwnerChangeRefusedError("I can't find that reminder.")
+        when = _local(args.get("when"), zone)
+        sends = quiet_send_time(when, zone)
+        note = f" (quiet hours: sent {_say(sends, zone)})" if sends != when else ""
+        return OwnerChangePlan(
+            summary=f'Move the reminder "{reminder.title}" to {_say(when, zone)}, '
+            f"{repeat_words(reminder.repeat, reminder.every)}{note}?",
+            arguments={"reminder": str(reminder.id), "what": reminder.title,
+                       "when": when.isoformat()},
+        )  # fmt: skip
+
+    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+        household, zone = await self.household(business)
+        try:
+            moved = await self._reminders.move(
+                household, UUID(str(arguments["reminder"])),
+                due_at=datetime.fromisoformat(str(arguments["when"])), zone=zone,
+            )  # fmt: skip
+        except ReminderError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+        if not moved:
+            raise OwnerChangeRefusedError("that reminder was already stopped.")
+        return f'Moved the reminder "{arguments["what"]}".'
+
+
 class AddChore(_Change):
     spec = OwnerAssistantTool(
         "change_add_chore",
@@ -474,8 +520,13 @@ def mom_bot_change_tools(
         DoneChore(reminders, chores),
         LogDone(reminders),
         CancelReminder(reminders),
+        MoveReminder(reminders),
         AddEvent(events, reminders.zone),
     )
+
+
+THREAD_TEXTS = 8
+THREAD_WINDOW = timedelta(hours=2)
 
 
 class HouseholdAwareAnswering:
@@ -486,9 +537,13 @@ class HouseholdAwareAnswering:
         owner: OwnerAnswering,
         mom_bot: OwnerAnswering,
         sessions: async_sessionmaker[AsyncSession],
+        *,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._owner = owner
         self._mom_bot = mom_bot
+        self._sessions = sessions
+        self._clock = clock
         self._calendar = HouseholdCalendar(sessions)
 
     async def answer(
@@ -499,6 +554,77 @@ class HouseholdAwareAnswering:
         *,
         conversation_ref: str = "",
     ) -> str:
-        household = bool(await self._calendar.members(UUID(str(business_id))))
-        assistant = self._mom_bot if household else self._owner
-        return await assistant.answer(business_id, text, history, conversation_ref=conversation_ref)
+        if not await self._calendar.members(UUID(str(business_id))):
+            return await self._owner.answer(
+                business_id, text, history, conversation_ref=conversation_ref
+            )
+        if not history and conversation_ref:
+            history = await self._thread(UUID(str(business_id)), text, conversation_ref)
+        return await self._mom_bot.answer(
+            business_id, text, history, conversation_ref=conversation_ref
+        )
+
+    async def _thread(
+        self, business_id: UUID, text: str, conversation_ref: str
+    ) -> tuple[tuple[str, str], ...]:
+        """The thread's last few texts and replies from the past couple of hours,
+        oldest first, without the message being answered."""
+
+        async with self._sessions() as session:
+            conversations = await session.scalars(
+                select(Conversation).where(Conversation.business_id == business_id)
+            )
+            conversation = next(
+                (
+                    row
+                    for row in conversations
+                    if str(
+                        ConversationRef(
+                            business_id=BusinessId(business_id),
+                            external_conversation_id=row.external_conversation_id,
+                        )
+                    )
+                    == conversation_ref
+                ),
+                None,
+            )
+            if conversation is None:
+                return ()
+            inbound = list(
+                await session.scalars(
+                    select(InboundMessage)
+                    .where(
+                        InboundMessage.business_id == business_id,
+                        InboundMessage.conversation_id == conversation.id,
+                        InboundMessage.received_at >= self._clock() - THREAD_WINDOW,
+                    )
+                    .order_by(InboundMessage.received_at.desc())
+                    .limit(THREAD_TEXTS)
+                )
+            )
+            if inbound and _text(inbound[0].parts) == text.strip():
+                inbound = inbound[1:]
+            replies: dict[UUID, list[str]] = {}
+            if inbound:
+                rows = await session.scalars(
+                    select(OutboundMessage).where(
+                        OutboundMessage.business_id == business_id,
+                        OutboundMessage.inbound_message_id.in_([row.id for row in inbound]),
+                    )
+                )
+                for row in rows:
+                    if row.inbound_message_id is not None:
+                        replies.setdefault(row.inbound_message_id, []).append(_text(row.parts))
+        thread: list[tuple[str, str]] = []
+        for message in reversed(inbound):
+            thread.append(("user", _text(message.parts)))
+            thread.extend(("assistant", reply) for reply in replies.get(message.id, ()) if reply)
+        return tuple((role, said) for role, said in thread if said)[-THREAD_TEXTS:]
+
+
+def _text(parts: list[JsonValue]) -> str:
+    return "\n".join(
+        str(part.get("text") or "")
+        for part in parts
+        if isinstance(part, dict) and part.get("kind") == "text"
+    ).strip()
