@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.scheduling.core.records import SchedulingResourceRecord
 from gvas.scheduling.household.records import (
+    HouseholdChoreRuleRecord,
     HouseholdLogRecord,
     HouseholdMemberRecord,
     HouseholdReminderRecord,
@@ -455,6 +456,28 @@ class HouseholdReminders:
             if row is None or row.business_id != business_id:
                 raise ReminderError("That person isn't in this household.")
             row.text_events = on
+
+    async def set_does_chores(self, business_id: UUID, member_id: UUID, *, on: bool) -> None:
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdMemberRecord, member_id, with_for_update=True)
+            if row is None or row.business_id != business_id:
+                raise ReminderError("That person isn't in this household.")
+            if not on:
+                rules = await session.scalars(
+                    select(HouseholdChoreRuleRecord.text).where(
+                        HouseholdChoreRuleRecord.business_id == business_id,
+                        HouseholdChoreRuleRecord.removed_at.is_(None),
+                        HouseholdChoreRuleRecord.people.contains(str(member_id)),
+                    )
+                )
+                if named := ", ".join(rules):
+                    raise ReminderError(f"Remove the recurring chores they're in first: {named}.")
+            row.does_chores = on
+
+    async def does_chores(self, business_id: UUID, member_id: UUID) -> bool:
+        async with self._sessions() as session:
+            row = await session.get(HouseholdMemberRecord, member_id)
+            return row is not None and row.business_id == business_id and row.does_chores
 
     async def recipients(self, business_id: UUID) -> list[Recipient]:
         async with self._sessions() as session:

@@ -95,6 +95,18 @@ async def _run(arguments: argparse.Namespace) -> None:
             where = "their own calendar" if arguments.on else "the Family calendar"
             print(f"events texted in for {arguments.member} go on {where}")
             return
+        if arguments.command == "chores":
+            reminders = HouseholdReminders(sessions)
+            try:
+                member = await reminders.member_id(household_id, arguments.member)
+                if member is None:
+                    raise ReminderError("Say which member.")
+                await reminders.set_does_chores(household_id, member, on=arguments.on)
+            except ReminderError as error:
+                raise SystemExit(str(error)) from error
+            can = "can" if arguments.on else "can no longer"
+            print(f"{arguments.member} {can} have chores and to-dos")
+            return
         if arguments.command == "consent":
             reminders = HouseholdReminders(sessions)
             try:
@@ -193,6 +205,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     on_off = text_events.add_mutually_exclusive_group(required=True)
     on_off.add_argument("--on", dest="on", action="store_true")
     on_off.add_argument("--off", dest="on", action="store_false")
+    does_chores = commands.add_parser(
+        "chores", help="whether chores and to-dos may go to a member (--off for a pet)"
+    )
+    does_chores.add_argument("--household", required=True)
+    does_chores.add_argument("--member", required=True)
+    chores_on = does_chores.add_mutually_exclusive_group(required=True)
+    chores_on.add_argument("--on", dest="on", action="store_true")
+    chores_on.add_argument("--off", dest="on", action="store_false")
     consent = commands.add_parser("consent")
     consent.add_argument("--household", required=True)
     consent.add_argument("--member", required=True)

@@ -11,6 +11,7 @@ from gvas.interfaces.http.household import create_household_display_router
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
+from gvas.scheduling.household.reminders import HouseholdReminders, ReminderError
 from gvas.scheduling.household.routines import (
     HouseholdChoreRules,
     pick,
@@ -138,7 +139,11 @@ async def test_rules_check_people_and_remove(
     )
     rules = HouseholdChoreRules(factory, working=Calendar(), clock=clock)
     sunday = weekday_mask(["Sunday"])
+    await HouseholdReminders(factory, clock=clock).set_does_chores(
+        business_id, ids["Murphy"], on=False
+    )
     for kind, people in (("fixed", [ids["Cam"], ids["Emily"]]), ("turns", []),
+                         ("turns", [ids["Cam"], ids["Murphy"]]),
                          ("home", [ids["Cam"], ids["Cam"]]), ("weird", [ids["Cam"]]),
                          ("fixed", [other["Cam"]]), ("fixed", [family]),
                          ("turns", [uuid4() for _ in range(9)])):  # fmt: skip
@@ -150,6 +155,10 @@ async def test_rules_check_people_and_remove(
     assert await rules.decide_all() == 1
     [line] = await rules.today(business_id)
     assert line.member_id == ids["Emily"]
+    with pytest.raises(ReminderError, match="Water the plants"):
+        await HouseholdReminders(factory, clock=clock).set_does_chores(
+            business_id, ids["Emily"], on=False
+        )
     assert await rules.remove(business_id, plants)
     assert not await rules.remove(business_id, plants)
     assert await rules.today(business_id) == []

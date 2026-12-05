@@ -137,11 +137,14 @@ class HouseholdChoreRules:
                         HouseholdMemberRecord.business_id == business_id,
                         HouseholdMemberRecord.resource_id.in_(people),
                         HouseholdMemberRecord.is_group.is_(False),
+                        HouseholdMemberRecord.does_chores.is_(True),
                     )
                 )
             )
             if found != set(people):
-                raise ValueError("A chore goes to people in this household, not the Family.")
+                raise ValueError(
+                    "A chore goes to people in this household, not the Family or a pet."
+                )
             session.add(
                 HouseholdChoreRuleRecord(
                     id=rule_id, business_id=business_id, text=text, kind=kind,

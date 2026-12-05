@@ -75,7 +75,11 @@ If anyone asks your name, you are Oma.
   7 AM). "done"/"gave it" after a reminder means log it as done.
 - One-time to-dos go on a person's sticky on the counter screen
   (change_add_chore); they are crossed off there or by a "done" text, and
-  leave the board at midnight.
+  leave the board at midnight. A to-do for nobody in particular (like an
+  RSVP) goes on Family.
+- Pets (Murphy is the dog) never get chores or to-dos. Put "feed Murphy" or
+  "Murphy's vet" on the person named, or Family if no one is; events about
+  a pet are fine.
 - Recurring chores (like "every Wednesday the trash is Cam's, Emily if he's
   working") are rules (change_add_chore_rule): kind "fixed" (one person),
   "home" (the first person in order who isn't working that day) or "turns"
@@ -456,7 +460,10 @@ class AddChore(_Change):
     spec = OwnerAssistantTool(
         "change_add_chore",
         "Propose a chore for a person's sticky on the counter screen.",
-        {"what": {"type": "string"}, "about": _WHO,
+        {"what": {"type": "string"},
+         "about": {"type": ["string", "null"],
+                   "description": "Whose sticky: a person, or Family for nobody in particular; "
+                                  "never a pet."},
          "due": {"type": ["string", "null"],
                  "description": "The day it is due (YYYY-MM-DD), or null for no date."}},
     )  # fmt: skip
@@ -476,6 +483,10 @@ class AddChore(_Change):
             raise OwnerChangeRefusedError(str(error)) from error
         if member is None:
             raise OwnerChangeRefusedError("Say whose sticky it goes on (like Cam).")
+        if not await self._reminders.does_chores(household, member):
+            raise OwnerChangeRefusedError(
+                f"{args.get('about')} can't have to-dos. Say Cam, Emily or Family instead."
+            )
         try:
             due = date.fromisoformat(str(args.get("due") or "")[:10])
         except ValueError:
@@ -512,7 +523,7 @@ class AddChoreRule(_Change):
                   "description": "Weekday names, or [\"every day\"]."},
          "kind": {"type": "string", "enum": ["fixed", "home", "turns"]},
          "people": {"type": "array", "items": {"type": "string"},
-                    "description": "Member names in order (one for fixed)."}},
+                    "description": "People in order (one for fixed); never Family or a pet."}},
     )  # fmt: skip
 
     def __init__(self, reminders: HouseholdReminders, rules: HouseholdChoreRules) -> None:
@@ -533,6 +544,9 @@ class AddChoreRule(_Change):
             raise OwnerChangeRefusedError(str(error)) from error
         if kind not in ("fixed", "home", "turns") or not people or None in people:
             raise OwnerChangeRefusedError("Say who does it (like Cam, or Emily if he's working).")
+        for name, member in zip(names, people, strict=True):
+            if member is not None and not await self._reminders.does_chores(household, member):
+                raise OwnerChangeRefusedError(f"{name} can't have chores. Say who does it instead.")
         if kind == "fixed" and len(people) != 1:
             raise OwnerChangeRefusedError("A fixed chore is for one person.")
         if len(set(people)) != len(people):
