@@ -267,10 +267,12 @@ class R2PictureStore:
     async def delete(self, business_id: UUID, picture_id: UUID, names: Sequence[str]) -> None:
         objects: Any = [{"Key": picture_key(business_id, picture_id, n)} for n in names]
         try:
-            await asyncio.to_thread(
+            response = await asyncio.to_thread(
                 self._client.delete_objects,
                 Bucket=self._bucket,
                 Delete={"Objects": objects, "Quiet": True},
             )
         except (BotoCoreError, ClientError) as error:
             raise PictureError("Couldn't delete the picture.") from error
+        if response.get("Errors"):
+            raise PictureError("Couldn't delete the picture.")

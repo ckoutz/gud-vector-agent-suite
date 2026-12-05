@@ -434,7 +434,10 @@ class HouseholdPictures:
                     await self._discard(UUID(str(row.id)))
                 continue
             if row.deleted_at is not None and now - row.deleted_at >= UNDO_FOR:
-                await self._store.delete(business_id, UUID(str(row.id)), IMAGE_NAMES)
+                try:
+                    await self._store.delete(business_id, UUID(str(row.id)), IMAGE_NAMES)
+                except PictureError:
+                    continue
                 async with self._sessions() as session, session.begin():
                     fresh = await session.get(HouseholdPictureRecord, row.id)
                     if fresh is not None and fresh.deleted_at is not None:
