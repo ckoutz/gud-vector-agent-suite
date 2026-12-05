@@ -287,6 +287,28 @@ class HouseholdEventWriter:
         if response.status_code >= 400 and response.status_code != 409:
             raise HouseholdEventsUnavailableError(_TRY_LATER)
 
+    async def delete(self, business_id: UUID, *, event_id: UUID, member_id: UUID | None) -> None:
+        """Removes an event this app added (its id comes from ``event_id``)."""
+
+        credentials_ref, calendar_id = await self._link(business_id, member_id)
+        google_id = GoogleVisitWriter.google_event_id(str(event_id))
+        try:
+            token = await self._access_token(credentials_ref)
+            response = await self._client.delete(
+                EVENTS_URL.format(calendar=quote(calendar_id, safe="")) + f"/{google_id}",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=self._timeout,
+            )
+        except ExternalAccessRevokedError as error:
+            raise HouseholdEventsUnavailableError(_RECONNECT) from error
+        except httpx.HTTPError as error:
+            raise HouseholdEventsUnavailableError(_TRY_LATER) from error
+        if response.status_code in (401, 403):
+            raise HouseholdEventsUnavailableError(_RECONNECT)
+        # 404/410: already gone.
+        if response.status_code >= 400 and response.status_code not in (404, 410):
+            raise HouseholdEventsUnavailableError(_TRY_LATER)
+
 
 _RECONNECT = (
     "Google isn't letting me add events yet. Sign the family account in again "
