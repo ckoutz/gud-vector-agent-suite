@@ -10,10 +10,12 @@ _STATES_URL = "https://opensky-network.org/api/states/all"
 
 
 def opensky(client: httpx.AsyncClient) -> FetchStates:
-    async def fetch(icao24: str | None) -> list[list[Any]]:
+    async def fetch(icao24: str | None, sign: str = "") -> list[list[Any]]:
         try:
             response = await client.get(
-                _STATES_URL, params={"icao24": icao24} if icao24 else None, timeout=20
+                _STATES_URL,
+                params={"icao24": icao24} if icao24 else None,
+                timeout=httpx.Timeout(20, connect=8),
             )
             response.raise_for_status()
         except httpx.HTTPError as error:

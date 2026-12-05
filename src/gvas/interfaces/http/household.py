@@ -328,8 +328,10 @@ class LiveFlightOut(BaseModel):
     """Where Cam's plane is, from free OpenSky data; route and arrival aren't in it."""
 
     flight: FlightOut | None = None
-    #: False when OpenSky can't see the plane right now (not up yet, or out of range).
+    #: False when no tracker sees the plane right now (not up yet, or out of range).
     found: bool = False
+    #: False when no flight tracker answered the last lookup.
+    reachable: bool = True
     airborne: bool = False
     altitude_ft: int | None = None
     speed_kt: int | None = None
@@ -759,9 +761,10 @@ def create_household_display_router(
         flight, where = await flights.live(household, await local_today(household))
         out = FlightOut(callsign=flight.callsign, day=flight.day) if flight else None
         if where is None:
-            return LiveFlightOut(flight=out)
+            return LiveFlightOut(flight=out, reachable=flights.reachable)
         return LiveFlightOut(
-            flight=out, found=True, airborne=where.airborne, altitude_ft=where.altitude_ft,
+            flight=out, found=True, reachable=flights.reachable,
+            airborne=where.airborne, altitude_ft=where.altitude_ft,
             speed_kt=where.speed_kt, heading=where.heading, latitude=where.latitude,
             longitude=where.longitude, seen_at=where.seen_at,
         )  # fmt: skip
