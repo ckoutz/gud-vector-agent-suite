@@ -1024,7 +1024,7 @@ class CancelEvents:
         def allowed(member_id: UUID) -> bool:
             member = members.get(member_id)
             return member is not None and (
-                member.is_group or member.name.casefold() in self._editable
+                member.is_group or member.name.strip().casefold() in self._editable
             )
 
         found = [event for event in view.events if event.external_id]
