@@ -164,12 +164,16 @@ async def test_add_event_for_a_person_goes_on_their_calendar(
     flyer = AddEvent(events, pacific, reminders.event_calendar, todo=AddChore(reminders, chores))
     plan = await flyer.prepare(
         business, {**dentist, "title": "Maya's birthday party",
-                   "location": "45 Oak Street, Concord", "rsvp": "2030-12-14"}
+                   "location": "45 Oak Street, Concord", "rsvp": "2030-12-14",
+                   "notes": " Bring a  swimsuit "}
     )  # fmt: skip
-    assert plan.summary.endswith("2:00 PM to 3:00 PM, at 45 Oak Street, Concord?")
+    assert plan.summary.endswith(
+        '2:00 PM to 3:00 PM, at 45 Oak Street, Concord, note "Bring a swimsuit"?'
+    )
     await flyer.apply(business, plan.arguments)
     assert events.added[-1]["location"] == "45 Oak Street, Concord"
     assert events.added[-1]["title"] == "Maya's birthday party"
+    assert events.added[-1]["description"] == "Bring a swimsuit"
     offered = await flyer.follow_up(business, plan.arguments)
     assert offered is not None
     assert offered[0] == "change_add_chore"

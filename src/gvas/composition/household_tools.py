@@ -980,6 +980,7 @@ class HouseholdEventPort(Protocol):
         time_zone: str,
         member_id: UUID | None = None,
         location: str = "",
+        description: str = "",
     ) -> None:
         """Adds the event to the member's calendar (the Family calendar for
         None); the same ``event_id`` adds it once. Raises with a plain-words
@@ -1007,7 +1008,10 @@ class AddEvent:
          "location": {"type": ["string", "null"],
                       "description": "Street address or place, kept out of the title; or null."},
          "rsvp": {"type": ["string", "null"],
-                  "description": "RSVP or reply-by date (YYYY-MM-DD) on an invitation, or null."}},
+                  "description": "RSVP or reply-by date (YYYY-MM-DD) on an invitation, or null."},
+         "notes": {"type": ["string", "null"],
+                   "description": "A short note for the event, like 'Dinner and dancing to "
+                                  "follow', or null."}},
     )  # fmt: skip
 
     def __init__(
@@ -1053,13 +1057,16 @@ class AddEvent:
             rsvp = date.fromisoformat(str(args.get("rsvp") or "")[:10]).isoformat()
         except ValueError:
             rsvp = None
+        notes = " ".join(str(args.get("notes") or "").split())[:500]
         at = f", at {location}" if location else ""
+        if notes:
+            at += f', note "{notes}"'
         return OwnerChangePlan(
             summary=f'Add "{title}" to {calendar}, {said}{at}?',
             arguments={"title": title, "start": start.isoformat(), "end": end.isoformat(),
                        "event": str(uuid4()), "member": str(member) if member else None,
                        "calendar": calendar.split(" (")[0], "location": location,
-                       "rsvp": rsvp, "about": args.get("about")},
+                       "rsvp": rsvp, "about": args.get("about"), "notes": notes},
         )  # fmt: skip
 
     async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
@@ -1075,6 +1082,7 @@ class AddEvent:
                 title=str(arguments["title"]), start=start, end=end, time_zone=zone.key,
                 member_id=UUID(str(member)) if member else None,
                 location=str(arguments.get("location") or ""),
+                description=str(arguments.get("notes") or ""),
             )  # fmt: skip
         except Exception as error:
             raise OwnerChangeRefusedError(str(error) or "Google didn't take it.") from error

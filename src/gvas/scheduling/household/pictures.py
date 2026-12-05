@@ -62,6 +62,7 @@ class PictureEvent:
     end: time | None = None
     place: str = ""
     rsvp: date | None = None
+    notes: str = ""
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,8 @@ class PictureReading:
     # shows a text-only card with ``summary`` instead of the picture.
     unsure: bool = False
     summary: str = ""
+    # The card or paper's edges when it's held or lying on something.
+    crop: Box | None = None
 
 
 @dataclass(frozen=True)
@@ -102,9 +105,10 @@ class PictureReader(Protocol):
 
 
 class PictureCleaner(Protocol):
-    def clean(self, image: bytes, cover: Sequence[Box]) -> CleanedPicture:
+    def clean(self, image: bytes, cover: Sequence[Box], crop: Box | None = None) -> CleanedPicture:
         """Turns the picture upright, drops its metadata (GPS and all), covers
-        ``cover`` with solid bars and makes the board and enlarged copies."""
+        ``cover`` with solid bars, crops to ``crop`` (with a little margin) and
+        makes the board and enlarged copies. The original is never changed."""
         ...
 
 
@@ -153,6 +157,16 @@ def _card(row: HouseholdPictureRecord, back: UUID | None = None) -> Card:
     )
 
 
+def _crop(kind: str, reading: PictureReading) -> Box | None:
+    """Only paper gets cropped, and only when its edges are clearly inside
+    the picture (not almost all of it, nor a sliver)."""
+
+    box = reading.crop
+    if kind == "photo" or box is None or not 0.1 <= box.w * box.h <= 0.9:
+        return None
+    return box
+
+
 def _say_time(at: time) -> str:
     hour = at.hour % 12 or 12
     return f"{hour}:{at.minute:02d} {'AM' if at.hour < 12 else 'PM'}"
@@ -168,7 +182,8 @@ def event_request(title: str, event: PictureEvent, who: str) -> str:
         when += ", all day"
     place = f", location {event.place}" if event.place else ""
     rsvp = f", RSVP by {event.rsvp.isoformat()}" if event.rsvp else ""
-    return f'Add "{title}" {when}{place}{rsvp}, for {who or "family"}'
+    notes = f", notes {event.notes}" if event.notes else ""
+    return f'Add "{title}" {when}{place}{rsvp}{notes}, for {who or "family"}'
 
 
 class HouseholdPictures:
@@ -286,7 +301,7 @@ class HouseholdPictures:
             if front is not None and not (kind in ("mail", "doc") and reading.unsure):
                 try:
                     cover = reading.cover if kind in ("mail", "doc") else ()
-                    side = self._cleaner.clean(original, cover)
+                    side = self._cleaner.clean(original, cover, _crop(kind, reading))
                 except PictureError:
                     failed += 1
                     await self._discard(picture_id)
@@ -323,7 +338,7 @@ class HouseholdPictures:
                 try:
                     # Bars only on mail and documents: an invitation's place and time are the point.
                     cover = reading.cover if kind in ("mail", "doc") else ()
-                    cleaned = self._cleaner.clean(original, cover)
+                    cleaned = self._cleaner.clean(original, cover, _crop(kind, reading))
                 except PictureError:
                     failed += 1
                     await self._discard(picture_id)
@@ -557,6 +572,31 @@ class HouseholdPictures:
             card = _card(row)
         await self._make_room(business_id)
         return card
+
+    async def recrop(self, business_id: UUID, picture_id: UUID) -> Card:
+        """Reads a card's original again and crops it to the card or paper
+        itself (bars stay on mail and documents). The original is kept."""
+
+        async with self._sessions() as session:
+            row = await self._row(session, business_id, picture_id)
+            if row.deleted_at is not None or not row.has_image:
+                raise PictureError("That card isn't on the board.")
+            media_type = row.media_type
+        original = await self._store.get(business_id, picture_id, "original")
+        reading = await self._reader.read(
+            original, media_type, caption="", people=(), today=self._clock().date()
+        )
+        crop = _crop(row.kind, reading)
+        if crop is None:
+            raise PictureError("I couldn't find the card's edges, so it stays as it is.")
+        cover = reading.cover if row.kind in ("mail", "doc") else ()
+        cleaned = self._cleaner.clean(original, cover, crop)
+        await self._store.put(business_id, picture_id, "small", cleaned.small, "image/jpeg")
+        await self._store.put(business_id, picture_id, "large", cleaned.large, "image/jpeg")
+        async with self._sessions() as session, session.begin():
+            row = await self._row(session, business_id, picture_id)
+            row.width, row.height = cleaned.width, cleaned.height
+            return _card(row)
 
     async def uncover(self, business_id: UUID, picture_id: UUID) -> Card:
         """Remakes a card's pictures from the original without bars (still
