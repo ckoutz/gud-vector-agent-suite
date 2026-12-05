@@ -16,6 +16,7 @@ from gvas.composition.household_tools import (
     MoveReminder,
     _say_span,
     plain_text,
+    without_name,
 )
 from gvas.composition.production import (
     ProductionConfigurationError,
@@ -307,6 +308,18 @@ async def test_households_get_mom_bot_and_businesses_keep_gus(
     assert await router.answer(BusinessId(business), "hi") == "gus"
     assert await router.answer(BusinessId(household), "hi") == "mom bot"
     assert UTC
+
+
+def test_oma_in_front_of_a_text_is_just_her_name() -> None:
+    assert without_name("Oma, remind me to take out the trash") == "remind me to take out the trash"
+    assert without_name("Hey Oma, who has trash this week") == "who has trash this week"
+    assert without_name("hey oma yes") == "yes"
+    assert without_name("OMA: YES") == "YES"
+    assert without_name("Oma") == "Oma"
+    assert without_name("Omaha trip Friday") == "Omaha trip Friday"
+    assert without_name("Ask Oma later") == "Ask Oma later"
+    assert without_name("Oma's flight Friday?") == "Oma's flight Friday?"
+    assert without_name("Oma’s birthday") == "Oma’s birthday"
 
 
 class Recorder:
