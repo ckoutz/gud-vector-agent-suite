@@ -156,6 +156,7 @@ class HouseholdFlightRoutes:
         why = self._why(stored, flight, where, now)
         note: str | None = None
         status = "connected"
+        fetched = False
         if why and stored and why != "first" and now - _when(stored["at"]) < SPACING:  # type: ignore[operator]
             why = None
         if why:
@@ -171,7 +172,7 @@ class HouseholdFlightRoutes:
                 except AeroUnavailableError:
                     note = "FlightAware didn't answer; trying again on the next tap."
                 else:
-                    self._refused_at = None
+                    self._refused_at, fetched = None, True
                     stored = fresh or {
                         "callsign": flight.callsign, "none": True, "at": now.isoformat(),
                         "asked": [*(stored or {}).get("asked", []), why],
@@ -229,7 +230,13 @@ class HouseholdFlightRoutes:
         return now + timedelta(hours=left / where.speed_kt)
 
     def _estimate(
-        self, view: RouteView, stored: dict[str, Any], where: Position | None, now: datetime
+        self,
+        view: RouteView,
+        stored: dict[str, Any],
+        where: Position | None,
+        now: datetime,
+        *,
+        local: bool,
     ) -> None:
         o, d = stored.get("origin"), stored.get("destination")
         view.origin = Airport(**o) if o else None
@@ -244,7 +251,8 @@ class HouseholdFlightRoutes:
             view.percent = 100
             return
         if (
-            o
+            local
+            and o
             and d
             and where
             and where.airborne
