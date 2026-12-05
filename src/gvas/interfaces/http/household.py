@@ -551,7 +551,7 @@ def create_household_display_router(
             when = await display_events.change(
                 household, member_id=body.member_id, ref=body.ref[:1024],
                 title=body.title[:200], day=body.day, at=body.time, minutes=body.minutes,
-                location=body.location[:400], notes=body.notes[:4000], by=label,
+                location=body.location, notes=body.notes, by=label,
             )  # fmt: skip
         except DisplayEventError as error:
             raise HTTPException(422, str(error), headers=_NO_STORE) from error
