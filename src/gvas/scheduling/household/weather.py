@@ -64,7 +64,7 @@ class Weather:
     condition: str
     icon: str
     is_day: bool
-    #: Today and tomorrow, hour by hour (local).
+    #: From the day it was fetched through two days after, hour by hour.
     hours: tuple[WeatherHour, ...]
     #: The past week through the next ten days.
     days: tuple[WeatherDay, ...]
@@ -82,6 +82,14 @@ def _round(value: object) -> int:
     return round(float(value)) if isinstance(value, int | float) else 0
 
 
+def _instant(at: object, zone: ZoneInfo) -> datetime:
+    """Open-Meteo times: Unix seconds (exact across daylight saving) or local ISO."""
+
+    if isinstance(at, int | float):
+        return datetime.fromtimestamp(at, UTC).astimezone(zone)
+    return datetime.fromisoformat(str(at)).replace(tzinfo=zone)
+
+
 def parse_forecast(body: dict[str, Any], place: str, zone: ZoneInfo, now: datetime) -> Weather:
     current, hourly, daily = body["current"], body["hourly"], body["daily"]
     today = now.astimezone(zone).date()
@@ -90,8 +98,8 @@ def parse_forecast(body: dict[str, Any], place: str, zone: ZoneInfo, now: dateti
         hourly["time"], hourly["temperature_2m"], hourly["precipitation_probability"],
         hourly["weather_code"], strict=True,
     ):  # fmt: skip
-        moment = datetime.fromisoformat(at).replace(tzinfo=zone)
-        if today <= moment.date() <= today + timedelta(days=1) and temp is not None:
+        moment = _instant(at, zone)
+        if today <= moment.date() <= today + timedelta(days=2) and temp is not None:
             words, icon = condition(int(code or 0))
             hours.append(WeatherHour(moment, _round(temp), _round(rain), words, icon))
     days = []
@@ -102,7 +110,10 @@ def parse_forecast(body: dict[str, Any], place: str, zone: ZoneInfo, now: dateti
         if high is None or low is None:
             continue
         words, icon = condition(int(code or 0))
-        days.append(WeatherDay(date.fromisoformat(day), _round(high), _round(low), _round(rain),
+        local = (
+            _instant(day, zone).date() if isinstance(day, int | float) else date.fromisoformat(day)
+        )
+        days.append(WeatherDay(local, _round(high), _round(low), _round(rain),
                                words, icon))  # fmt: skip
     words, icon = condition(int(current.get("weather_code") or 0))
     return Weather(
@@ -128,7 +139,7 @@ class HouseholdWeather:
         self._fetch = fetch
         self._clock = clock
         self._keep = keep
-        self._cache: dict[UUID, Weather] = {}
+        self._cache: dict[UUID, tuple[HomePlace, Weather]] = {}
         self._failed: dict[UUID, datetime] = {}
 
     async def place(self, business_id: UUID) -> HomePlace | None:
@@ -157,14 +168,15 @@ class HouseholdWeather:
         if self._fetch is None:
             return None
         now = self._clock()
-        cached = self._cache.get(business_id)
+        place = await self.place(business_id)
+        if place is None:
+            return None
+        kept = self._cache.get(business_id)
+        cached = kept[1] if kept is not None and kept[0] == place else None
         if cached is not None and now - cached.fetched_at < self._keep:
             return cached
         failed = self._failed.get(business_id)
         if failed is None or now - failed >= timedelta(minutes=5):
-            place = await self.place(business_id)
-            if place is None:
-                return None
             try:
                 zone = ZoneInfo(time_zone)
                 body = await self._fetch(place, time_zone)
@@ -173,7 +185,7 @@ class HouseholdWeather:
                 self._failed[business_id] = now
             else:
                 self._failed.pop(business_id, None)
-                self._cache[business_id] = fresh
+                self._cache[business_id] = (place, fresh)
                 return fresh
         if cached is not None and now - cached.fetched_at < timedelta(hours=6):
             return cached

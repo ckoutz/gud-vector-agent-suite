@@ -5,7 +5,7 @@ Google sends the family account back to after the read-only sign-in."""
 import time
 from collections import deque
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from html import escape
 from typing import Annotated
 from uuid import UUID
@@ -101,12 +101,17 @@ class WeatherOut(BaseModel):
     days: list[WeatherDayOut]
 
     @classmethod
-    def of(cls, weather: Weather) -> "WeatherOut":
+    def of(cls, weather: Weather, zone: ZoneInfo, now: datetime) -> "WeatherOut":
+        """Hours for today and tomorrow as of ``now``, even from an older forecast."""
+
+        today = now.astimezone(zone).date()
+        hours = [h for h in weather.hours
+                 if today <= h.at.astimezone(zone).date() <= today + timedelta(days=1)]  # fmt: skip
         return cls(
             place=weather.place, temp=weather.temp, condition=weather.condition,
             icon=weather.icon, is_day=weather.is_day,
             hours=[WeatherHourOut(at=h.at, temp=h.temp, rain=h.rain, condition=h.condition,
-                                  icon=h.icon) for h in weather.hours],
+                                  icon=h.icon) for h in hours],
             days=[WeatherDayOut(day=d.day, high=d.high, low=d.low, rain=d.rain,
                                 condition=d.condition, icon=d.icon) for d in weather.days],
         )  # fmt: skip
@@ -133,6 +138,7 @@ def create_household_display_router(
     path: str = "/v1/household/display",
     pair_misses_per_minute: int = 10,
     monotonic: Callable[[], float] = time.monotonic,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> APIRouter:
     """The display key reads its household's screen and may cross a chore
     off or back on; it can change nothing else."""
@@ -207,7 +213,9 @@ def create_household_display_router(
             synced_at=view.synced_at,
             stale=view.stale,
             needs_reconnect=view.needs_reconnect,
-            weather=WeatherOut.of(forecast) if forecast else None,
+            weather=(
+                WeatherOut.of(forecast, ZoneInfo(view.time_zone), clock()) if forecast else None
+            ),
         )
 
     @router.post(path + "/chores/{chore_id}", response_model=ChoreOut)

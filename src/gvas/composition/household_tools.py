@@ -208,7 +208,7 @@ class MomBotReadTools:
             "next_hours": [
                 {"at": f"{h.at:%-I %p}", "temp_f": h.temp, "rain_pct": h.rain, "sky": h.condition}
                 for h in weather.hours
-                if now - timedelta(hours=1) < h.at <= now + timedelta(hours=12)
+                if now < h.at <= now + timedelta(hours=12)
             ],
             "days": [
                 {"day": f"{d.day:%a %b %-d}", "high_f": d.high, "low_f": d.low,

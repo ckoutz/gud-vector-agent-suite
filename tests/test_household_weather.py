@@ -1,5 +1,6 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -16,6 +17,7 @@ from gvas.scheduling.household.weather import (
     HouseholdWeather,
     WeatherUnavailableError,
     condition,
+    parse_forecast,
 )
 from scheduling_fixtures import START, Clock, seed_business
 
@@ -80,7 +82,7 @@ async def test_weather_is_kept_30_minutes_and_survives_an_outage(
     )
     assert fetch.calls == [(CONCORD, LA)]
     today = START.astimezone(first.hours[0].at.tzinfo).date()
-    assert {h.at.date() for h in first.hours} == {today, today + timedelta(days=1)}
+    assert {h.at.date() for h in first.hours} == {today + timedelta(days=d) for d in range(3)}
     assert (first.days[0].high, first.days[0].low, first.days[0].rain) == (59, 41, 40)
 
     clock.advance(timedelta(minutes=29))
@@ -110,7 +112,7 @@ async def test_display_and_mom_bot_read_the_same_forecast(
     app.include_router(
         create_household_display_router(
             links, HouseholdCalendar(factory, clock=clock), HouseholdChores(factory, clock=clock),
-            weather=weather,
+            weather=weather, clock=clock,
         )
     )  # fmt: skip
     day = START.date()
@@ -136,4 +138,42 @@ async def test_display_and_mom_bot_read_the_same_forecast(
         {},
     )
     assert read["now"] == {"temp_f": 51, "sky": "Partly cloudy"}
-    assert 12 <= len(read["next_hours"]) <= 13 and len(read["days"]) == 7
+    assert len(read["next_hours"]) == 12 and len(read["days"]) == 7
+
+
+@pytest.mark.asyncio
+async def test_a_new_home_is_fetched_at_once(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, Clock()
+    household = await seed_business(factory, "home")
+    fetch = Forecasts(clock)
+    weather = HouseholdWeather(factory, fetch, clock=clock)
+    await weather.set_place(household, CONCORD)
+    assert await weather.now(household, LA) is not None
+    elsewhere = HomePlace("Walnut Creek, California", 37.9, -122.06)
+    await HouseholdWeather(factory, None).set_place(household, elsewhere)
+    assert await weather.now(household, LA) is not None
+    assert [place for place, _ in fetch.calls] == [CONCORD, elsewhere]
+
+
+def test_unix_hours_stay_exact_across_daylight_saving() -> None:
+    zone = ZoneInfo(LA)
+    # 2026-11-01 01:00 happens twice in Los Angeles; Unix seconds keep both hours apart.
+    start = int(datetime(2026, 11, 1, 7, tzinfo=UTC).timestamp())
+    hours = [start + 3600 * i for i in range(4)]
+    body = forecast(date(2026, 11, 1))
+    body["hourly"] = {"time": hours, "temperature_2m": [50.0] * 4,
+                      "precipitation_probability": [0] * 4, "weather_code": [0] * 4}  # fmt: skip
+    body["daily"]["time"] = [
+        int(datetime(2026, 11, 1, tzinfo=zone).timestamp()) + 86400 * d for d in range(10)
+    ]
+    parsed = parse_forecast(body, "home", zone, datetime(2026, 11, 1, 8, tzinfo=UTC))
+    assert [h.at.astimezone(UTC).hour for h in parsed.hours] == [7, 8, 9, 10]
+    assert [h.at.strftime("%H %Z") for h in parsed.hours] == [
+        "00 PDT",
+        "01 PDT",
+        "01 PST",
+        "02 PST",
+    ]
+    assert parsed.days[0].day == date(2026, 11, 1)

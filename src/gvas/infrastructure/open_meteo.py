@@ -21,7 +21,7 @@ def open_meteo(client: httpx.AsyncClient) -> FetchForecast:
                     "daily": "weather_code,temperature_2m_max,temperature_2m_min,"
                     "precipitation_probability_max",
                     "temperature_unit": "fahrenheit", "timezone": time_zone,
-                    "past_days": 7, "forecast_days": 10,
+                    "past_days": 7, "forecast_days": 10, "timeformat": "unixtime",
                 },
                 timeout=10,
             )  # fmt: skip
