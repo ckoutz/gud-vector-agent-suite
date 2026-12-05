@@ -1,14 +1,14 @@
 """household recurring chores: rules and who has each one on a day (new tables only)
 
-Revision ID: 0047_household_chore_rules
-Revises: 0046_household_settings
+Revision ID: 0048_household_chore_rules
+Revises: 0047_household_member_text_events
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0047_household_chore_rules"
-down_revision = "0046_household_settings"
+revision = "0048_household_chore_rules"
+down_revision = "0047_household_member_text_events"
 branch_labels = None
 depends_on = None
 
