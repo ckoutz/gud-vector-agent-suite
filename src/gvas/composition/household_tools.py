@@ -966,8 +966,9 @@ class PairCard(_CardChange):
         household, _ = await self.household(business)
         which = " ".join(str(args.get("which") or "").split())
         try:
-            front = await self._pictures.find(household, which)
-            back = await self._pictures.newest(household, besides=front.id)
+            # The newest card is the back, even when it reads like the front.
+            back = await self._pictures.newest(household)
+            front = await self._pictures.find(household, which, besides=back.id)
         except PictureError as error:
             raise OwnerChangeRefusedError(str(error)) from error
         name = front.title or "that card"

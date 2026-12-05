@@ -389,6 +389,10 @@ class HouseholdPictures:
             reply += f" I couldn't read {count} just now; please send it again in a bit."
         if failed:
             reply += f" I couldn't open {'one picture' if failed == 1 else f'{failed} pictures'}."
+        if pair is not None and requests:
+            # The add-an-event offer goes first; pairing is a text away.
+            reply += f" If it's the back of {pair}, text \"that's the back of {pair}\"."
+            pair = None
         if pair is not None:
             # Oma asks before joining them (the usual YES step).
             return Processed(reply, None, f"Put the newest picture on the back of {pair}.")
@@ -446,6 +450,9 @@ class HouseholdPictures:
                 raise PictureError(f"{front.title or 'That card'} already has a back.")
             if back.id in sides:
                 raise PictureError("That card has its own back.")
+            if front.event_day is None:
+                # The back's date (if it had one) is the card's now.
+                front.event_day = back.event_day
             back.state = "back"
             back.back_of = front.id
             back.pinned_at = None
@@ -453,7 +460,7 @@ class HouseholdPictures:
             card = _card(front, UUID(str(back.id)))
         return card
 
-    async def newest(self, business_id: UUID, *, besides: UUID) -> Card:
+    async def newest(self, business_id: UUID, *, besides: UUID | None = None) -> Card:
         """The newest card on the board other than ``besides``."""
 
         async with self._sessions() as session:
@@ -610,7 +617,14 @@ class HouseholdPictures:
         await self._make_room(business_id)
         return card
 
-    async def find(self, business_id: UUID, words: str, *, deleted: bool = False) -> Card:
+    async def find(
+        self,
+        business_id: UUID,
+        words: str,
+        *,
+        deleted: bool = False,
+        besides: UUID | None = None,
+    ) -> Card:
         """The card a text means ("the dentist letter"), newest first."""
 
         wanted = [fold_name(w) for w in words.split() if fold_name(w)]
@@ -624,7 +638,7 @@ class HouseholdPictures:
                 HouseholdPictureRecord.purged_at.is_(None),
             )
             rows = list(await session.scalars(query))
-        rows = [r for r in rows if (r.deleted_at is not None) == deleted]
+        rows = [r for r in rows if (r.deleted_at is not None) == deleted and r.id != besides]
         rows.sort(key=lambda r: r.created_at, reverse=True)
 
         def score(row: HouseholdPictureRecord) -> int:

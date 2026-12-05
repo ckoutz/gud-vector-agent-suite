@@ -375,3 +375,32 @@ async def test_unsure_backs_ask_and_dont_replace_an_event_offer(
     [more] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
     done = await pictures.process(business_id, [more], "the back of Maya's party")
     assert more in {c.id for c in await pictures.cards(business_id)}
+
+
+@pytest.mark.asyncio
+async def test_a_back_with_the_date_offers_the_event_and_lends_its_date(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
+    business_id, _ = await _household(postgres_session_factory, clock)
+    pictures, _, reader = _service(postgres_session_factory, clock)
+    sale = PictureEvent(date(2026, 12, 12), time(10), None, "Oak School")
+
+    reader.next.append(PictureReading("invite", "Bake sale"))
+    [front] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    await pictures.process(business_id, [front], "")
+    clock.advance(timedelta(hours=1))
+    # The back reads like the front (same title) and carries the date.
+    reader.next.append(PictureReading("invite", "Bake sale", event=sale))
+    [back] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    done = await pictures.process(business_id, [back], "this is the back of the flyer")
+    assert done.pair_request is None
+    assert done.event_request is not None and "Bake sale" in done.event_request
+    assert done.reply.endswith('text "that\'s the back of Bake sale".')
+
+    # "that's the back of the bake sale": the newest card is the back.
+    newest = await pictures.newest(business_id)
+    assert newest.id == back
+    assert (await pictures.find(business_id, "bake sale", besides=newest.id)).id == front
+    card = await pictures.pair(business_id, front, back)
+    assert card.event_day == date(2026, 12, 12)
