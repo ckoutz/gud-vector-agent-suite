@@ -156,6 +156,19 @@ async def test_plane_on_another_callsign_and_a_spent_day_stop_lookups(
     assert seen is not None and flight is not None and flight.icao24 == "a77ec5"
 
     now[0] += timedelta(minutes=4)
+    sky.rows = [["a77ec5", None, *UP[2:]]]  # no callsign this time: still Cam's plane
+    flight, seen = await flights.live(business_id, start.date())
+    assert seen is not None and flight is not None and flight.icao24 == "a77ec5"
+
+    now[0] += timedelta(minutes=4)
+    sky.down, calls = True, len(sky.calls)
+    await flights.live(business_id, start.date())
+    now[0] += timedelta(minutes=1)
+    flight, seen = await flights.live(business_id, start.date())
+    assert seen is not None and len(sky.calls) == calls + 1  # an outage waits out the 3 minutes
+    sky.down = False
+
+    now[0] += timedelta(minutes=4)
     sky.rows = [["a77ec5", "EJA402  ", *UP[2:]]]  # the same plane, flying someone else
     flight, seen = await flights.live(business_id, start.date())
     assert seen is None and flight is not None and flight.icao24 is None

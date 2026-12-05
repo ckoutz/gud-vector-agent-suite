@@ -179,7 +179,8 @@ class HouseholdFlights:
                     await self._remember(business_id, flight)
             else:
                 return flight, None
-        except FlightUnavailableError:
+        except FlightUnavailableError:  # wait out KEEP before trying again
+            self._seen[key] = (now, cached[1] if cached else None)
             return flight, cached[1] if cached else None
         self._seen[f"{flight.callsign}/{flight.icao24}"] = (now, found)
         return flight, found
