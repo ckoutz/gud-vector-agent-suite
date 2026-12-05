@@ -104,3 +104,61 @@ async def test_cap_key_refused_and_not_set_up(
     capped = HouseholdFlightRoutes(factory, Aero(), clock=lambda: start, cap=1)
     view = await capped.view(business_id, flight, None)
     assert view.note and "limit" in view.note and view.origin is None
+
+
+@pytest.mark.asyncio
+async def test_first_tap_shows_flightaware_arrival_and_no_data_is_remembered(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    start = datetime(2026, 12, 1, 18, tzinfo=UTC)
+    business_id, _ = await _household(factory, Clock(start))
+    await HouseholdFlights(factory, None).set(business_id, "EJA846", date(2026, 12, 1), by="Screen")
+    flight = Flight("EJA846", date(2026, 12, 1), None)
+    aero = Aero()
+    first = await HouseholdFlightRoutes(factory, aero, clock=lambda: start).view(
+        business_id, flight, at(34.9, -76.5)
+    )
+    assert not first.estimated and first.eta == datetime(2026, 12, 1, 19, 30, tzinfo=UTC)
+
+    await HouseholdFlights(factory, None).set(business_id, "EJA999", date(2026, 12, 1), by="Screen")
+    hidden = Flight("EJA999", date(2026, 12, 1), None)
+    blocked = Aero()
+
+    async def none(ident: str) -> list[dict[str, Any]]:
+        blocked.calls.append(ident)
+        return []
+
+    blocked.flights = none  # type: ignore[method-assign]
+    routes = HouseholdFlightRoutes(factory, blocked, clock=lambda: start)
+    for _ in range(3):
+        view = await routes.view(business_id, hidden, at(34.9, -76.5))
+    assert blocked.calls == ["EJA999"] and view.note and "public" in view.note
+
+
+def test_pick_prefers_todays_leg_over_one_that_landed() -> None:
+    from gvas.scheduling.household.flight_route import pick
+
+    now = datetime(2026, 12, 2, 9, tzinfo=UTC)
+    legs = [
+        {
+            "fa_flight_id": "y",
+            "actual_off": "2026-12-02T03:00:00Z",
+            "actual_on": "2026-12-02T05:00:00Z",
+        },
+        {"fa_flight_id": "t", "scheduled_out": "2026-12-02T16:00:00Z"},
+    ]
+    assert (pick(legs, now) or {})["fa_flight_id"] == "t"
+
+
+@pytest.mark.asyncio
+async def test_cap_holds_under_concurrent_taps(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    import asyncio
+
+    factory = postgres_session_factory
+    start = datetime(2026, 12, 1, 18, tzinfo=UTC)
+    routes = HouseholdFlightRoutes(factory, Aero(), clock=lambda: start, cap=3)
+    got = await asyncio.gather(*(routes._count(start) for _ in range(8)))
+    assert sum(got) == 3
