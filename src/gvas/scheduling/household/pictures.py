@@ -422,14 +422,17 @@ class HouseholdPictures:
             rows = list(
                 await session.scalars(
                     select(HouseholdPictureRecord).where(
-                        HouseholdPictureRecord.purged_at.is_(None),
-                        HouseholdPictureRecord.state != "new",
+                        HouseholdPictureRecord.purged_at.is_(None)
                     )
                 )
             )
         zones: dict[UUID, date] = {}
         for row in rows:
             business_id = UUID(str(row.business_id))
+            if row.state == "new" and row.deleted_at is None:
+                if now - row.created_at >= UNDO_FOR:
+                    await self._discard(UUID(str(row.id)))
+                continue
             if row.deleted_at is not None and now - row.deleted_at >= UNDO_FOR:
                 await self._store.delete(business_id, UUID(str(row.id)), IMAGE_NAMES)
                 async with self._sessions() as session, session.begin():
