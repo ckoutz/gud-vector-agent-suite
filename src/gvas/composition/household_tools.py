@@ -720,14 +720,19 @@ class SetFlight(_Change):
             sign = callsign(str(args.get("flight") or ""))
         except FlightError as error:
             raise OwnerChangeRefusedError(str(error)) from error
+        _, zone = await self.household(business)
         return OwnerChangePlan(
             summary=f"Show flight {sign} as Cam's flight today on the counter screen?",
-            arguments={"flight": sign},
+            arguments={"flight": sign, "day": self._now().astimezone(zone).date().isoformat()},
         )
 
     async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
         household, zone = await self.household(business)
         today = self._now().astimezone(zone).date()
+        if str(arguments.get("day") or today.isoformat()) != today.isoformat():
+            raise OwnerChangeRefusedError(
+                "That was for yesterday's flight; text it again for today."
+            )
         try:
             flight = await self._flights.set(household, str(arguments["flight"]), today, by="Text")
         except FlightError as error:
