@@ -77,6 +77,8 @@ class OwnerAssistantRequest:
     tools: tuple[OwnerAssistantTool, ...]
     # Earlier turns of this owner thread, oldest first: ("owner"|"assistant", text).
     history: tuple[tuple[str, str], ...] = ()
+    # Replaces the default (Gus) instructions, e.g. for the household's Mom Bot.
+    system_prompt: str | None = None
 
 
 @dataclass(frozen=True)

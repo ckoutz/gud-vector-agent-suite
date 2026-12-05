@@ -90,7 +90,7 @@ def _tool_specs(request: OwnerAssistantRequest) -> list[dict[str, Any]]:
 
 def _opening(request: OwnerAssistantRequest) -> list[dict[str, Any]]:
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": request.system_prompt or SYSTEM_PROMPT},
         {
             "role": "system",
             "content": f"Business: {request.business_name}. Now: {request.local_now}.",
