@@ -398,8 +398,8 @@ class HouseholdApprovals:
                     HouseholdTextConsentRecord.phone == phone,
                     HouseholdTextConsentRecord.revoked_at.is_(None),
                 )
-            return member
             )
+        return member
 
 
 def _device(row: HouseholdApprovalDeviceRecord) -> Device:
