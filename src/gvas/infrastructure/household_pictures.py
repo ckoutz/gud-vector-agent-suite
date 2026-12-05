@@ -55,9 +55,16 @@ class InMemoryPictureStore:
             self.objects.pop(picture_key(business_id, picture_id, name), None)
 
 
+# 40 megapixels; carriers send far smaller. Checked before decoding.
+MAX_PIXELS = 40_000_000
+
+
 def _upright(image: bytes) -> Image.Image:
     try:
         opened = Image.open(io.BytesIO(image))
+        if opened.width * opened.height > MAX_PIXELS:
+            raise PictureError("That picture is too big.")
+        opened.draft("RGB", (2400, 2400))
         opened.load()
     except (OSError, Image.DecompressionBombError) as error:
         raise PictureError("That isn't a picture I can open.") from error
