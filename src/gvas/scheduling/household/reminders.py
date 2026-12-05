@@ -11,7 +11,7 @@ from typing import Protocol
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, select, update
+from sqlalchemy import and_, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -212,10 +212,17 @@ class HouseholdReminders:
             ]  # fmt: skip
 
     async def get(self, business_id: UUID, reminder_id: UUID) -> Reminder | None:
-        for reminder in await self.reminders(business_id):
-            if reminder.id == reminder_id:
-                return reminder
-        return None
+        """The reminder, also once ended (a sent one-off can still be logged done)."""
+
+        async with self._sessions() as session:
+            row = await session.get(HouseholdReminderRecord, reminder_id)
+            if row is None or row.business_id != business_id:
+                return None
+            names = await self._names(session, business_id)
+        member = names.get(row.member_id) if row.member_id else None
+        return Reminder(
+            row.id, row.title, member, row.due_at, row.repeat, row.every, row.last_done_at
+        )
 
     async def cancel(self, business_id: UUID, reminder_id: UUID) -> bool:
         async with self._sessions() as session, session.begin():
@@ -387,8 +394,21 @@ class HouseholdReminders:
         text = f"Reminder: {reminder.title}" + (f" ({about})" if about else "")
         text += '\nReply "done" when it\'s done.'
         key = f"household.reminder:{reminder.id}:{reminder.due_at.isoformat()}"
-        for recipient in recipients:
-            await texter.send(reminder.business_id, recipient.phone, text, key=key)
+        try:
+            for recipient in recipients:
+                await texter.send(
+                    reminder.business_id, recipient.phone, text, key=f"{key}:{recipient.phone}"
+                )
+        except Exception:
+            # Let the next sweep try again; phones already texted are skipped by key.
+            async with self._sessions() as session, session.begin():
+                await session.execute(
+                    delete(HouseholdReminderSendRecord).where(
+                        HouseholdReminderSendRecord.reminder_id == reminder.id,
+                        HouseholdReminderSendRecord.due_at == reminder.due_at,
+                    )
+                )
+            raise
         following = next_due(
             reminder.due_at, repeat=reminder.repeat, every=reminder.every,
             anchor_day=reminder.anchor_day, zone=zone,

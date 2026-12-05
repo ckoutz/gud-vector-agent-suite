@@ -162,3 +162,42 @@ async def test_bad_reminders_are_refused(
     with pytest.raises(ReminderError):
         await reminders.log(business_id, "Tomorrow", logged_at=clock() + timedelta(days=1))
     assert clock().tzinfo is not None and UTC
+
+
+class FlakyTexter(Texter):
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail = True
+
+    async def send(self, business_id: UUID, phone: str, text: str, *, key: str) -> None:
+        if self.fail:
+            raise RuntimeError("telnyx said no")
+        await super().send(business_id, phone, text, key=key)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_send_is_retried_and_each_phone_has_its_own_key(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 1, 8, tzinfo=LA))
+    business_id, ids = await _household(factory, clock)
+    reminders = HouseholdReminders(factory, clock=clock)
+    await reminders.consent(business_id, ids["Cam"], CAM_PHONE, source="setup by Cameron")
+    await reminders.consent(business_id, ids["Emily"], "+19255550101", source="test only")
+    vet = await reminders.add(
+        business_id, title="Vet", due_at=datetime(2026, 12, 1, 9, tzinfo=LA), zone=LA
+    )
+    clock.advance(timedelta(hours=2))
+    texter = FlakyTexter()
+    with pytest.raises(RuntimeError):
+        await reminders.send_due(texter)
+    assert [r.id for r in await reminders.reminders(business_id)] == [vet]
+    texter.fail = False
+    assert await reminders.send_due(texter) == 1
+    keys = {key for *_, key in texter.sent}
+    assert len(texter.sent) == len(keys) == 2
+    # A sent one-off is still found, so "done" can be logged against it.
+    assert await reminders.reminders(business_id) == []
+    assert await reminders.get(business_id, vet) is not None
+    await reminders.log(business_id, "Went to the vet", reminder_id=vet)
