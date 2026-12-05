@@ -5,7 +5,7 @@ Google sends the family account back to after the read-only sign-in."""
 import time
 from collections import deque
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from html import escape
 from typing import Annotated
 from uuid import UUID
@@ -20,6 +20,7 @@ from gvas.infrastructure.household_google import HouseholdGoogleConnect
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import Chore, HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
+from gvas.scheduling.household.weather import HouseholdWeather, Weather
 
 _NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 
@@ -71,6 +72,51 @@ class PairOut(BaseModel):
     token: str
 
 
+class WeatherHourOut(BaseModel):
+    at: datetime
+    temp: int
+    rain: int
+    condition: str
+    icon: str
+
+
+class WeatherDayOut(BaseModel):
+    day: date
+    high: int
+    low: int
+    rain: int
+    condition: str
+    icon: str
+
+
+class WeatherOut(BaseModel):
+    """Degrees Fahrenheit; ``rain`` is the chance of rain in percent."""
+
+    place: str
+    temp: int
+    condition: str
+    icon: str
+    is_day: bool
+    hours: list[WeatherHourOut]
+    days: list[WeatherDayOut]
+
+    @classmethod
+    def of(cls, weather: Weather, zone: ZoneInfo, now: datetime) -> "WeatherOut":
+        """Hours for today and tomorrow as of ``now``, even from an older forecast."""
+
+        today = now.astimezone(zone).date()
+        hours = [h for h in weather.hours
+                 if today <= h.at.astimezone(zone).date() <= today + timedelta(days=1)]  # fmt: skip
+        return cls(
+            place=weather.place, temp=weather.temp, condition=weather.condition,
+            icon=weather.icon, is_day=weather.is_day,
+            hours=[WeatherHourOut(at=h.at, temp=h.temp, rain=h.rain, condition=h.condition,
+                                  icon=h.icon) for h in hours],
+            days=[WeatherDayOut(day=d.day, high=d.high, low=d.low, rain=d.rain,
+                                condition=d.condition, icon=d.icon) for d in weather.days],
+        )  # fmt: skip
+
+
 class DisplayOut(BaseModel):
     time_zone: str
     members: list[MemberOut]
@@ -80,6 +126,7 @@ class DisplayOut(BaseModel):
     synced_at: datetime | None
     stale: bool
     needs_reconnect: bool
+    weather: WeatherOut | None = None
 
 
 def create_household_display_router(
@@ -87,9 +134,11 @@ def create_household_display_router(
     calendar: HouseholdCalendar,
     chores: HouseholdChores,
     *,
+    weather: HouseholdWeather | None = None,
     path: str = "/v1/household/display",
     pair_misses_per_minute: int = 10,
     monotonic: Callable[[], float] = time.monotonic,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> APIRouter:
     """The display key reads its household's screen and may cross a chore
     off or back on; it can change nothing else."""
@@ -138,6 +187,7 @@ def create_household_display_router(
             view = await calendar.view(household, start, end)
         except ValueError as error:
             raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        forecast = await weather.now(household, view.time_zone) if weather else None
         return DisplayOut(
             time_zone=view.time_zone,
             members=[
@@ -163,6 +213,9 @@ def create_household_display_router(
             synced_at=view.synced_at,
             stale=view.stale,
             needs_reconnect=view.needs_reconnect,
+            weather=(
+                WeatherOut.of(forecast, ZoneInfo(view.time_zone), clock()) if forecast else None
+            ),
         )
 
     @router.post(path + "/chores/{chore_id}", response_model=ChoreOut)

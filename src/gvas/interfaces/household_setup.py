@@ -32,6 +32,7 @@ from gvas.infrastructure.models import Business
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.reminders import HouseholdReminders, ReminderError
+from gvas.scheduling.household.weather import HomePlace, HouseholdWeather
 
 
 async def _run(arguments: argparse.Namespace) -> None:
@@ -62,6 +63,14 @@ async def _run(arguments: argparse.Namespace) -> None:
                 work_blocks=arguments.work_blocks,
             )
             print(f"member {arguments.name}: {member_id}")
+            return
+        if arguments.command == "home":
+            place = HomePlace(arguments.place, arguments.lat, arguments.lon)
+            try:
+                await HouseholdWeather(sessions, None).set_place(household_id, place)
+            except ValueError as error:
+                raise SystemExit(str(error)) from error
+            print(f"home is {place.name} ({place.latitude}, {place.longitude})")
             return
         if arguments.command == "aliases":
             reminders = HouseholdReminders(sessions)
@@ -159,6 +168,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     aliases.add_argument("--household", required=True)
     aliases.add_argument("--member", required=True)
     aliases.add_argument("names", nargs="*")
+    home = commands.add_parser("home", help="where home is, for the weather")
+    home.add_argument("--household", required=True)
+    home.add_argument("--place", required=True, help='e.g. "Concord, California"')
+    home.add_argument("--lat", type=float, required=True)
+    home.add_argument("--lon", type=float, required=True)
     consent = commands.add_parser("consent")
     consent.add_argument("--household", required=True)
     consent.add_argument("--member", required=True)

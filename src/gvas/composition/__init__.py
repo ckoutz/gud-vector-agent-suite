@@ -133,6 +133,7 @@ from gvas.infrastructure.unit_of_work import (
     SqlUnitOfWorkFactory,
 )
 from gvas.infrastructure.usage_ledger import SqlUsageLedger
+from gvas.scheduling.household.weather import FetchForecast
 
 
 @dataclass(frozen=True)
@@ -181,6 +182,8 @@ class ApplicationPorts:
     owner_change_tools: tuple[OwnerChangeTool, ...] = ()
     # Mom Bot adds texted-in events to the household's Family Google calendar.
     household_events: HouseholdEventPort | None = None
+    # Mom Bot's weather answers; absent means it says there's no forecast.
+    household_forecast: FetchForecast | None = None
     availability: AvailabilityPort | None = None
     customer_email: CustomerQuoteDeliveryPort | None = None
     # The ledger the metered adapters write to; the ceiling guard reads the same
@@ -391,7 +394,7 @@ def build_application(
         mom_bot = OwnerAssistant(
             unit_of_work_factory,
             ports.owner_assistant,
-            MomBotReadTools(sessions, now=now),
+            MomBotReadTools(sessions, now=now, forecast=ports.household_forecast),
             ceilings=ceiling_guard,
             alerts=ports.owner_assistant_alerts,
             changes=mom_bot_change_tools(sessions, events=ports.household_events, now=now),

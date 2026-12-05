@@ -85,6 +85,7 @@ from gvas.infrastructure.google_calendar import GoogleAccessTokens
 from gvas.infrastructure.google_connect import GoogleCalendarConnect
 from gvas.infrastructure.household_google import HouseholdEventWriter, HouseholdGoogleConnect
 from gvas.infrastructure.object_storage import R2ObjectStorage
+from gvas.infrastructure.open_meteo import open_meteo
 from gvas.infrastructure.openai_checklist_evidence import OpenAIChecklistEvidenceAnnotator
 from gvas.infrastructure.openai_contradiction_guard import OpenAIContradictionGuard
 from gvas.infrastructure.openai_intake_agent import OpenAIIntakeAgent
@@ -163,6 +164,7 @@ from gvas.scheduling.field_service.booking import FieldServiceScheduling
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
+from gvas.scheduling.household.weather import HouseholdWeather
 
 if TYPE_CHECKING:
     from gvas.interfaces.demo_sandboxes import DemoSandboxes
@@ -740,6 +742,7 @@ def build_production_ports(
         calendar_connect=_calendar_connect(settings, client, session_factory),
         calendar_feed=IcsCalendarFeed(client),
         household_events=_household_events(settings, client, session_factory),
+        household_forecast=open_meteo(client),
         intake_agent=intake_agent,
         owner_assistant=owner_assistant,
         owner_assistant_alerts=EmailOwnerAssistantAlerts(
@@ -828,6 +831,7 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
             HouseholdDisplayLinks(session_factory),
             HouseholdCalendar(session_factory),
             HouseholdChores(session_factory),
+            weather=HouseholdWeather(session_factory, open_meteo(client)),
         )
     )
     if resolved.google.is_configured and resolved.google.household_redirect_uri:

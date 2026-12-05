@@ -36,6 +36,7 @@ from gvas.scheduling.household.reminders import (
     quiet_send_time,
     repeat_words,
 )
+from gvas.scheduling.household.weather import FetchForecast, HouseholdWeather
 
 MOM_BOT_PROMPT = f"""You are Mom Bot, the family assistant for one household. A household
 member is texting you. Today and the household's name are in the first message.
@@ -90,6 +91,10 @@ READ_TOOLS: tuple[OwnerAssistantTool, ...] = (
         "people", "Household members with the other names texts may use for them."
     ),
     OwnerAssistantTool("reminders", "Mom Bot's active reminders, soonest first."),
+    OwnerAssistantTool(
+        "weather",
+        "Weather at home (degrees F, chance of rain %): now, the next 12 hours, the next week.",
+    ),
     OwnerAssistantTool("chores", "Chores on the stickies today, with ids and whether done."),
     OwnerAssistantTool(
         "logs",
@@ -146,8 +151,10 @@ class MomBotReadTools:
         sessions: async_sessionmaker[AsyncSession],
         *,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        forecast: FetchForecast | None = None,
     ) -> None:
         self._calendar = HouseholdCalendar(sessions, clock=now)
+        self._weather = HouseholdWeather(sessions, forecast, clock=now)
         self._reminders = HouseholdReminders(sessions, clock=now)
         self._chores = HouseholdChores(sessions, clock=now)
         self._now = now
@@ -162,6 +169,8 @@ class MomBotReadTools:
                 {"name": member, "also_called": aliases}
                 for member, aliases in await self._reminders.people(household)
             ]
+        if name == "weather":
+            return await self._read_weather(household, zone)
         if name == "reminders":
             return [
                 {"id": str(item.id), "what": item.title, "about": item.member,
@@ -184,6 +193,30 @@ class MomBotReadTools:
                 )
             ]
         return {"error": f"unknown tool {name!r}"}
+
+    async def _read_weather(self, household: UUID, zone: ZoneInfo) -> Any:
+        weather = await self._weather.now(household, zone.key)
+        if weather is None:
+            return {
+                "error": "No forecast right now (home not set, or the weather service is down)."
+            }
+        now = self._now()
+        today = now.astimezone(zone).date()
+        return {
+            "place": weather.place,
+            "now": {"temp_f": weather.temp, "sky": weather.condition},
+            "next_hours": [
+                {"at": f"{h.at:%-I %p}", "temp_f": h.temp, "rain_pct": h.rain, "sky": h.condition}
+                for h in weather.hours
+                if now < h.at <= now + timedelta(hours=12)
+            ],
+            "days": [
+                {"day": f"{d.day:%a %b %-d}", "high_f": d.high, "low_f": d.low,
+                 "rain_pct": d.rain, "sky": d.condition}
+                for d in weather.days
+                if today <= d.day < today + timedelta(days=7)
+            ],
+        }  # fmt: skip
 
     async def _read_calendar(self, household: UUID, zone: ZoneInfo, args: Mapping[str, Any]) -> Any:
         try:

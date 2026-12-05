@@ -4,7 +4,7 @@ whole family) with how the counter display shows it."""
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from gvas.infrastructure.models import Base
@@ -145,3 +145,17 @@ class HouseholdChoreRecord(Base):
     #: Who crossed it off: a display link's label, or "text".
     done_by: Mapped[str | None] = mapped_column(String(80))
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HouseholdSettingsRecord(Base):
+    """One row per household: where home is (for the weather)."""
+
+    __tablename__ = "household_settings"
+
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), primary_key=True
+    )
+    place: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    latitude: Mapped[float | None] = mapped_column(Float)
+    longitude: Mapped[float | None] = mapped_column(Float)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
