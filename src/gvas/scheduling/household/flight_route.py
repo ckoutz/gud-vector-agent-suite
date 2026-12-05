@@ -15,6 +15,7 @@ from typing import Any, Protocol
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.scheduling.household.flights import Flight, Position
@@ -160,7 +161,7 @@ class HouseholdFlightRoutes:
         if why:
             if self._refused_at and now - self._refused_at < KEY_RETRY:
                 status = "key not accepted"
-            elif await self._used(now) >= self._cap:
+            elif not await self._count(now):
                 note = "This month's FlightAware limit is used up, so the route may be out of date."
             else:
                 try:
@@ -257,7 +258,6 @@ class HouseholdFlightRoutes:
         self, flight: Flight, now: datetime, stored: dict[str, Any] | None, why: str
     ) -> dict[str, Any] | None:
         assert self._lookup is not None
-        await self._count(now)
         leg = pick(await self._lookup.flights(flight.callsign), now)
         if leg is None:
             return None
@@ -291,10 +291,9 @@ class HouseholdFlightRoutes:
             row = await session.get(HouseholdAirportRecord, code)
         if row:
             return Airport(row.code, row.name, row.city, row.latitude, row.longitude)
-        if await self._used(now) >= self._cap:
+        if not await self._count(now):
             return None
         assert self._lookup is not None
-        await self._count(now)
         info = await self._lookup.airport(code)
         try:
             found = Airport(
@@ -315,14 +314,22 @@ class HouseholdFlightRoutes:
             )
         return row.lookups if row else 0
 
-    async def _count(self, now: datetime) -> None:
+    async def _count(self, now: datetime) -> bool:
+        """Reserve one lookup under the monthly cap; False when it's used up."""
+
         month = now.astimezone(UTC).strftime("%Y-%m")
         async with self._sessions.begin() as session:
+            await session.execute(
+                pg_insert(HouseholdFlightAwareUsageRecord)
+                .values(month=month, lookups=0)
+                .on_conflict_do_nothing()
+            )
             row = await session.get(HouseholdFlightAwareUsageRecord, month, with_for_update=True)
-            if row is None:
-                session.add(HouseholdFlightAwareUsageRecord(month=month, lookups=1))
-            else:
-                row.lookups += 1
+            assert row is not None
+            if row.lookups >= self._cap:
+                return False
+            row.lookups += 1
+            return True
 
     def _row(self, business_id: UUID, flight: Flight):  # type: ignore[no-untyped-def]
         return (
