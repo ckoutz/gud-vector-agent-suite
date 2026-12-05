@@ -128,7 +128,7 @@ async def test_everything_today_lists_all_and_over_five_needs_a_second_yes() -> 
     assert remover.removed == []
     offered = await tool.follow_up(BUSINESS, plan.arguments)
     assert offered is not None and offered[0] == "change_cancel_events"
-    second = await tool.prepare(BUSINESS, offered[1])
+    second = offered[1]
     assert second.summary.startswith("Second check: really delete all 7")
     reply = await tool.apply(BUSINESS, second.arguments)
     assert len(remover.removed) == 7 and reply.startswith("Deleted 7:")

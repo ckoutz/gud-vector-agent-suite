@@ -1112,16 +1112,17 @@ class CancelEvents:
 
     async def follow_up(
         self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
-    ) -> tuple[str, dict[str, Any]] | None:
+    ) -> tuple[str, OwnerChangePlan] | None:
         """Over five events: the second YES, for the same events."""
 
         if arguments.get("final"):
             return None
         items = [item for item in arguments.get("events") or [] if isinstance(item, dict)]  # type: ignore[union-attr]
-        return self.spec.name, {
+        again = {
             "day": arguments.get("day"), "days": arguments.get("days"),
             "again": [str(item["ref"]) for item in items],
         }  # fmt: skip
+        return self.spec.name, await self.prepare(business, again)
 
 
 def mom_bot_change_tools(
