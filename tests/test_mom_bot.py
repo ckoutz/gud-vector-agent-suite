@@ -115,13 +115,56 @@ async def test_add_event_proposes_then_adds_once_confirmed() -> None:
 
 
 @pytest.mark.asyncio
+async def test_add_event_for_a_person_goes_on_their_calendar(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, Clock()
+    business_id = await seed_business(factory, "household")
+    calendar = HouseholdCalendar(factory, clock=clock)
+    cam = await calendar.add_member(business_id, name="Cam", time_zone="America/Los_Angeles")
+    emily = await calendar.add_member(business_id, name="Emily", time_zone="America/Los_Angeles")
+    await calendar.add_member(
+        business_id, name="Family", time_zone="America/Los_Angeles", is_group=True
+    )
+    reminders = HouseholdReminders(factory, clock=clock)
+    await reminders.set_aliases(business_id, cam, ["Cameron"])
+    await reminders.set_text_events(business_id, emily, on=False)
+    events = FakeEvents()
+
+    async def pacific(_: UUID) -> ZoneInfo:
+        return LA
+
+    tool = AddEvent(events, pacific, reminders.event_calendar)
+    business = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    dentist = {"title": "Dentist", "start": "2026-12-08T14:00", "end": None}
+    plan = await tool.prepare(business, {**dentist, "about": "cameron"})
+    assert plan.summary == 'Add "Dentist" to Cam\'s calendar, Tue Dec 8, 2:00 PM to 3:00 PM?'
+    assert await tool.apply(business, plan.arguments) == 'Added "Dentist" to Cam\'s calendar.'
+    assert events.added[-1]["member_id"] == cam
+
+    for about in (None, "family", "Family"):
+        plan = await tool.prepare(business, {**dentist, "about": about})
+        assert plan.summary.startswith('Add "Dentist" to the Family calendar,')
+        await tool.apply(business, plan.arguments)
+        assert events.added[-1]["member_id"] is None
+
+    plan = await tool.prepare(business, {**dentist, "about": "Emily"})
+    assert "the Family calendar (Emily's isn't connected yet)" in plan.summary
+    assert await tool.apply(business, plan.arguments) == 'Added "Dentist" to the Family calendar.'
+    assert events.added[-1]["member_id"] is None
+    await reminders.set_text_events(business_id, emily, on=True)
+    plan = await tool.prepare(business, {**dentist, "about": "Emily"})
+    assert "to Emily's calendar," in plan.summary
+
+
+@pytest.mark.asyncio
 async def test_event_writer_adds_to_the_family_calendar_only(
     postgres_session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     factory, clock = postgres_session_factory, Clock()
     business_id = await seed_business(factory, "household")
     calendar = HouseholdCalendar(factory, clock=clock)
-    await calendar.add_member(business_id, name="Cam", time_zone="America/Los_Angeles")
+    cam = await calendar.add_member(business_id, name="Cam", time_zone="America/Los_Angeles")
     family = await calendar.add_member(
         business_id, name="Family", time_zone="America/Los_Angeles", is_group=True
     )
@@ -155,6 +198,25 @@ async def test_event_writer_adds_to_the_family_calendar_only(
                          end=start, time_zone="America/Los_Angeles")  # fmt: skip
         [request] = seen
         assert "family%40group.calendar.google.com/events" in str(request.url)
+        with pytest.raises(HouseholdEventsUnavailableError, match="Sign the family account"):
+            await writer.add(business_id, event_id=uuid4(), title="Vet", start=start, end=start,
+                             time_zone="America/Los_Angeles", member_id=cam)  # fmt: skip
+        with pytest.raises(HouseholdEventsUnavailableError, match="isn't in this household"):
+            await writer.add(business_id, event_id=uuid4(), title="Vet", start=start, end=start,
+                             time_zone="America/Los_Angeles", member_id=uuid4())  # fmt: skip
+        async with factory() as session, session.begin():
+            session.add(
+                SchedulingExternalLinkRecord(
+                    id=cam, business_id=business_id, resource_id=cam, provider="google",
+                    read_busy=False, write_events=False, read_events=True,
+                    read_calendar_id="cam@group.calendar.google.com",
+                    credentials_ref=str(cam), status="active", created_at=clock(),
+                )
+            )  # fmt: skip
+        await writer.add(business_id, event_id=uuid4(), title="Gym", start=start, end=start,
+                         time_zone="America/Los_Angeles", member_id=cam)  # fmt: skip
+        assert "cam%40group.calendar.google.com/events" in str(seen[-1].url)
+        seen[:] = [request]
         body = json.loads(request.content)
         assert body["summary"] == "Vet" and body["id"] == "gv" + event_id.hex
         assert body["start"] == {"dateTime": start.isoformat(), "timeZone": "America/Los_Angeles"}

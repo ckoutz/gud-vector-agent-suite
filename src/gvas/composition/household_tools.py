@@ -543,34 +543,42 @@ class HouseholdEventPort(Protocol):
         start: datetime | date,
         end: datetime | date,
         time_zone: str,
+        member_id: UUID | None = None,
     ) -> None:
-        """Adds the event to the household's Family calendar; the same
-        ``event_id`` adds it once. Raises with a plain-words reason."""
+        """Adds the event to the member's calendar (the Family calendar for
+        None); the same ``event_id`` adds it once. Raises with a plain-words
+        reason."""
         ...
 
 
 class AddEvent:
-    """Adds a texted-in event to the Family Google calendar, so it shows on
-    everyone's phone and, after the next copy, on the counter screen."""
+    """Adds a texted-in event to the named person's Google calendar (the
+    Family calendar when nobody is named), so it shows on their phones and,
+    after the next copy, on the counter screen."""
 
     sensitive = False
     spec = OwnerAssistantTool(
         "change_add_event",
-        "Propose adding an event to the Family Google calendar. Give `start` as a local "
+        "Propose adding an event to a person's Google calendar (`about`), or the Family "
+        "calendar when nobody is named or they say family. Give `start` as a local "
         "date and time, or a date alone for an all-day event; `end` the same way, or "
         "null for an hour (or one day).",
         {"title": {"type": "string"},
          "start": {"type": "string", "description": "YYYY-MM-DDTHH:MM or YYYY-MM-DD"},
-         "end": {"type": ["string", "null"], "description": "Same form as start, or null."}},
+         "end": {"type": ["string", "null"], "description": "Same form as start, or null."},
+         "about": {"type": ["string", "null"],
+                   "description": "Whose event it is (e.g. Cam), or null for the family."}},
     )  # fmt: skip
 
     def __init__(
         self,
         events: HouseholdEventPort | None,
         zone_of: Callable[[UUID], Awaitable[ZoneInfo]],
+        calendar_of: Callable[[UUID, str | None], Awaitable[tuple[UUID | None, str]]] | None = None,
     ) -> None:
         self._events = events
         self._zone_of = zone_of
+        self._calendar_of = calendar_of
 
     async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
         if self._events is None:
@@ -589,10 +597,19 @@ class AddEvent:
                 + ("" if last == start else last.strftime(" to %a %b %-d"))
                 + ", all day"
             )
+        member, calendar = None, "the Family calendar"
+        if self._calendar_of is not None:
+            try:
+                member, calendar = await self._calendar_of(
+                    UUID(str(business.business_id)), args.get("about")
+                )
+            except ReminderError as error:
+                raise OwnerChangeRefusedError(str(error)) from error
         return OwnerChangePlan(
-            summary=f'Add "{title}" to the Family calendar, {said}?',
+            summary=f'Add "{title}" to {calendar}, {said}?',
             arguments={"title": title, "start": start.isoformat(), "end": end.isoformat(),
-                       "event": str(uuid4())},
+                       "event": str(uuid4()), "member": str(member) if member else None,
+                       "calendar": calendar.split(" (")[0]},
         )  # fmt: skip
 
     async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
@@ -600,14 +617,17 @@ class AddEvent:
             raise OwnerChangeRefusedError("Adding events to Google isn't set up yet.")
         zone = await self._zone_of(UUID(str(business.business_id)))
         start, end = _span(arguments["start"], arguments["end"], zone)
+        member = arguments.get("member")
+        calendar = str(arguments.get("calendar") or "the Family calendar")
         try:
             await self._events.add(
                 UUID(str(business.business_id)), event_id=UUID(str(arguments["event"])),
                 title=str(arguments["title"]), start=start, end=end, time_zone=zone.key,
+                member_id=UUID(str(member)) if member else None,
             )  # fmt: skip
         except Exception as error:
             raise OwnerChangeRefusedError(str(error) or "Google didn't take it.") from error
-        return f'Added "{arguments["title"]}" to the Family calendar.'
+        return f'Added "{arguments["title"]}" to {calendar}.'
 
 
 def _span(start: object, end: object, zone: ZoneInfo) -> tuple[datetime | date, datetime | date]:
@@ -647,7 +667,7 @@ def mom_bot_change_tools(
         LogDone(reminders),
         CancelReminder(reminders),
         MoveReminder(reminders),
-        AddEvent(events, reminders.zone),
+        AddEvent(events, reminders.zone, reminders.event_calendar),
     )
 
 
