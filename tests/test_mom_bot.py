@@ -135,7 +135,7 @@ async def test_add_event_for_a_person_goes_on_their_calendar(
         return LA
 
     tool = AddEvent(events, pacific, reminders.event_calendar)
-    business = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
     dentist = {"title": "Dentist", "start": "2026-12-08T14:00", "end": None}
     plan = await tool.prepare(business, {**dentist, "about": "cameron"})
     assert plan.summary == 'Add "Dentist" to Cam\'s calendar, Tue Dec 8, 2:00 PM to 3:00 PM?'

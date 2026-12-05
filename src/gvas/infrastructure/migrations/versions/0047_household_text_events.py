@@ -1,13 +1,13 @@
 """household members: whether texted-in events go on the member's own calendar
 
-Revision ID: 0047_household_member_text_events
+Revision ID: 0047_household_text_events
 Revises: 0046_household_settings
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0047_household_member_text_events"
+revision = "0047_household_text_events"
 down_revision = "0046_household_settings"
 branch_labels = None
 depends_on = None
