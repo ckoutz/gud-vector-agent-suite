@@ -870,6 +870,7 @@ class _CardChange(_Change):
             "pin": f"Pin {name} so it stays on the board?",
             "unpin": f"Unpin {name}?",
             "back": f"Put {name} back on the board?",
+            "uncover": f"Show {name} without the black bars? Only the counter screen shows it.",
         }
         return OwnerChangePlan(
             summary=asks[self.action], arguments={"card": str(card.id), "name": name}
@@ -888,6 +889,10 @@ class _CardChange(_Change):
             if self.action == "unpin":
                 await self._pictures.unpin(household, card)
                 return f"Unpinned {name}."
+            if self.action == "uncover":
+                await self._pictures.uncover(household, card)
+                shown = f"{name[:1].upper()}{name[1:]}"
+                return f"{shown} shows everything now, on the counter screen only."
             await self._pictures.undelete(household, card)
             return f"Put {name} back on the board."
         except PictureError as error:
@@ -929,6 +934,16 @@ class PutCardBack(_CardChange):
     )
 
 
+class UncoverCard(_CardChange):
+    action = "uncover"
+    spec = OwnerAssistantTool(
+        "change_uncover_card",
+        "Propose showing a picture card without its black bars (for example 'show the "
+        "address on the party flyer'). The clean copy shows only on the counter screen.",
+        _WHICH,
+    )
+
+
 def mom_bot_change_tools(
     sessions: async_sessionmaker[AsyncSession],
     *,
@@ -954,7 +969,7 @@ def mom_bot_change_tools(
         ),
         *(
             tool(reminders, pictures)
-            for tool in (TakeDownCard, PinCard, UnpinCard, PutCardBack)
+            for tool in (TakeDownCard, PinCard, UnpinCard, PutCardBack, UncoverCard)
             if pictures is not None
         ),
     )
