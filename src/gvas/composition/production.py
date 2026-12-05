@@ -61,6 +61,7 @@ from gvas.domain.ports import (
     QuoteDraftingPort,
 )
 from gvas.domain.usage import UsageCeilingGuard, UsageCeilings
+from gvas.infrastructure.adsb import first_answer, readsb
 from gvas.infrastructure.calendar import IcsCalendarFeed
 from gvas.infrastructure.calendar_credentials import CalendarTokenCipher, StoredRefreshTokens
 from gvas.infrastructure.calendly.api import CalendlyAppointmentLookup
@@ -180,7 +181,8 @@ from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import HouseholdDisplayEvents
-from gvas.scheduling.household.flights import HouseholdFlights
+from gvas.scheduling.household.flights import KEEP as FLIGHT_KEEP
+from gvas.scheduling.household.flights import LOOKUP_CREDITS, HouseholdFlights
 from gvas.scheduling.household.groceries import HouseholdGroceries
 from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.routines import HouseholdChoreRules
@@ -916,7 +918,25 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
             screen=HouseholdScreen(session_factory),
             timers=HouseholdTimers(session_factory),
             groceries=HouseholdGroceries(session_factory),
-            flights=HouseholdFlights(session_factory, opensky(client)),
+            flights=HouseholdFlights(
+                session_factory,
+                first_answer(
+                    readsb(
+                        client,
+                        "https://api.adsb.lol/v2/hex/{}",
+                        "https://api.adsb.lol/v2/callsign/{}",
+                    ),
+                    readsb(
+                        client,
+                        "https://opendata.adsb.fi/api/v2/hex/{}",
+                        "https://opendata.adsb.fi/api/v2/callsign/{}",
+                    ),
+                    opensky(client),
+                ),
+                # adsb.lol and adsb.fi have no credits: a lookup every 3 minutes all day.
+                credits_a_day=480 * LOOKUP_CREDITS,
+                search_every=FLIGHT_KEEP,
+            ),
             voice=_voice(application, resolved.openai, client),
             editable_members=HouseholdScreenSettings().editable,
         )

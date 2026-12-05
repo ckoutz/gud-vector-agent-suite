@@ -35,7 +35,7 @@ class Sky:
         self.down = False
         self.rows = [OTHER, UP]
 
-    async def __call__(self, icao24: str | None) -> list[list[Any]]:
+    async def __call__(self, icao24: str | None, sign: str = "") -> list[list[Any]]:
         self.calls.append(icao24)
         if self.down:
             raise FlightUnavailableError("timeout")
@@ -95,7 +95,8 @@ async def test_flight_typed_on_the_screen_is_tracked_cheaply_and_drops_off_tomor
         assert landed["found"] and not landed["airborne"] and sky.calls == [None, "a77ec5"]
         now[0] += timedelta(minutes=4)
         sky.down = True  # OpenSky down: the last answer stands
-        assert (await api.get(PATH + "/flight", headers=key(kitchen))).json()["found"]
+        stale = (await api.get(PATH + "/flight", headers=key(kitchen))).json()
+        assert stale["found"] and stale["reachable"] is False
 
         now[0] = start + timedelta(days=1)
         assert (await api.get(PATH + "/flight", headers=key(kitchen))).json()["flight"] is None
@@ -181,3 +182,58 @@ async def test_plane_on_another_callsign_and_a_spent_day_stop_lookups(
         now[0] += timedelta(minutes=4)
         await flights.live(business_id, start.date())
     assert len(sky.calls) * 4 <= 380
+
+
+@pytest.mark.asyncio
+async def test_free_adsb_feeds_answer_in_opensky_rows_and_fall_back_in_order() -> None:
+    import httpx
+
+    from gvas.infrastructure.adsb import first_answer, readsb
+    from gvas.scheduling.household.flights import callsign, position
+
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        if request.url.host == "down.test":
+            return httpx.Response(503)
+        plane = {"hex": "AB9792", "flight": "EJA846  ", "alt_baro": 45000,
+                 "alt_geom": 45500, "gs": 500.8, "track": 136.6, "lat": 33.26,
+                 "lon": -102.45, "seen_pos": 0.2}  # fmt: skip
+        landed = {"hex": "a3772d", "flight": "EJA322 ", "alt_baro": "ground", "gs": 4,
+                  "lat": 33.6, "lon": -78.9}  # fmt: skip
+        return httpx.Response(200, json={"now": 1_796_500_000_000, "ac": [plane, landed]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+        fetch = first_answer(
+            readsb(client, "https://down.test/hex/{}", "https://down.test/callsign/{}"),
+            readsb(client, "https://up.test/hex/{}", "https://up.test/callsign/{}"),
+        )
+        rows = await fetch(None, "EJA846")
+        assert asked == ["https://down.test/callsign/EJA846", "https://up.test/callsign/EJA846"]
+        up, down = position(rows[0]), position(rows[1])
+        assert rows[0][0] == "ab9792" and rows[0][1].strip() == "EJA846"
+        assert up.airborne and up.altitude_ft == 45500 and up.speed_kt == 501
+        assert up.heading == 137 and (up.latitude, up.longitude) == (33.26, -102.45)
+        assert not down.airborne and down.altitude_ft == 0
+        await fetch("ab9792", "EJA846")
+        assert asked[-1] == "https://up.test/hex/ab9792"
+        with pytest.raises(FlightUnavailableError):
+            await first_answer(readsb(client, "https://down.test/{}", "https://down.test/{}"))(
+                None, "EJA846"
+            )
+    assert callsign("eja 0846") == "EJA0846" and callsign("AHY008") == "AHY008"
+
+
+@pytest.mark.asyncio
+async def test_a_typed_leading_zero_still_finds_the_broadcast_callsign(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    start = datetime(2026, 12, 1, 9, tzinfo=LA)
+    business_id, _ = await _household(factory, Clock(start))
+    flights = HouseholdFlights(factory, Sky(), clock=lambda: start)
+    await flights.set(business_id, "eja 0917", start.date(), by="Screen")
+    flight, seen = await flights.live(business_id, start.date())
+    assert flight is not None and flight.callsign == "EJA0917"
+    assert seen is not None and flight.icao24 == "a77ec5" and flights.reachable

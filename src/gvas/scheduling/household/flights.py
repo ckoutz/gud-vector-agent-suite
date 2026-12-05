@@ -1,4 +1,5 @@
-"""Cam's flight for today on the counter screen, seen through free OpenSky data.
+"""Cam's flight for today on the counter screen, seen through free ADS-B data
+(adsb.lol, adsb.fi, then OpenSky; all in OpenSky's state-row shape).
 
 The flight is set by Cameron's text (after YES) or typed on the screen. Only
 where the plane is comes from OpenSky: in the air or not, height, speed and
@@ -29,8 +30,9 @@ SEARCH_EVERY = timedelta(minutes=15)
 CREDITS_A_DAY = 380
 LOOKUP_CREDITS = 4
 
-#: Given a plane's ICAO hex, its state vectors; given None, the whole sky's.
-FetchStates = Callable[[str | None], Awaitable[list[list[Any]]]]
+#: Given a plane's ICAO hex, its state vectors; given None, the planes flying
+#: the callsign (or the whole sky, for OpenSky).
+FetchStates = Callable[[str | None, str], Awaitable[list[list[Any]]]]
 
 
 class FlightUnavailableError(Exception):
@@ -73,6 +75,12 @@ def _num(row: list[Any], i: int) -> float | None:
     return float(v) if isinstance(v, int | float) else None
 
 
+def _bare(sign: str) -> str:
+    """EJA846 for EJA0846, to match a typed number to a broadcast one either way."""
+
+    return re.sub(r"^([A-Z]{3})0+(?=\d)", r"\1", sign)
+
+
 def _sign(row: list[Any]) -> str:
     return str(row[1] or "").strip().upper() if len(row) > 1 else ""
 
@@ -98,8 +106,14 @@ class HouseholdFlights:
         fetch: FetchStates | None,
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        credits_a_day: int = CREDITS_A_DAY,
+        search_every: timedelta = SEARCH_EVERY,
     ) -> None:
         self._sessions = sessions
+        self._credits = credits_a_day
+        self._search_every = search_every
+        #: False while the last lookup got no answer from any tracker.
+        self.reachable = True
         self._fetch = fetch
         self._clock = clock
         self._seen: dict[str, tuple[datetime, Position | None]] = {}
@@ -159,20 +173,24 @@ class HouseholdFlights:
             if flight.icao24:
                 if not self._afford(now):
                     return flight, cached[1] if cached else None
-                rows = await self._fetch(flight.icao24)
-                if rows and _sign(rows[0]) in ("", flight.callsign):  # a blank callsign is still it
+                rows = await self._fetch(flight.icao24, flight.callsign)
+                # a blank callsign is still it
+                if rows and _bare(_sign(rows[0])) in ("", _bare(flight.callsign)):
                     found = position(rows[0])
                 elif rows:  # the plane flies another callsign now: look for Cam's again
                     flight = Flight(flight.callsign, flight.day, None)
                     await self._remember(business_id, flight)
             elif self._afford(now, spend=False) and (
                 now - self._searched.get(flight.callsign, datetime.min.replace(tzinfo=UTC))
-                >= SEARCH_EVERY
+                >= self._search_every
             ):
                 self._searched[flight.callsign] = now
                 self._afford(now)
-                sky = await self._fetch(None)
-                row = next((r for r in sky if _sign(r) == flight.callsign), None)
+                sky = await self._fetch(None, flight.callsign)
+                row = next((r for r in sky if _bare(_sign(r)) == _bare(flight.callsign)), None)
+                if row is None and _bare(flight.callsign) != flight.callsign:
+                    sky = await self._fetch(None, _bare(flight.callsign))
+                    row = next((r for r in sky if _bare(_sign(r)) == _bare(flight.callsign)), None)
                 if row:
                     found = position(row)
                     flight = Flight(flight.callsign, flight.day, str(row[0]).lower())
@@ -180,15 +198,17 @@ class HouseholdFlights:
             else:
                 return flight, None
         except FlightUnavailableError:  # wait out KEEP before trying again
+            self.reachable = False
             self._seen[key] = (now, cached[1] if cached else None)
             return flight, cached[1] if cached else None
+        self.reachable = True
         self._seen[f"{flight.callsign}/{flight.icao24}"] = (now, found)
         return flight, found
 
     def _afford(self, now: datetime, *, spend: bool = True) -> bool:
         day = now.astimezone(UTC).date()
         spent = self._spent[1] if self._spent[0] == day else 0
-        if spent + LOOKUP_CREDITS > CREDITS_A_DAY:
+        if spent + LOOKUP_CREDITS > self._credits:
             return False
         if spend:
             self._spent = (day, spent + LOOKUP_CREDITS)
