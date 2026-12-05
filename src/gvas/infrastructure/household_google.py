@@ -3,6 +3,7 @@ once (read-only), and each member's calendar is found by name and copied
 for the counter display. Google sends the browser straight back to the
 backend; the signed, expiring state is what proves which household it is."""
 
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -36,6 +37,8 @@ HOUSEHOLD_SCOPES = (
 ADD_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events.owned"
 _NOT_SET_UP = "Google Calendar isn't set up for the household yet."
 _REFUSED = "Google didn't accept the sign-in. Please try connecting again."
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,6 +292,28 @@ class HouseholdEventWriter:
         # 409: this id is already there, from an earlier try of the same add.
         if response.status_code >= 400 and response.status_code != 409:
             raise HouseholdEventsUnavailableError(_TRY_LATER)
+        await self._copy_soon(business_id, calendar_id)
+
+    async def _copy_soon(self, business_id: UUID, calendar_id: str) -> None:
+        """Copy this calendar to the screen next round, not in five minutes.
+        Best effort: Google already has the change, and the 5-minute poll
+        still brings it if this fails."""
+
+        try:
+            await self._mark_copy(business_id, calendar_id)
+        except Exception:
+            logger.warning("couldn't ask for an early copy; the poll will bring it", exc_info=True)
+
+    async def _mark_copy(self, business_id: UUID, calendar_id: str) -> None:
+        async with self._sessions() as session, session.begin():
+            for link in await session.scalars(
+                select(SchedulingExternalLinkRecord).where(
+                    SchedulingExternalLinkRecord.business_id == business_id,
+                    SchedulingExternalLinkRecord.read_calendar_id == calendar_id,
+                    SchedulingExternalLinkRecord.read_events,
+                )
+            ):
+                link.sync_requested_at = datetime.now(UTC)
 
     async def delete(self, business_id: UUID, *, event_id: UUID, member_id: UUID | None) -> None:
         """Removes an event this app added (its id comes from ``event_id``)."""
@@ -311,6 +336,7 @@ class HouseholdEventWriter:
         # 404/410: already gone.
         if response.status_code >= 400 and response.status_code not in (404, 410):
             raise HouseholdEventsUnavailableError(_TRY_LATER)
+        await self._copy_soon(business_id, calendar_id)
 
 
 _RECONNECT = (
