@@ -394,7 +394,7 @@ def create_household_display_router(
         return Response(
             content,
             media_type="image/jpeg",
-            headers={"Cache-Control": "private, max-age=86400", "X-Robots-Tag": "noindex"},
+            headers={"Cache-Control": "private, max-age=600", "X-Robots-Tag": "noindex"},
         )
 
     @router.post(path + "/pictures/{picture_id}/{action}", response_model=CardOut)
