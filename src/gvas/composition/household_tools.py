@@ -936,9 +936,9 @@ class HouseholdAwareAnswering:
             )
         if text.startswith(PICTURE_PREFIX):
             return await self._picture(business_id, text, conversation_ref)
-        text = without_name(text)
+        said, text = text, without_name(text)
         if not history and conversation_ref:
-            history = await self._thread(UUID(str(business_id)), text, conversation_ref)
+            history = await self._thread(UUID(str(business_id)), said, conversation_ref)
         return plain_text(
             await self._mom_bot.answer(
                 business_id, text, history, conversation_ref=conversation_ref
