@@ -88,12 +88,12 @@ async def test_flight_typed_on_the_screen_is_tracked_cheaply_and_drops_off_tomor
         assert (live["latitude"], live["longitude"]) == (39.86, -104.67)
         assert sky.calls == [None]  # the whole sky once, to learn the plane's hex
         await api.get(PATH + "/flight", headers=key(kitchen))
-        assert sky.calls == [None]  # kept a minute
-        now[0] += timedelta(minutes=2)
+        assert sky.calls == [None]  # kept 3 minutes
+        now[0] += timedelta(minutes=4)
         sky.rows = [UP[:8] + [True, 5.0] + UP[10:]]
         landed = (await api.get(PATH + "/flight", headers=key(kitchen))).json()
         assert landed["found"] and not landed["airborne"] and sky.calls == [None, "a77ec5"]
-        now[0] += timedelta(minutes=2)
+        now[0] += timedelta(minutes=4)
         sky.down = True  # OpenSky down: the last answer stands
         assert (await api.get(PATH + "/flight", headers=key(kitchen))).json()["found"]
 
@@ -106,7 +106,7 @@ async def test_flight_typed_on_the_screen_is_tracked_cheaply_and_drops_off_tomor
         await api.put(PATH + "/flight", json={"flight": "EJA917"}, headers=key(kitchen))
         assert not (await api.get(PATH + "/flight", headers=key(kitchen))).json()["found"]
         calls = len(sky.calls)
-        now[0] += timedelta(minutes=5)  # not seen yet: the whole sky only every 10 minutes
+        now[0] += timedelta(minutes=5)  # not seen yet: the whole sky only every 15 minutes
         assert not (await api.get(PATH + "/flight", headers=key(kitchen))).json()["found"]
         assert len(sky.calls) == calls
         assert (await api.delete(PATH + "/flight", headers=key(kitchen))).status_code == 204
@@ -133,3 +133,38 @@ async def test_oma_sets_cams_flight_by_text_after_yes(
     assert said == "EJA917 is on the counter screen as Cam's flight today; tap the plane."
     flight = await flights.today(business_id, start.date())  # LA's day, not UTC's
     assert flight is not None and flight.callsign == "EJA917"
+
+    late = SetFlight(
+        HouseholdReminders(factory, clock=Clock(start)), flights, Clock(start + timedelta(hours=1))
+    )
+    with pytest.raises(OwnerChangeRefusedError, match="yesterday"):
+        await late.apply(business, plan.arguments)  # a YES after midnight doesn't move it a day
+
+
+@pytest.mark.asyncio
+async def test_plane_on_another_callsign_and_a_spent_day_stop_lookups(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    start = datetime(2026, 12, 1, 9, tzinfo=LA)
+    business_id, _ = await _household(factory, Clock(start))
+    now = [start]
+    sky = Sky()
+    flights = HouseholdFlights(factory, sky, clock=lambda: now[0])
+    await flights.set(business_id, "EJA917", start.date(), by="Screen")
+    flight, seen = await flights.live(business_id, start.date())
+    assert seen is not None and flight is not None and flight.icao24 == "a77ec5"
+
+    now[0] += timedelta(minutes=4)
+    sky.rows = [["a77ec5", "EJA402  ", *UP[2:]]]  # the same plane, flying someone else
+    flight, seen = await flights.live(business_id, start.date())
+    assert seen is None and flight is not None and flight.icao24 is None
+    assert (await flights.today(business_id, start.date())).icao24 is None  # type: ignore[union-attr]
+
+    sky.rows = [UP]
+    for _ in range(
+        100
+    ):  # a screen left open until the UTC day ends stays inside OpenSky's free credits
+        now[0] += timedelta(minutes=4)
+        await flights.live(business_id, start.date())
+    assert len(sky.calls) * 4 <= 380

@@ -23,8 +23,11 @@ from gvas.scheduling.household.records import HouseholdFlightRecord
 
 #: An airline-style callsign (EJA917) or a US tail number (N123AB).
 CALLSIGN = re.compile(r"^(?:[A-Z]{3}\d{1,4}[A-Z]{0,2}|N\d{1,5}[A-Z]{0,2})$")
-KEEP = timedelta(minutes=1)
-SEARCH_EVERY = timedelta(minutes=10)
+KEEP = timedelta(minutes=3)
+SEARCH_EVERY = timedelta(minutes=15)
+# Anonymous OpenSky allows 400 credits a UTC day; a lookup with no area costs 4.
+CREDITS_A_DAY = 380
+LOOKUP_CREDITS = 4
 
 #: Given a plane's ICAO hex, its state vectors; given None, the whole sky's.
 FetchStates = Callable[[str | None], Awaitable[list[list[Any]]]]
@@ -101,6 +104,7 @@ class HouseholdFlights:
         self._clock = clock
         self._seen: dict[str, tuple[datetime, Position | None]] = {}
         self._searched: dict[str, datetime] = {}
+        self._spent: tuple[date, int] = (date.min, 0)
 
     async def set(self, business_id: UUID, text: str, day: date, *, by: str) -> Flight:
         sign = callsign(text)
@@ -153,13 +157,20 @@ class HouseholdFlights:
         found: Position | None = None
         try:
             if flight.icao24:
+                if not self._afford(now):
+                    return flight, cached[1] if cached else None
                 rows = await self._fetch(flight.icao24)
-                found = position(rows[0]) if rows else None
-            elif (
+                if rows and _sign(rows[0]) == flight.callsign:
+                    found = position(rows[0])
+                elif rows:  # the plane flies another callsign now: look for Cam's again
+                    flight = Flight(flight.callsign, flight.day, None)
+                    await self._remember(business_id, flight)
+            elif self._afford(now, spend=False) and (
                 now - self._searched.get(flight.callsign, datetime.min.replace(tzinfo=UTC))
                 >= SEARCH_EVERY
             ):
                 self._searched[flight.callsign] = now
+                self._afford(now)
                 sky = await self._fetch(None)
                 row = next((r for r in sky if _sign(r) == flight.callsign), None)
                 if row:
@@ -172,6 +183,15 @@ class HouseholdFlights:
             return flight, cached[1] if cached else None
         self._seen[f"{flight.callsign}/{flight.icao24}"] = (now, found)
         return flight, found
+
+    def _afford(self, now: datetime, *, spend: bool = True) -> bool:
+        day = now.astimezone(UTC).date()
+        spent = self._spent[1] if self._spent[0] == day else 0
+        if spent + LOOKUP_CREDITS > CREDITS_A_DAY:
+            return False
+        if spend:
+            self._spent = (day, spent + LOOKUP_CREDITS)
+        return True
 
     async def _remember(self, business_id: UUID, flight: Flight) -> None:
         async with self._sessions.begin() as session:
