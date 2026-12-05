@@ -212,6 +212,23 @@ class GoogleCalendarSettings(BaseSettings):
         return bool(self.oauth_client_id and self.oauth_client_secret and self.token_key)
 
 
+class HouseholdPushSettings(BaseSettings):
+    """Web Push for the household's Oma Approve phones, under ``GVAS_HOUSEHOLD_PUSH_*``."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="GVAS_HOUSEHOLD_PUSH_", env_file=".env", extra="ignore"
+    )
+
+    #: The VAPID private key, base64url (``gvas-household-setup push-key`` makes one).
+    vapid_private_key: str = ""
+    #: Who push services contact about our pushes.
+    subject: str = "mailto:cameron@gudvector.com"
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.vapid_private_key)
+
+
 class WorkerSettings(BaseSettings):
     """Runtime knobs for the continuously running outbox worker service."""
 

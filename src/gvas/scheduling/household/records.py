@@ -277,3 +277,57 @@ class HouseholdPictureRecord(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_by: Mapped[str | None] = mapped_column(String(80))
     purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HouseholdApprovalDeviceRecord(Base):
+    """A member's own phone, paired once with a code, that approves their
+    private requests. Only the key's hash is kept; revoking it is final."""
+
+    __tablename__ = "household_approval_devices"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    member_id: Mapped[UUID] = mapped_column(
+        ForeignKey("scheduling_resources.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    label: Mapped[str] = mapped_column(String(80), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: The phone's Web Push subscription, once it allowed notifications.
+    push_endpoint: Mapped[str | None] = mapped_column(String(1000))
+    push_p256dh: Mapped[str | None] = mapped_column(String(200))
+    push_auth: Mapped[str | None] = mapped_column(String(100))
+
+
+class HouseholdApprovalRecord(Base):
+    """A private request waiting for its member: approved by tapping the
+    number the requester shows (or texting YES and the number), else denied
+    or expired."""
+
+    __tablename__ = "household_approvals"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    member_id: Mapped[UUID] = mapped_column(
+        ForeignKey("scheduling_resources.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    #: What is asked, in a few words; never the private thing itself.
+    what: Mapped[str] = mapped_column(String(120), nullable=False)
+    #: Where the request came from ("text", "counter screen").
+    source: Mapped[str] = mapped_column(String(40), nullable=False)
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: The three numbers the phone offers, comma separated, one of them ``number``.
+    choices: Mapped[str] = mapped_column(String(20), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: "approved" or "denied".
+    outcome: Mapped[str | None] = mapped_column(String(10))
+    #: The phone's label, or "text".
+    decided_by: Mapped[str | None] = mapped_column(String(80))

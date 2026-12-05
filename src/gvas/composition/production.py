@@ -40,6 +40,7 @@ from gvas.config import (
     DatabaseUrlError,
     DemoSettings,
     GoogleCalendarSettings,
+    HouseholdPushSettings,
     IntakeSettings,
     ObjectStorageSettings,
     OpenAISettings,
@@ -153,9 +154,11 @@ from gvas.infrastructure.telnyx.installations import (
 )
 from gvas.infrastructure.usage_ledger import SqlUsageLedger
 from gvas.infrastructure.visit_links import VisitLinkService
+from gvas.infrastructure.web_push import WebPusher
 from gvas.interfaces.http.app import create_app
 from gvas.interfaces.http.google_calendar import create_google_notify_router
 from gvas.interfaces.http.household import (
+    create_household_approval_router,
     create_household_display_router,
     create_household_google_router,
 )
@@ -166,6 +169,7 @@ from gvas.interfaces.http.visits import create_visit_router
 from gvas.interfaces.logging_setup import configure_logging
 from gvas.scheduling.core.engine import SchedulingEngine
 from gvas.scheduling.field_service.booking import FieldServiceScheduling
+from gvas.scheduling.household.approvals import HouseholdApprovals
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
@@ -211,6 +215,7 @@ class ProductionSettings:
     intake: IntakeSettings = field(default_factory=IntakeSettings)
     demo: DemoSettings = field(default_factory=DemoSettings)
     google: GoogleCalendarSettings = field(default_factory=GoogleCalendarSettings)
+    household_push: HouseholdPushSettings = field(default_factory=HouseholdPushSettings)
 
     def usage_ceilings(self) -> UsageCeilings:
         return UsageCeilings(
@@ -236,6 +241,7 @@ def load_production_settings() -> ProductionSettings:
         intake=IntakeSettings(),
         demo=DemoSettings(),
         google=GoogleCalendarSettings(),
+        household_push=HouseholdPushSettings(),
     )
     if settings.demo.mode:
         _require_demo_isolation(settings)
@@ -648,6 +654,23 @@ def _household_events(
     return HouseholdEventWriter(client, session_factory, tokens)
 
 
+def household_approvals(
+    settings: ProductionSettings,
+    client: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> HouseholdApprovals:
+    """Approvals on members' own phones; pushes only once a VAPID key is set
+    (until then a texted YES and the number is the only way to answer)."""
+
+    push = settings.household_push
+    return HouseholdApprovals(
+        session_factory,
+        pusher=WebPusher(client, push.vapid_private_key, push.subject)
+        if push.is_configured
+        else None,
+    )
+
+
 def household_pictures(
     settings: ProductionSettings,
     client: httpx.AsyncClient,
@@ -769,6 +792,7 @@ def build_production_ports(
         household_events=_household_events(settings, client, session_factory),
         household_forecast=open_meteo(client),
         household_pictures=household_pictures(settings, client, session_factory),
+        household_approvals=household_approvals(settings, client, session_factory),
         intake_agent=intake_agent,
         owner_assistant=owner_assistant,
         owner_assistant_alerts=EmailOwnerAssistantAlerts(
@@ -872,6 +896,17 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
                 else None
             ),
             pictures=household_pictures(resolved, client, session_factory),
+        )
+    )
+    push = resolved.household_push
+    routers.append(
+        create_household_approval_router(
+            household_approvals(resolved, client, session_factory),
+            push_key=(
+                WebPusher(client, push.vapid_private_key, push.subject).public_key
+                if push.is_configured
+                else None
+            ),
         )
     )
     if resolved.google.is_configured and resolved.google.household_redirect_uri:

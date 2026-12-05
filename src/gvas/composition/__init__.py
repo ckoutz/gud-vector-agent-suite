@@ -133,6 +133,7 @@ from gvas.infrastructure.unit_of_work import (
     SqlUnitOfWorkFactory,
 )
 from gvas.infrastructure.usage_ledger import SqlUsageLedger
+from gvas.scheduling.household.approvals import HouseholdApprovals
 from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.weather import FetchForecast
 
@@ -187,6 +188,8 @@ class ApplicationPorts:
     household_forecast: FetchForecast | None = None
     # Pictures texted to the household number, pinned on the cork board.
     household_pictures: HouseholdPictures | None = None
+    # Private requests approved on the member's own phone (or by texting YES 47).
+    household_approvals: HouseholdApprovals | None = None
     availability: AvailabilityPort | None = None
     customer_email: CustomerQuoteDeliveryPort | None = None
     # The ledger the metered adapters write to; the ceiling guard reads the same
@@ -408,7 +411,11 @@ def build_application(
             now=now,
         )
         answering = HouseholdAwareAnswering(
-            owner_assistant, mom_bot, sessions, pictures=ports.household_pictures
+            owner_assistant,
+            mom_bot,
+            sessions,
+            pictures=ports.household_pictures,
+            approvals=ports.household_approvals,
         )
     router = WorkflowRouter(
         [

@@ -18,6 +18,12 @@ from pydantic import BaseModel
 
 from gvas.domain.owner import CalendarConnectError
 from gvas.infrastructure.household_google import HouseholdGoogleConnect
+from gvas.scheduling.household.approvals import (
+    ApprovalError,
+    Device,
+    HouseholdApprovals,
+    PushSubscription,
+)
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import Chore, HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
@@ -522,5 +528,138 @@ def create_household_google_router(
             body += " Not found (name these exactly): " + ", ".join(result.missing) + "."
         body += ' Titles that make rings: "Vacation: Tahoe", "Working".'
         return _page("Counter calendar connected", body + " You can close this page.")
+
+    return router
+
+
+class ApprovalPairIn(BaseModel):
+    code: str
+
+
+class PushKeysIn(BaseModel):
+    p256dh: str
+    auth: str
+
+
+class SubscriptionIn(BaseModel):
+    endpoint: str | None = None
+    keys: PushKeysIn | None = None
+
+
+class PendingOut(BaseModel):
+    id: str
+    what: str
+    source: str
+    choices: list[int]
+    expires_at: datetime
+
+
+class ApprovalsOut(BaseModel):
+    #: The phone's name ("Cam's iPhone").
+    label: str
+    can_push: bool
+    push_key: str | None
+    requests: list[PendingOut]
+
+
+class PickIn(BaseModel):
+    #: The number tapped; null for Deny.
+    pick: int | None = None
+
+
+class OutcomeOut(BaseModel):
+    outcome: str
+
+
+def create_household_approval_router(
+    approvals: HouseholdApprovals,
+    *,
+    push_key: str | None = None,
+    path: str = "/v1/household/approve",
+    pair_misses_per_minute: int = 10,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> APIRouter:
+    """A member's paired phone (its key in the Authorization header) sees and
+    answers only that member's private requests."""
+
+    router = APIRouter()
+
+    async def opened(authorization: str) -> Device:
+        scheme, _, token = authorization.partition(" ")
+        found = await approvals.device(token.strip()) if scheme.lower() == "bearer" else None
+        if found is None:
+            raise HTTPException(
+                401, "This phone was turned off.",
+                headers=_NO_STORE | {"WWW-Authenticate": "Bearer"},
+            )  # fmt: skip
+        return found
+
+    misses: deque[float] = deque()
+
+    @router.post(path + "/pair", response_model=PairOut)
+    async def pair(body: ApprovalPairIn, response: Response) -> PairOut:
+        response.headers.update(_NO_STORE)
+        now = monotonic()
+        while misses and now - misses[0] > 60:
+            misses.popleft()
+        if len(misses) >= pair_misses_per_minute:
+            raise HTTPException(429, "Too many tries; wait a minute.", headers=_NO_STORE)
+        token = await approvals.redeem(body.code[:40])
+        if token is None:
+            misses.append(now)
+            raise HTTPException(404, "That code didn't work.", headers=_NO_STORE)
+        return PairOut(token=token)
+
+    @router.get(path, response_model=ApprovalsOut)
+    async def waiting(
+        response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> ApprovalsOut:
+        response.headers.update(_NO_STORE)
+        device = await opened(authorization)
+        return ApprovalsOut(
+            label=device.label,
+            can_push=device.can_push,
+            push_key=push_key,
+            requests=[
+                PendingOut(
+                    id=str(p.id),
+                    what=p.what,
+                    source=p.source,
+                    choices=list(p.choices),
+                    expires_at=p.expires_at,
+                )  # fmt: skip
+                for p in await approvals.pending(device)
+            ],
+        )
+
+    @router.post(path + "/subscription", status_code=204)
+    async def subscription(
+        body: SubscriptionIn, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> None:
+        response.headers.update(_NO_STORE)
+        device = await opened(authorization)
+        subscribed = (
+            PushSubscription(body.endpoint[:1000], body.keys.p256dh[:200], body.keys.auth[:100])
+            if body.endpoint and body.keys
+            else None
+        )
+        try:
+            await approvals.subscribe(device, subscribed)
+        except ApprovalError as error:
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+
+    @router.post(path + "/{approval_id}", response_model=OutcomeOut)
+    async def decide(
+        approval_id: UUID,
+        body: PickIn,
+        response: Response,
+        authorization: Annotated[str, Header()] = "",
+    ) -> OutcomeOut:
+        response.headers.update(_NO_STORE)
+        device = await opened(authorization)
+        try:
+            return OutcomeOut(outcome=await approvals.decide(device, approval_id, body.pick))
+        except ApprovalError as error:
+            raise HTTPException(404, str(error), headers=_NO_STORE) from error
 
     return router
