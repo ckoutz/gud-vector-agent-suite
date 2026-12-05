@@ -423,7 +423,7 @@ def create_household_display_router(
             raise HTTPException(429, "That's a lot of adds; try again later.", headers=_NO_STORE)
         recent.append(now)  # held before the save, so overlapping adds can't pass the cap
         text = " ".join(body.text.split())
-        today = clock().date()
+        today = clock().astimezone(ZoneInfo(await calendar.time_zone(household))).date()
         try:
             if body.due_on and not today - timedelta(days=1) <= body.due_on <= today + timedelta(
                 days=366
