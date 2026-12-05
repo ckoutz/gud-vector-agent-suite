@@ -24,6 +24,8 @@ from gvas.scheduling.household.reminders import HouseholdReminders, ReminderErro
 BOARD_CARDS = 10
 MAX_PINS = 4
 UNDO_FOR = timedelta(hours=24)
+# A picture no text ever used (a redelivered MMS, a read that failed).
+NEW_KEPT_FOR = timedelta(days=7)
 MAX_BYTES = 5_000_000
 KINDS = ("photo", "invite", "mail", "doc")
 IMAGE_NAMES = ("original", "small", "large")
@@ -212,7 +214,12 @@ class HouseholdPictures:
         for picture_id in ids:
             async with self._sessions() as session:
                 row = await session.get(HouseholdPictureRecord, picture_id)
-            if row is None or row.business_id != business_id or row.state != "new":
+            if (
+                row is None
+                or row.business_id != business_id
+                or row.state != "new"
+                or row.deleted_at is not None
+            ):
                 continue
             try:
                 original = await self._store.get(business_id, picture_id, "original")
@@ -249,7 +256,7 @@ class HouseholdPictures:
             event = reading.event if kind == "invite" else None
             async with self._sessions() as session, session.begin():
                 fresh = await session.get(HouseholdPictureRecord, picture_id)
-                if fresh is None:
+                if fresh is None or fresh.deleted_at is not None:
                     continue
                 fresh.state = "board"
                 fresh.kind = kind
@@ -437,7 +444,7 @@ class HouseholdPictures:
         for row in rows:
             business_id = UUID(str(row.business_id))
             if row.state == "new" and row.deleted_at is None:
-                if now - row.created_at >= UNDO_FOR:
+                if now - row.created_at >= NEW_KEPT_FOR:
                     await self._discard(UUID(str(row.id)))
                 continue
             if row.deleted_at is not None and now - row.deleted_at >= UNDO_FOR:
