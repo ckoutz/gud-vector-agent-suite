@@ -26,6 +26,7 @@ from gvas.domain.owner_assistant import (
 from gvas.domain.repositories import BusinessRecord
 from gvas.infrastructure.models import Conversation, InboundMessage, OutboundMessage
 from gvas.scheduling.core.records import SchedulingResourceRecord
+from gvas.scheduling.household.approvals import ApprovalError, HouseholdApprovals
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.pictures import PICTURE_PREFIX, HouseholdPictures, PictureError
@@ -984,9 +985,11 @@ class HouseholdAwareAnswering:
         sessions: async_sessionmaker[AsyncSession],
         *,
         pictures: HouseholdPictures | None = None,
+        approvals: HouseholdApprovals | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._pictures = pictures
+        self._approvals = approvals
         self._owner = owner
         self._mom_bot = mom_bot
         self._sessions = sessions
@@ -1008,6 +1011,10 @@ class HouseholdAwareAnswering:
         if text.startswith(PICTURE_PREFIX):
             return await self._picture(business_id, text, conversation_ref)
         said, text = text, without_name(text)
+        if self._approvals is not None and (
+            approved := await self._approval(UUID(str(business_id)), text, conversation_ref)
+        ):
+            return approved
         if not history and conversation_ref:
             history = await self._thread(UUID(str(business_id)), said, conversation_ref)
         return plain_text(
@@ -1042,6 +1049,44 @@ class HouseholdAwareAnswering:
         )
         return f"{done.reply} {offer}"
 
+    async def _approval(self, business_id: UUID, text: str, conversation_ref: str) -> str | None:
+        """Approval texts, answered only for the sender's own requests: "YES 47"
+        / "NO 47", "test approval", and "set up approvals" (a pairing code)."""
+
+        assert self._approvals is not None
+        async with self._sessions() as session:
+            conversation = await _conversation(session, business_id, conversation_ref)
+        phone = conversation.external_conversation_id.rpartition(":")[2] if conversation else ""
+        if not phone.startswith("+"):
+            return None
+        if (answered := await self._approvals.decide_by_text(business_id, phone, text)) is not None:
+            return answered
+        asked = _APPROVAL_TEXT.match(text)
+        if asked is None:
+            return None
+        member = await self._approvals.member_by_phone(business_id, phone)
+        if member is None:
+            return "Approvals go to your own phone once you've said yes to Oma's texts."
+        try:
+            if asked.group("pair"):
+                code = await self._approvals.issue_code(business_id, member, "Phone")
+                return (
+                    f"{_CODE_REPLY} {code.token}. On this phone open "
+                    "gudvector.com/approve in Safari, tap Share, then Add to Home Screen. "
+                    "Open Oma Approve from the Home Screen and type the code within 30 minutes."
+                )
+            request = await self._approvals.request(
+                business_id, member, "Test: approve this request", source="text"
+            )
+        except ApprovalError as error:
+            return str(error)
+        tap = (
+            f"Check your phone and tap {request.number}, or reply YES {request.number}."
+            if request.pushed
+            else f"Reply YES {request.number} to approve, or NO {request.number} to deny."
+        )
+        return f"Oma needs your OK for a test. {tap} It expires in 5 minutes."
+
     async def _thread(
         self, business_id: UUID, text: str, conversation_ref: str
     ) -> tuple[tuple[str, str], ...]:
@@ -1049,23 +1094,7 @@ class HouseholdAwareAnswering:
         oldest first, without the message being answered."""
 
         async with self._sessions() as session:
-            conversations = await session.scalars(
-                select(Conversation).where(Conversation.business_id == business_id)
-            )
-            conversation = next(
-                (
-                    row
-                    for row in conversations
-                    if str(
-                        ConversationRef(
-                            business_id=BusinessId(business_id),
-                            external_conversation_id=row.external_conversation_id,
-                        )
-                    )
-                    == conversation_ref
-                ),
-                None,
-            )
+            conversation = await _conversation(session, business_id, conversation_ref)
             if conversation is None:
                 return ()
             since = self._clock() - THREAD_WINDOW
@@ -1092,8 +1121,10 @@ class HouseholdAwareAnswering:
                     )
                 )
                 for row in rows:
-                    if row.inbound_message_id is not None:
-                        replies.setdefault(row.inbound_message_id, []).append(_text(row.parts))
+                    reply = _text(row.parts)
+                    # A pairing code stays in the SMS thread, never in the model's history.
+                    if row.inbound_message_id is not None and not reply.startswith(_CODE_REPLY):
+                        replies.setdefault(row.inbound_message_id, []).append(reply)
             # Reminder texts go out apart from the thread; "done" or "cancel that"
             # often answers one.
             sent = await session.execute(
@@ -1134,6 +1165,38 @@ class HouseholdAwareAnswering:
             )
         said.sort(key=lambda entry: entry[:2])
         return tuple((role, words) for _, _, role, words in said if words)[-THREAD_TEXTS:]
+
+
+_CODE_REPLY = "Your approval code is"
+_APPROVAL_TEXT = re.compile(
+    r"^\s*(?:(?P<test>test (?:an? |my )?approvals?)|(?P<pair>set ?up (?:my )?approvals?))"
+    r"\s*[.!?]*\s*$",
+    re.IGNORECASE,
+)
+
+
+async def _conversation(
+    session: AsyncSession, business_id: UUID, conversation_ref: str
+) -> Conversation | None:
+    if not conversation_ref:
+        return None
+    conversations = await session.scalars(
+        select(Conversation).where(Conversation.business_id == business_id)
+    )
+    return next(
+        (
+            row
+            for row in conversations
+            if str(
+                ConversationRef(
+                    business_id=BusinessId(business_id),
+                    external_conversation_id=row.external_conversation_id,
+                )
+            )
+            == conversation_ref
+        ),
+        None,
+    )
 
 
 def _text(parts: list[JsonValue]) -> str:

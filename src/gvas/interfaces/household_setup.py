@@ -29,6 +29,8 @@ from gvas.domain.owner import CalendarConnectError
 from gvas.infrastructure.db import create_engine, create_session_factory
 from gvas.infrastructure.household_google import household_connect_url
 from gvas.infrastructure.models import Business
+from gvas.infrastructure.web_push import new_vapid_key
+from gvas.scheduling.household.approvals import ApprovalError, HouseholdApprovals
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.reminders import HouseholdReminders, ReminderError
@@ -36,6 +38,12 @@ from gvas.scheduling.household.weather import HomePlace, HouseholdWeather
 
 
 async def _run(arguments: argparse.Namespace) -> None:
+    if arguments.command == "push-key":
+        private, public = new_vapid_key()
+        print(f"GVAS_HOUSEHOLD_PUSH_VAPID_PRIVATE_KEY={private}")
+        print(f"public key {public}")
+        print("Set the private key on the web and worker services; it isn't shown again.")
+        return
     engine = create_engine(Settings().database_url)
     try:
         sessions = create_session_factory(engine)
@@ -124,6 +132,32 @@ async def _run(arguments: argparse.Namespace) -> None:
             await reminders.consent(household_id, texted, arguments.phone, source=arguments.source)
             print(f"Mom Bot may text {arguments.member} at {arguments.phone}")
             return
+        if arguments.command in {"approve-code", "approve-phones", "approve-revoke"}:
+            approvals = HouseholdApprovals(sessions)
+            if arguments.command == "approve-phones":
+                names = await HouseholdReminders(sessions).names(household_id)
+                for phone in await approvals.devices(household_id):
+                    state = "revoked" if phone.revoked_at else "live"
+                    push = "push" if phone.can_push else "no push"
+                    who = names.get(phone.member_id, "?")
+                    print(f"{phone.id}  {state:7}  {who}  {phone.label}  {push}")
+                return
+            if arguments.command == "approve-revoke":
+                if not await approvals.revoke(household_id, UUID(arguments.phone)):
+                    raise SystemExit("no such phone for this household")
+                print("revoked; that phone can no longer approve anything")
+                return
+            member = await HouseholdReminders(sessions).member_id(household_id, arguments.member)
+            if member is None:
+                raise SystemExit("Say which member.")
+            try:
+                issued = await approvals.issue_code(household_id, member, arguments.label)
+            except ApprovalError as error:
+                raise SystemExit(str(error)) from error
+            print(f"phone {issued.id}")
+            print(f"code {issued.token}")
+            print("Type it in Oma Approve (gudvector.com/approve) within 30 minutes; once.")
+            return
         links = HouseholdDisplayLinks(sessions)
         if arguments.command == "display-link":
             issued = await links.issue(household_id, arguments.label)
@@ -164,6 +198,7 @@ def _e164(value: str) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("push-key", help="make a VAPID key for GVAS_HOUSEHOLD_PUSH_*")
     create = commands.add_parser("create")
     create.add_argument("--name", required=True)
     member = commands.add_parser("member")
@@ -213,6 +248,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     chores_on = does_chores.add_mutually_exclusive_group(required=True)
     chores_on.add_argument("--on", dest="on", action="store_true")
     chores_on.add_argument("--off", dest="on", action="store_false")
+    approve_code = commands.add_parser("approve-code", help="pair a member's phone for approvals")
+    approve_code.add_argument("--household", required=True)
+    approve_code.add_argument("--member", required=True)
+    approve_code.add_argument("--label", default="Phone")
+    approve_phones = commands.add_parser("approve-phones")
+    approve_phones.add_argument("--household", required=True)
+    approve_revoke = commands.add_parser("approve-revoke")
+    approve_revoke.add_argument("--household", required=True)
+    approve_revoke.add_argument("--phone", required=True)
     consent = commands.add_parser("consent")
     consent.add_argument("--household", required=True)
     consent.add_argument("--member", required=True)
