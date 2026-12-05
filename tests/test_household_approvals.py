@@ -153,7 +153,6 @@ async def test_push_is_encrypted_to_the_phone_and_signed() -> None:
         serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
     )
     auth = b"0123456789abcdef"
-    b64 = lambda data: base64.urlsafe_b64encode(data).rstrip(b"=").decode()  # noqa: E731
     seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -163,7 +162,7 @@ async def test_push_is_encrypted_to_the_phone_and_signed() -> None:
     private, public = new_vapid_key()
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         pusher = WebPusher(client, private, "mailto:test@example.com")
-        subscription = PushSubscription(APPLE, b64(raw), b64(auth))
+        subscription = PushSubscription(APPLE, _b64(raw), _b64(auth))
         assert await pusher.push(subscription, {"title": "Oma needs your OK", "body": "Test"})
         assert await pusher.push(subscription, {"title": "x", "body": "y"}) is False
         broken = PushSubscription(APPLE, "k", "a")
@@ -173,9 +172,9 @@ async def test_push_is_encrypted_to_the_phone_and_signed() -> None:
     assert request.headers["Content-Encoding"] == "aes128gcm"
     assert request.headers["Authorization"].startswith("vapid t=")
     assert f"k={public}" in request.headers["Authorization"]
-    body = http_ece.decrypt(  # type: ignore[no-untyped-call]
-        request.content, private_key=receiver, auth_secret=auth,
-                            version="aes128gcm")  # fmt: skip
+    body = http_ece.decrypt(
+        request.content, private_key=receiver, auth_secret=auth, version="aes128gcm"
+    )
     assert json.loads(body) == {"title": "Oma needs your OK", "body": "Test"}
 
 
