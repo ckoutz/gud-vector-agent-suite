@@ -40,3 +40,38 @@ def test_unsure_edges_keep_the_full_photo() -> None:
     assert (
         clean.width / clean.height == 1200 / 900 or abs(clean.width / clean.height - 4 / 3) < 0.01
     )
+
+
+def _card(points: list[tuple[int, int]], footer: bool = False) -> bytes:
+    img = Image.new("RGB", (1200, 900), (70, 45, 30))
+    draw = ImageDraw.Draw(img)
+    draw.polygon(points, fill=(245, 238, 220))
+    if footer:
+        draw.rectangle((300, 600, 900, 780), fill=(25, 35, 90))
+    out = BytesIO()
+    img.save(out, "JPEG", quality=92)
+    return out.getvalue()
+
+
+def test_a_page_at_45_degrees_keeps_the_full_photo() -> None:
+    diamond = [(600, 150), (900, 450), (600, 750), (300, 450)]
+    clean = PillowPictureCleaner().clean(_card(diamond), [], Box(x=0.22, y=0.14, w=0.56, h=0.72))
+
+    assert not clean.paper
+
+
+def test_a_dark_printed_footer_keeps_the_full_photo() -> None:
+    sheet = [(300, 150), (900, 150), (900, 780), (300, 780)]
+    clean = PillowPictureCleaner().clean(
+        _card(sheet, footer=True), [], Box(x=0.23, y=0.14, w=0.54, h=0.76)
+    )
+
+    assert not clean.paper
+
+
+def test_a_plain_upright_sheet_is_flattened_to_its_shape() -> None:
+    sheet = [(300, 150), (900, 150), (900, 780), (300, 780)]
+    clean = PillowPictureCleaner().clean(_card(sheet), [], Box(x=0.23, y=0.14, w=0.54, h=0.76))
+
+    assert clean.paper
+    assert abs(clean.width / clean.height - 600 / 630) < 0.05
