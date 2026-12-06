@@ -300,6 +300,21 @@ async def test_screen_takes_a_status_off_for_a_day_or_the_range_with_a_short_und
         )  # fmt: skip
         assert await span("w1") == (date(2026, 12, 6), date(2026, 12, 9))
 
+        # If Google refuses the second piece, the range is put back.
+        async def refuse(business_id: UUID, **event: Any) -> None:
+            raise RuntimeError("Google said no.")
+
+        writer.add = refuse  # type: ignore[method-assign]
+        refused = await api.post(url, json=cam | {"ref": "w2", "day": "2026-12-09"}, headers=key)
+        assert refused.status_code == 422
+        assert (writer.changed[-1]["google_id"], writer.changed[-1]["end"]) == (
+            "w2", date(2026, 12, 13),
+        )  # fmt: skip
+        assert await span("w2") == (date(2026, 12, 6), date(2026, 12, 13))
+        del writer.add
+        writer.changed.pop()
+        writer.changed.pop()
+
         # Undo puts the range back and takes the second piece off.
         undo = f"{url}/{mid.json()['undo']}/undo"
         assert (await api.post(undo)).status_code == 401

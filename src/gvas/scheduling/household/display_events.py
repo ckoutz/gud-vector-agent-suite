@@ -280,11 +280,21 @@ class HouseholdDisplayEvents:
                 )  # fmt: skip
                 if start < day < end - timedelta(days=1):
                     added = uuid4()
-                    await self._writer.add(
-                        business_id, event_id=added, title=title, start=day + timedelta(days=1),
-                        end=end, time_zone=zone, member_id=member_id, location=location,
-                        description=notes,
-                    )  # fmt: skip
+                    try:
+                        await self._writer.add(
+                            business_id, event_id=added, title=title,
+                            start=day + timedelta(days=1), end=end, time_zone=zone,
+                            member_id=member_id, location=location, description=notes,
+                        )  # fmt: skip
+                    except Exception:
+                        # Half a split loses days: put the range back first.
+                        with suppress(Exception):
+                            await self._writer.change(
+                                business_id, member_id=member_id, google_id=ref, title=title,
+                                start=start, end=end, time_zone=zone, location=location,
+                                description=notes,
+                            )  # fmt: skip
+                        raise
         except Exception as error:
             raise DisplayEventError(str(error) or "Google didn't take it off.") from error
         await self._recopy(business_id, member_id, ref, None if deleted else keep)
