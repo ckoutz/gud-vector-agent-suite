@@ -3,7 +3,7 @@ from io import BytesIO
 from PIL import Image, ImageDraw, ImageStat
 
 from gvas.infrastructure.household_pictures import PillowPictureCleaner
-from gvas.scheduling.household.pictures import Box
+from gvas.scheduling.household.pictures import Box, CleanedPicture
 
 CARD = [(300, 150), (880, 190), (860, 780), (280, 740)]
 
@@ -53,6 +53,16 @@ def _card(points: list[tuple[int, int]], footer: bool = False) -> bytes:
     return out.getvalue()
 
 
+def _whole_card_with_its_footer(clean: CleanedPicture) -> None:
+    """Either the full photo, or the whole card: never the light part without its footer."""
+
+    if not clean.paper:
+        return
+    assert abs(clean.width / clean.height - 600 / 630) < 0.05
+    big = Image.open(BytesIO(clean.large)).convert("L")
+    assert ImageStat.Stat(big.crop((0, big.height - 20, big.width, big.height))).mean[0] < 90
+
+
 def test_a_page_at_45_degrees_keeps_the_full_photo() -> None:
     diamond = [(600, 150), (900, 450), (600, 750), (300, 450)]
     clean = PillowPictureCleaner().clean(_card(diamond), [], Box(x=0.22, y=0.14, w=0.56, h=0.72))
@@ -60,13 +70,13 @@ def test_a_page_at_45_degrees_keeps_the_full_photo() -> None:
     assert not clean.paper
 
 
-def test_a_dark_printed_footer_keeps_the_full_photo() -> None:
+def test_a_dark_printed_footer_is_kept_on_the_card() -> None:
     sheet = [(300, 150), (900, 150), (900, 780), (300, 780)]
     clean = PillowPictureCleaner().clean(
         _card(sheet, footer=True), [], Box(x=0.23, y=0.14, w=0.54, h=0.76)
     )
 
-    assert not clean.paper
+    _whole_card_with_its_footer(clean)
 
 
 def test_a_plain_upright_sheet_is_flattened_to_its_shape() -> None:
@@ -89,7 +99,7 @@ def test_a_shadow_across_the_table_still_flattens() -> None:
     assert clean.paper
 
 
-def test_a_footer_matching_a_far_shadow_keeps_the_full_photo() -> None:
+def test_a_footer_matching_a_far_shadow_is_kept_on_the_card() -> None:
     img = Image.new("RGB", (1200, 900), (110, 80, 55))
     draw = ImageDraw.Draw(img)
     draw.rectangle((0, 0, 1200, 120), fill=(25, 35, 90))
@@ -99,4 +109,4 @@ def test_a_footer_matching_a_far_shadow_keeps_the_full_photo() -> None:
     img.save(out, "JPEG", quality=92)
     clean = PillowPictureCleaner().clean(out.getvalue(), [], Box(x=0.23, y=0.14, w=0.54, h=0.76))
 
-    assert not clean.paper
+    _whole_card_with_its_footer(clean)

@@ -14,7 +14,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import httpx
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 from gvas.config import OpenAISettings
 from gvas.infrastructure.object_storage import R2PictureStore, picture_key
@@ -41,6 +41,10 @@ SOLID = 0.88
 PAPER_TOLERANCES = (40, 60)
 CONTRAST = 40
 AROUND = 45
+#: Colour change across two pixels (summed over red, green, blue) that counts as an edge.
+EDGE_STRONG = 40
+#: Share of a side's middle stretch that must be such an edge.
+EDGE_SHARE = 0.6
 
 
 def _otsu(hist: list[int]) -> int:
@@ -127,45 +131,79 @@ def _surrounded(found: Image.Image, quad: list[tuple[int, int]]) -> bool:
     return True
 
 
-def _sheet(found: Image.Image, pixels: list[int], mask: list[bool]) -> list[tuple[int, int]] | None:
-    """The corners of the sheet ``mask`` picks out around the middle, or None."""
+def _sheet(
+    found: Image.Image, pixels: list[int], mask: list[bool], darker_ok: bool = False
+) -> list[tuple[int, int]] | None:
+    """The corners of the sheet ``mask`` picks out around the middle, or None.
+
+    ``darker_ok``: the sheet may be darker than what's around it (a dark card
+    picked out by its own colour), as long as it differs as much."""
 
     rw, rh = found.size
     cx, cy = rw // 2, rh // 2
-    seed = next(
-        (
-            (x, y)
-            for r in range(0, max(rw, rh) // 5)
-            for x, y in ((cx + r, cy), (cx - r, cy), (cx, cy + r), (cx, cy - r))
-            if 0 <= x < rw and 0 <= y < rh and mask[y * rw + x]
-        ),
-        None,
-    )
-    if seed is None:
-        return None
     seen = bytearray(rw * rh)
-    seen[seed[1] * rw + seed[0]] = 1
-    stack = [seed]
     inside: list[tuple[int, int]] = []
     edge = {"l": 0, "r": 0, "t": 0, "b": 0}
-    while stack:
-        x, y = stack.pop()
-        inside.append((x, y))
-        edge["l"] += x == 0
-        edge["r"] += x == rw - 1
-        edge["t"] += y == 0
-        edge["b"] += y == rh - 1
-        for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-            if 0 <= nx < rw and 0 <= ny < rh:
-                k = ny * rw + nx
-                if not seen[k] and mask[k]:
-                    seen[k] = 1
-                    stack.append((nx, ny))
+    # Nearest the middle first; a small patch there (a dark corner of a photo
+    # printed on the card) is passed over for the sheet around it.
+    for r in range(0, max(rw, rh) * 2 // 5):
+        for sx, sy in ((cx + r, cy), (cx - r, cy), (cx, cy + r), (cx, cy - r)):
+            if not (0 <= sx < rw and 0 <= sy < rh) or seen[sy * rw + sx] or not mask[sy * rw + sx]:
+                continue
+            seen[sy * rw + sx] = 1
+            stack = [(sx, sy)]
+            inside, edge = [], {"l": 0, "r": 0, "t": 0, "b": 0}
+            while stack:
+                x, y = stack.pop()
+                inside.append((x, y))
+                edge["l"] += x == 0
+                edge["r"] += x == rw - 1
+                edge["t"] += y == 0
+                edge["b"] += y == rh - 1
+                for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                    if 0 <= nx < rw and 0 <= ny < rh:
+                        k = ny * rw + nx
+                        if not seen[k] and mask[k]:
+                            seen[k] = 1
+                            stack.append((nx, ny))
+            if len(inside) >= rw * rh * 0.2:
+                break
+        else:
+            continue
+        break
+    if not inside:
+        return None
+    if len(inside) < rw * rh * 0.2:
+        return None
+    sheet = set(inside)
+    for k in range(rw * rh):
+        if seen[k] == 1 and (k % rw, k // rw) not in sheet:
+            seen[k] = 0
     # A sheet that runs into the edge of the search area isn't separate from the background.
     if max(edge["l"], edge["r"]) > rh * 0.3 or max(edge["t"], edge["b"]) > rw * 0.3:
         return None
     if len(inside) < rw * rh * 0.2:
         return None
+    # What's printed on the sheet (a photo, writing) leaves holes in it; they're
+    # still the sheet: everything not reachable from the outside without crossing it.
+    outside = 0
+    stack = [
+        (x, y)
+        for x, y in [(x, 0) for x in range(rw)] + [(x, rh - 1) for x in range(rw)]
+        + [(0, y) for y in range(rh)] + [(rw - 1, y) for y in range(rh)]
+        if not seen[y * rw + x]
+    ]  # fmt: skip
+    for x, y in stack:
+        seen[y * rw + x] = 2
+    while stack:
+        x, y = stack.pop()
+        outside += 1
+        for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if 0 <= nx < rw and 0 <= ny < rh and not seen[ny * rw + nx]:
+                seen[ny * rw + nx] = 2
+                stack.append((nx, ny))
+    # Only for a sheet picked out by its colour; a light sheet keeps the old, stricter test.
+    filled = rw * rh - outside if darker_ok else len(inside)
     tl = min(inside, key=lambda p: p[0] + p[1])
     br = max(inside, key=lambda p: p[0] + p[1])
     tr = max(inside, key=lambda p: p[0] - p[1])
@@ -176,15 +214,105 @@ def _sheet(found: Image.Image, pixels: list[int], mask: list[bool]) -> list[tupl
     )
     # Corners picked off a sheet's side (one lying at 45 degrees) make a shape
     # smaller than the sheet itself, so the sheet must fit inside it as well as fill it.
-    if not area or not SOLID <= len(inside) / area <= 1 / SOLID**0.5:
+    if not area or not SOLID <= filled / area <= 1 / SOLID**0.5:
         return None
     paper = sum(pixels[y * rw + x] for x, y in inside) / len(inside)
-    rest = (sum(pixels) - paper * len(inside)) / max(1, rw * rh - len(inside))
-    if paper - rest < CONTRAST:
+    if darker_ok:
+        # Against what's around the sheet only, not what's printed on it.
+        around = [pixels[k] for k in range(rw * rh) if seen[k] == 2]
+        rest = sum(around) / max(1, len(around))
+    else:
+        rest = (sum(pixels) - paper * len(inside)) / max(1, rw * rh - len(inside))
+    if (abs(paper - rest) if darker_ok else paper - rest) < CONTRAST:
         return None
     if not _surrounded(found, quad):
         return None
     return quad
+
+
+def _edges(
+    found: Image.Image, box: tuple[float, float, float, float]
+) -> list[tuple[int, int]] | None:
+    """The sheet's corners from its four straight edges near the sides of ``box``, or None.
+
+    For paper that doesn't stand out by brightness or one plain colour (a dark
+    card on a brown table, a card with a photo on it): each side is the
+    strongest straight colour change near that side of where the paper was
+    seen, running along most of it.
+    """
+
+    rw, rh = found.size
+    rgb = cast(
+        list[tuple[int, int, int]], list(found.filter(ImageFilter.GaussianBlur(1)).getdata())
+    )
+    bx0, by0, bx1, by1 = box
+    slopes = [i / 100 for i in range(-25, 26)]
+
+    def side(across: bool, at: float, lo: float, hi: float, out: int) -> tuple[float, float] | None:
+        """(offset, slope) of the line near ``at`` (a row if ``across``, else a column).
+
+        Of the strong ones, the outermost (``out``: -1 up or left, 1 down or right),
+        so a frame printed just inside the card's edge isn't taken for it."""
+
+        size, length = (rh, rw) if across else (rw, rh)
+        lo, hi = max(0.0, lo), min(length - 1.0, hi)
+        mid = (lo + hi) / 2
+        steps = range(round(lo + 0.2 * (hi - lo)), round(hi - 0.2 * (hi - lo)), 2)
+        if len(steps) < 5:
+            return None
+        band = round(0.08 * size)
+        lines: list[tuple[int, int, float, float]] = []
+        for c in range(round(at) - band, round(at) + band + 1):
+            for s in slopes:
+                total = hits = 0
+                for t in steps:
+                    u = round(c + s * (t - mid))
+                    if not 1 <= u < size - 1:
+                        break
+                    a, b = (
+                        ((u - 1) * rw + t, (u + 1) * rw + t)
+                        if across
+                        else (t * rw + u - 1, t * rw + u + 1)
+                    )
+                    p, q = rgb[a], rgb[b]
+                    g = abs(p[0] - q[0]) + abs(p[1] - q[1]) + abs(p[2] - q[2])
+                    total += min(g, 150)
+                    hits += g >= EDGE_STRONG
+                else:
+                    if hits >= EDGE_SHARE * len(steps):
+                        lines.append((total, c, c - s * mid, s))
+        if not lines:
+            return None
+        strong = max(line[0] for line in lines) * 0.75
+        _, _, offset, slope = max(
+            (ln for ln in lines if ln[0] >= strong), key=lambda ln: (ln[1] * out, ln[0])
+        )
+        return offset, slope
+
+    t = side(True, by0, bx0, bx1, -1)
+    b = side(True, by1, bx0, bx1, 1)
+    lft = side(False, bx0, by0, by1, -1)
+    rgt = side(False, bx1, by0, by1, 1)
+    if not (t and b and lft and rgt):
+        return None
+
+    def meet(row: tuple[float, float], col: tuple[float, float]) -> tuple[int, int] | None:
+        # y = row0 + row1 * x and x = col0 + col1 * y
+        d = 1 - row[1] * col[1]
+        if abs(d) < 1e-6:
+            return None
+        x = (col[0] + col[1] * row[0]) / d
+        return round(x), round(row[0] + row[1] * x)
+
+    quad = [meet(t, lft), meet(t, rgt), meet(b, rgt), meet(b, lft)]
+    if any(q is None or not (-2 <= q[0] <= rw + 1 and -2 <= q[1] <= rh + 1) for q in quad):
+        return None
+    corners = cast(list[tuple[int, int]], quad)
+    pairs = zip(corners, corners[1:] + corners[:1], strict=True)
+    area = 0.5 * abs(sum(a[0] * c[1] - c[0] * a[1] for a, c in pairs))
+    if area < rw * rh * 0.2:
+        return None
+    return corners
 
 
 def _flatten(picture: Image.Image, near: Box) -> Image.Image | None:
@@ -214,14 +342,36 @@ def _flatten(picture: Image.Image, near: Box) -> Image.Image | None:
         for y in range(max(0, rh // 2 - 5), min(rh, rh // 2 + 6))
         for x in range(max(0, rw // 2 - 5), min(rw, rw // 2 + 6))
     ]
-    paper_colour = [sorted(c[i] for c in patch)[len(patch) // 2] for i in range(3)]
+    # The paper's colour: in the middle, or (a card with a photo printed in the
+    # middle) in a ring between the middle and the edge of the search area.
+    ring = [
+        rgb[y * rw + x]
+        for y in range(0, rh, 2)
+        for x in range(0, rw, 2)
+        if 0.25 <= max(abs(x - rw / 2) / rw, abs(y - rh / 2) / rh) <= 0.33
+    ]
+    colours = [
+        [sorted(c[i] for c in near)[len(near) // 2] for i in range(3)] for near in (patch, ring)
+    ]
     # Light-against-dark first; then only what's the paper's own colour, so a
-    # hand or a pale wall touching the card doesn't count as part of it.
-    masks = [[v > cut for v in pixels]] + [
-        [sum((a - b) ** 2 for a, b in zip(c, paper_colour, strict=True)) <= tol**2 for c in rgb]
+    # hand or a pale wall touching the card doesn't count as part of it, and a
+    # dark or coloured card still stands out from a table of another colour.
+    masks = [([v > cut for v in pixels], False)] + [
+        ([sum((a - b) ** 2 for a, b in zip(c, colour, strict=True)) <= tol**2 for c in rgb], True)
+        for colour in colours
         for tol in PAPER_TOLERANCES
     ]
-    quad = next((q for m in masks if (q := _sheet(found, pixels, m)) is not None), None)
+    quad = next((q for m, dark in masks if (q := _sheet(found, pixels, m, dark)) is not None), None)
+    if quad is None:
+        box = (
+            (near.x * w - left) * scale,
+            (near.y * h - top) * scale,
+            ((near.x + near.w) * w - left) * scale,
+            ((near.y + near.h) * h - top) * scale,
+        )
+        quad = _edges(found, box)
+        if quad is not None and not _surrounded(found, quad):
+            quad = None
     if quad is None:
         return None
     mx = sum(p[0] for p in quad) / 4

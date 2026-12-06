@@ -5,7 +5,7 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.infrastructure.household_pictures import (
@@ -482,3 +482,20 @@ def test_card_held_in_a_hand_by_a_pale_wall_is_still_cut_to_the_paper() -> None:
     picture.save(out, format="JPEG", quality=92)
     card = PillowPictureCleaner().clean(out.getvalue(), (), Box(0.3, 0.26, 0.4, 0.48))
     assert card.paper and 360 <= card.width < 400 and 430 <= card.height < 480
+
+
+def test_dark_card_with_a_photo_on_it_held_over_a_brown_table_is_cut_to_the_card() -> None:
+    picture = Image.new("RGB", (1000, 1300), (150, 100, 60))
+    draw = ImageDraw.Draw(picture)
+    for y in range(0, 1300, 90):  # wood grain
+        draw.line((0, y, 1000, y + 40), fill=(128, 84, 48), width=6)
+    draw.rectangle((90, 300, 290, 1100), fill=(215, 170, 140))  # the hand
+    for y in range(200, 1100):  # a dark red card, lighter toward the top right
+        lift = max(0, 40 - (y - 200) // 12)
+        draw.line((250, y, 750, y), fill=(80 + lift, 30 + lift // 2, 40 + lift // 2))
+    draw.rectangle((380, 450, 620, 800), fill=(230, 228, 220))  # the photo on it
+    draw.rectangle((400, 470, 600, 620), fill=(25, 25, 25))
+    out = io.BytesIO()
+    picture.save(out, format="JPEG", quality=92)
+    card = PillowPictureCleaner().clean(out.getvalue(), (), Box(0.25, 0.15, 0.5, 0.7))
+    assert card.paper and 450 <= card.width < 500 and 840 <= card.height < 900
