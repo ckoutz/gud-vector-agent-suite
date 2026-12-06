@@ -189,3 +189,52 @@ async def test_before_takeoff_the_route_carries_the_takeoff_time(
     )
     assert view.departed_at is None
     assert view.leaves_at == datetime(2026, 12, 1, 16, 45, tzinfo=UTC)
+
+
+async def test_after_landing_the_plane_next_leg_shows_and_can_be_taken_off(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    start = datetime(2026, 12, 1, 21, tzinfo=UTC)
+    business_id, _ = await _household(factory, Clock(start))
+    await HouseholdFlights(factory, None).set(business_id, "EJA629", date(2026, 12, 1), by="Screen")
+    aero = Aero()
+    later = [
+        {"fa_flight_id": "B", "ident": "EJA629", "cancelled": False, "actual_off": None,
+         "scheduled_out": "2026-12-02T18:01:00Z",
+         "origin": {"code": "KDAL", "timezone": "America/Chicago"},
+         "destination": {"code": "KIAH"}},
+        {"fa_flight_id": "C", "ident": "N629QS", "cancelled": False, "actual_off": None,
+         "scheduled_out": "2026-12-03T15:00:00Z",
+         "origin": {"code": "KIAH"}, "destination": {"code": "KTEB"}},
+        {"fa_flight_id": "X", "ident": "N629QS", "cancelled": True, "actual_off": None,
+         "scheduled_out": "2026-12-02T12:00:00Z",
+         "origin": {"code": "KDAL"}, "destination": {"code": "KAUS"}},
+    ]  # fmt: skip
+
+    async def flights(ident: str) -> list[dict[str, Any]]:
+        aero.calls.append(ident)
+        if ident == "N629QS":
+            return later
+        return [
+            {"fa_flight_id": "A", "ident": ident, "registration": "N629QS", "cancelled": False,
+             "actual_off": "2026-12-01T17:37:00Z", "actual_on": "2026-12-01T20:11:00Z",
+             "origin": {"code": "KTEB"}, "destination": {"code": "KPBI"}},
+        ]  # fmt: skip
+
+    aero.flights = flights  # type: ignore[method-assign]
+    routes = HouseholdFlightRoutes(factory, aero, clock=lambda: start)
+    flight = Flight("EJA629", date(2026, 12, 1), None)
+    first = await routes.view(business_id, flight, None)
+    assert first.landed and first.next_leg is not None
+    assert (first.next_leg.id, first.next_leg.origin, first.next_leg.destination) == (
+        "B",
+        "KDAL",
+        "KIAH",
+    )
+    assert first.next_leg.timezone == "America/Chicago"
+    await routes.hide(business_id, "B")
+    again = await routes.view(business_id, flight, None)
+    assert again.next_leg is not None and again.next_leg.id == "C"
+    # One lookup for the route, one for the plane's next legs; hiding asks nothing.
+    assert [c for c in aero.calls if not c.startswith("airports/")] == ["EJA629", "N629QS"]

@@ -335,6 +335,21 @@ class AirportOut(BaseModel):
     timezone: str | None = None
 
 
+class NextLegOut(BaseModel):
+    """The plane's next planned leg after landing (the plane's, maybe not Cam's)."""
+
+    id: str
+    ident: str
+    origin: str
+    destination: str
+    leaves_at: datetime
+    timezone: str | None = None
+
+
+class HideLegIn(BaseModel):
+    id: str = Field(min_length=1, max_length=80)
+
+
 class FlightRouteOut(BaseModel):
     """FlightAware's route for today's flight, asked for only when the plane is tapped."""
 
@@ -353,6 +368,7 @@ class FlightRouteOut(BaseModel):
     estimated: bool = False
     landed: bool = False
     lookups_this_month: int = 0
+    next_leg: NextLegOut | None = None
 
 
 class LiveFlightOut(BaseModel):
@@ -818,6 +834,17 @@ def create_household_display_router(
         return FlightRouteOut.model_validate(
             {k: v for k, v in view.__dict__.items() if k != "asked"}, from_attributes=True
         )
+
+    @router.post(path + "/flight/next/hide", status_code=204)
+    async def hide_next_leg(
+        body: HideLegIn, authorization: Annotated[str, Header()] = ""
+    ) -> Response:
+        """Takes a "This plane next" leg off the plane panel for good."""
+
+        household, _ = await opened(authorization)
+        if flight_routes is not None:
+            await flight_routes.hide(household, body.id)
+        return Response(status_code=204, headers=_NO_STORE)
 
     flight_sets: dict[UUID, deque[float]] = {}
 
