@@ -331,6 +331,7 @@ class AirportOut(BaseModel):
     city: str
     latitude: float
     longitude: float
+    timezone: str | None = None
 
 
 class FlightRouteOut(BaseModel):
