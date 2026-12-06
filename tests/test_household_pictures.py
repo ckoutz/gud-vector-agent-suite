@@ -26,6 +26,16 @@ from test_household_reminders import _household
 LA = ZoneInfo("America/Los_Angeles")
 
 
+def _paper() -> bytes:
+    """A cream card lying on a dark table, inside the reader's rough box."""
+
+    picture = Image.new("RGB", (1000, 1000), (70, 50, 35))
+    picture.paste((245, 238, 220), (300, 260, 700, 740))
+    out = io.BytesIO()
+    picture.save(out, format="JPEG", quality=92)
+    return out.getvalue()
+
+
 def _jpeg(width: int = 300, height: int = 200, *, gps: bool = False) -> bytes:
     picture = Image.new("RGB", (width, height), (200, 180, 120))
     out = io.BytesIO()
@@ -420,14 +430,15 @@ async def test_paper_is_cropped_to_its_edges_and_the_original_kept(
     reader.next.append(
         PictureReading("invite", "Shelby and Kyle's wedding", event=wedding, crop=held)
     )
-    [invite] = await pictures.intake(business_id, [(_jpeg(1000, 1000), "image/jpeg")])
+    [invite] = await pictures.intake(business_id, [(_paper(), "image/jpeg")])
     done = await pictures.process(business_id, [invite], "")
     assert done.event_request == (
         'Add "Shelby and Kyle\'s wedding" Sat May 8 from 4:00 PM to 9:00 PM, location McGowan '
         "Family Ranch, Moss Landing, notes Dinner and dancing to follow, for family"
     )
     [card] = await pictures.cards(business_id)
-    assert (card.width, card.height) == (540, 640)  # the card plus a 2% margin
+    # Cut just inside the card's own edges: no table left round it.
+    assert card.paper and 360 <= card.width < 400 and 430 <= card.height < 480
     original = Image.open(io.BytesIO(await store.get(business_id, invite, "original")))
     assert original.size == (1000, 1000)
 
@@ -440,10 +451,11 @@ async def test_paper_is_cropped_to_its_edges_and_the_original_kept(
     sizes = {c.title: (c.width, c.height) for c in await pictures.cards(business_id)}
     assert sizes["Bake sale"] == sizes["Murphy"] == (1000, 1000)
 
-    # A card already on the board, read again and cropped.
-    reader.next.append(PictureReading("invite", "Bake sale", crop=held))
+    # A card already on the board, read again and cropped again from its original.
+    reader.next.append(PictureReading("invite", "Shelby and Kyle's wedding", crop=held))
+    again = await pictures.recrop(business_id, card.id)
+    assert again.paper and (again.width, again.height) == (card.width, card.height)
     bake = next(c for c in await pictures.cards(business_id) if c.title == "Bake sale")
-    assert (await pictures.recrop(business_id, bake.id)).width == 540
     reader.next.append(PictureReading("invite", "Bake sale"))
     with pytest.raises(PictureError, match="edges"):
         await pictures.recrop(business_id, bake.id)
