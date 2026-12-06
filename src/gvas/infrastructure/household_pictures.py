@@ -125,7 +125,9 @@ def _flatten(picture: Image.Image, near: Box) -> Image.Image | None:
     area = 0.5 * abs(
         sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(quad, quad[1:] + quad[:1], strict=True))
     )
-    if not area or len(inside) / area < SOLID:
+    # Corners picked off a sheet's side (one lying at 45 degrees) make a shape
+    # smaller than the sheet itself, so the sheet must fit inside it as well as fill it.
+    if not area or not SOLID <= len(inside) / area <= 1 / SOLID ** 0.5:
         return None
     paper = sum(pixels[y * rw + x] for x, y in inside) / len(inside)
     rest = (sum(pixels) - paper * len(inside)) / max(1, rw * rh - len(inside))
