@@ -251,3 +251,31 @@ async def test_after_landing_the_plane_next_leg_shows_and_can_be_taken_off(
     at[0] = start + timedelta(hours=8)
     assert (await routes.view(business_id, flight, None)).next_leg is None
     assert [c for c in aero.calls if not c.startswith("airports/")][2:] == ["N629QS", "EJA629"]
+
+
+async def test_a_landing_from_yesterday_is_looked_up_again_later(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    start = datetime(2026, 12, 2, 8, tzinfo=UTC)
+    business_id, _ = await _household(factory, Clock(start))
+    await HouseholdFlights(factory, None).set(business_id, "EJA629", date(2026, 12, 2), by="Screen")
+    aero = Aero()
+
+    async def flights(ident: str) -> list[dict[str, Any]]:
+        aero.calls.append(ident)
+        return [
+            {"fa_flight_id": "Y", "ident": ident, "registration": "N629QS", "cancelled": False,
+             "actual_off": "2026-12-01T09:00:00Z", "actual_on": "2026-12-01T12:00:00Z",
+             "origin": {"code": "KTEB"}, "destination": {"code": "KPBI"}},
+        ]  # fmt: skip
+
+    aero.flights = flights  # type: ignore[method-assign]
+    at = [start]
+    routes = HouseholdFlightRoutes(factory, aero, clock=lambda: at[0])
+    flight = Flight("EJA629", date(2026, 12, 2), None)
+    assert (await routes.view(business_id, flight, None)).landed
+    before = len(aero.calls)
+    at[0] = start + timedelta(hours=3)
+    await routes.view(business_id, flight, None)
+    assert aero.calls[before:] == ["EJA629"]

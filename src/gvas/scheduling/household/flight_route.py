@@ -36,6 +36,8 @@ SPACING = timedelta(minutes=10)
 KEY_RETRY = timedelta(minutes=30)
 #: After landing, the plane's next legs are asked for again only this often.
 NEXT_FRESH = timedelta(hours=4)
+#: A landing this recent is today's; an older one may be yesterday's, so it's asked again.
+LANDED_RECENTLY = timedelta(hours=12)
 EARTH_NM = 3440.065
 
 
@@ -349,7 +351,9 @@ class HouseholdFlightRoutes:
         if (
             now - (_when(stored["at"]) or now) > OLD
             and "old" not in done
-            and not stored.get("landed")
+            and not (
+                stored.get("landed") and now - (_when(stored.get("eta")) or now) < LANDED_RECENTLY
+            )
         ):
             return "old"
         return None
@@ -432,6 +436,14 @@ class HouseholdFlightRoutes:
             "departed_at": leg.get("actual_off") or leg.get("actual_out"),
             "leaves_at": _leaves(leg),
             "registration": leg.get("registration"),
+            # The same leg asked again keeps the plane's next legs it already has.
+            **(
+                {"next": stored["next"]}
+                if stored
+                and stored.get("next")
+                and stored.get("fa_flight_id") == leg.get("fa_flight_id")
+                else {}
+            ),
             "eta": leg.get("actual_on") or leg.get("estimated_on") or leg.get("scheduled_on"),
             "percent": leg.get("progress_percent"),
             "landed": bool(leg.get("actual_on")),
