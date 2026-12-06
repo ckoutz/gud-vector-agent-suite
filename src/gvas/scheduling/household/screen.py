@@ -405,6 +405,8 @@ class HouseholdScreen:
                     for k, v in (stored.stickers or {}).items()
                     if k not in layout.stickers and k not in gone and k in stored.boxes
                 }
+                room = max(0, STICKERS_MAX - len(layout.stickers))
+                newer = dict(list(newer.items())[:room])
                 layout = layout.model_copy(
                     update={
                         "stickers": {**layout.stickers, **newer},
