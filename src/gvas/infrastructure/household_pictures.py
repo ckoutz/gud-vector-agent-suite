@@ -285,7 +285,7 @@ def _edges(
             return None
         strong = max(line[0] for line in lines) * 0.75
         _, _, offset, slope = max(
-            (ln for ln in lines if ln[0] >= strong), key=lambda ln: ln[1] * out
+            (ln for ln in lines if ln[0] >= strong), key=lambda ln: (ln[1] * out, ln[0])
         )
         return offset, slope
 
