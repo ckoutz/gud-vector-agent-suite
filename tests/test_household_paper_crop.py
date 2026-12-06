@@ -2,8 +2,8 @@ from io import BytesIO
 
 from PIL import Image, ImageDraw, ImageStat
 
-from gvas.infrastructure.household_pictures import CleanedPicture, PillowPictureCleaner
-from gvas.scheduling.household.pictures import Box
+from gvas.infrastructure.household_pictures import PillowPictureCleaner
+from gvas.scheduling.household.pictures import Box, CleanedPicture
 
 CARD = [(300, 150), (880, 190), (860, 780), (280, 740)]
 
