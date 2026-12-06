@@ -201,3 +201,48 @@ async def test_settings_are_per_screen_logged_and_only_change_the_screen(
         "Emily's colour is now rose",
     }
     assert emily is not None and emily.color == "#b8456b"
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_status_tag_only_takes_the_rule_away(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, Clock()
+    business_id, ids = await household(factory, clock)
+    screen = HouseholdScreen(factory, clock=clock)
+    links = HouseholdDisplayLinks(factory, clock=clock)
+    issued = await links.issue(business_id, "Kitchen")
+    trip = await screen.add_tag(
+        business_id, name="Trip", trigger="Trip", member_id=None, color="#2f7d4f",
+        away=True, link_id=issued.id, by="Kitchen",
+    )  # fmt: skip
+    google = FakeEvents()
+    google.by_calendar = {
+        "family": [ExternalEvent("t1", "Trip: Tahoe", True, starts_on=date(2026, 10, 27),
+                                 ends_on=date(2026, 10, 29))],
+    }  # fmt: skip
+    await run_sync_round(factory, Unused(), Unused(), clock=clock, events=google)  # type: ignore[arg-type]
+    app = FastAPI()
+    app.include_router(
+        create_household_display_router(
+            links, HouseholdCalendar(factory, clock=clock), HouseholdChores(factory, clock=clock),
+            screen=screen,
+        )
+    )  # fmt: skip
+    key = {"Authorization": f"Bearer {issued.token}"}
+    base = "/v1/household/display/settings/tags"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as api:
+        assert (await api.delete(f"{base}/{trip.id}")).status_code == 401
+        gone = await api.delete(f"{base}/{trip.id}", headers=key)
+        assert gone.status_code == 200
+        assert "Trip" not in {t["name"] for t in gone.json()["tags"]}
+        assert (await api.delete(f"{base}/{trip.id}", headers=key)).status_code == 422
+    view = await HouseholdCalendar(factory, clock=clock).view(
+        business_id, date(2026, 10, 25), date(2026, 11, 1)
+    )
+    tahoe = next(e for e in view.events if e.title == "Trip: Tahoe")
+    assert tahoe.tag is None  # the Google event itself is still there
+    logged = {what for _, _, what in await screen.changes(business_id)}
+    assert 'Status tag "Trip" was deleted' in logged
