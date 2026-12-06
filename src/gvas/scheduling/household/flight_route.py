@@ -69,7 +69,8 @@ class RouteView:
     origin: Airport | None = None
     destination: Airport | None = None
     departed_at: datetime | None = None
-    #: Before wheels-up: FlightAware's estimated (else scheduled) takeoff.
+    #: Before it leaves: FlightAware's takeoff time, else its gate departure (many
+    #: private legs only have that), so the panel says "Leaves", not "Takes off".
     leaves_at: datetime | None = None
     #: FlightAware's own arrival (wheels down) estimate, and when it was fetched.
     flightaware_eta: datetime | None = None
@@ -302,6 +303,7 @@ class HouseholdFlightRoutes:
             "departed_at": leg.get("actual_off") or leg.get("actual_out"),
             "leaves_at": leg.get("estimated_off")
             or leg.get("scheduled_off")
+            or leg.get("estimated_out")
             or leg.get("scheduled_out"),
             "eta": leg.get("actual_on") or leg.get("estimated_on") or leg.get("scheduled_on"),
             "percent": leg.get("progress_percent"),
