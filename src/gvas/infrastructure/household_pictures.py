@@ -92,7 +92,6 @@ def _surrounded(found: Image.Image, quad: list[tuple[int, int]]) -> bool:
     colours = cast(list[tuple[int, int, int]], list(found.getdata()))
     rim = [colours[y * rw + x] for x in range(0, rw, 4) for y in (0, rh - 1)]
     rim += [colours[y * rw + x] for y in range(0, rh, 4) for x in (0, rw - 1)]
-    table = [sum(c[i] for c in rim) / len(rim) for i in range(3)]
     step = 0.04 * max(rw, rh)
     for a, b in zip(quad, quad[1:] + quad[:1], strict=True):
         ex, ey = b[0] - a[0], b[1] - a[1]
@@ -105,7 +104,8 @@ def _surrounded(found: Image.Image, quad: list[tuple[int, int]]) -> bool:
                 like += 1
                 continue
             c = colours[y * rw + x]
-            like += sum((c[i] - table[i]) ** 2 for i in range(3)) ** 0.5 < AROUND
+            # Near any colour round the edge, so a shadow across the table still counts as table.
+            like += any(sum((c[i] - r[i]) ** 2 for i in range(3)) < AROUND**2 for r in rim)
         if like < 3:
             return False
     return True
