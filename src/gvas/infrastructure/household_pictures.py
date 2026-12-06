@@ -10,7 +10,7 @@ import io
 import json
 from collections.abc import Sequence
 from datetime import date, time
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import httpx
@@ -38,6 +38,7 @@ FIND_SIZE = 320
 INSET = 0.025
 SOLID = 0.88
 CONTRAST = 40
+AROUND = 45
 
 
 def _otsu(hist: list[int]) -> int:
@@ -59,6 +60,35 @@ def _otsu(hist: list[int]) -> int:
     return cut
 
 
+def _surrounded(found: Image.Image, quad: list[tuple[int, int]]) -> bool:
+    """Whether just outside each side of the sheet looks like the edge of the picture.
+
+    A dark band printed on the paper (a footer) would otherwise pass for the table.
+    """
+
+    rw, rh = found.size
+    colours = cast(list[tuple[int, int, int]], list(found.getdata()))
+    rim = [colours[y * rw + x] for x in range(0, rw, 4) for y in (0, rh - 1)]
+    rim += [colours[y * rw + x] for y in range(0, rh, 4) for x in (0, rw - 1)]
+    table = [sum(c[i] for c in rim) / len(rim) for i in range(3)]
+    step = 0.04 * max(rw, rh)
+    for a, b in zip(quad, quad[1:] + quad[:1], strict=True):
+        ex, ey = b[0] - a[0], b[1] - a[1]
+        size = max(1e-9, (ex * ex + ey * ey) ** 0.5)
+        like = 0
+        for t in (0.2, 0.35, 0.5, 0.65, 0.8):
+            x = round(a[0] + ex * t + ey / size * step)
+            y = round(a[1] + ey * t - ex / size * step)
+            if not (0 <= x < rw and 0 <= y < rh):
+                like += 1
+                continue
+            c = colours[y * rw + x]
+            like += sum((c[i] - table[i]) ** 2 for i in range(3)) ** 0.5 < AROUND
+        if like < 3:
+            return False
+    return True
+
+
 def _flatten(picture: Image.Image, near: Box) -> Image.Image | None:
     """The paper inside ``near``, cut along its own four corners and made upright.
 
@@ -73,11 +103,10 @@ def _flatten(picture: Image.Image, near: Box) -> Image.Image | None:
     bottom = min(1.0, near.y + near.h + CROP_PAD) * h
     if right - left < 40 or bottom - top < 40:
         return None
-    region = picture.crop((round(left), round(top), round(right), round(bottom))).convert("L")
-    scale = FIND_SIZE / max(region.size)
-    region = region.resize(
-        (max(1, round(region.width * scale)), max(1, round(region.height * scale)))
-    )
+    found = picture.crop((round(left), round(top), round(right), round(bottom))).convert("RGB")
+    scale = FIND_SIZE / max(found.size)
+    found = found.resize((max(1, round(found.width * scale)), max(1, round(found.height * scale))))
+    region = found.convert("L")
     rw, rh = region.size
     pixels = list(region.getdata())
     cut = _otsu(region.histogram())
@@ -127,11 +156,13 @@ def _flatten(picture: Image.Image, near: Box) -> Image.Image | None:
     )
     # Corners picked off a sheet's side (one lying at 45 degrees) make a shape
     # smaller than the sheet itself, so the sheet must fit inside it as well as fill it.
-    if not area or not SOLID <= len(inside) / area <= 1 / SOLID ** 0.5:
+    if not area or not SOLID <= len(inside) / area <= 1 / SOLID**0.5:
         return None
     paper = sum(pixels[y * rw + x] for x, y in inside) / len(inside)
     rest = (sum(pixels) - paper * len(inside)) / max(1, rw * rh - len(inside))
     if paper - rest < CONTRAST:
+        return None
+    if not _surrounded(found, quad):
         return None
     mx = sum(p[0] for p in quad) / 4
     my = sum(p[1] for p in quad) / 4
