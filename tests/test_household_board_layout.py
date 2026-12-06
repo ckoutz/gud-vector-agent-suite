@@ -42,7 +42,7 @@ async def test_moved_cards_keep_their_spot_on_every_screen_of_the_household(
     ) as api:
         assert (await api.put(PATH, json={"boxes": {}})).status_code == 401
         first = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
-        assert first.json()["layout"] == {"boxes": {}, "order": []}
+        assert first.json()["layout"] == {"boxes": {}, "order": [], "stickers": {}}
 
         boxes = {"s-abc-0": [0.1, 0.2, 0.3, 0.3], "c-1f2e": [0.95, -0.2, 0.2, 0.4]}
         saved = await api.put(PATH, json={"boxes": boxes}, headers=key(kitchen))
@@ -56,7 +56,7 @@ async def test_moved_cards_keep_their_spot_on_every_screen_of_the_household(
         hall_view = await api.get("/v1/household/display", params=WEEK, headers=key(hall))
         assert hall_view.json()["layout"] == saved.json()
         their_view = await api.get("/v1/household/display", params=WEEK, headers=key(theirs))
-        assert their_view.json()["layout"] == {"boxes": {}, "order": []}
+        assert their_view.json()["layout"] == {"boxes": {}, "order": [], "stickers": {}}
 
         for bad in (
             {"boxes": {"<script>": [0, 0, 0.1, 0.1]}},
@@ -73,13 +73,21 @@ async def test_moved_cards_keep_their_spot_on_every_screen_of_the_household(
         # Saving leaves out a key: that item goes back to its automatic spot.
         await api.put(PATH, json={"boxes": {"s-abc-0": [0, 0, 0.5, 0.5]}}, headers=key(hall))
         last = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
-        assert last.json()["layout"] == {"boxes": {"s-abc-0": [0.0, 0.0, 0.5, 0.5]}, "order": []}
+        assert last.json()["layout"] == {
+            "boxes": {"s-abc-0": [0.0, 0.0, 0.5, 0.5]},
+            "order": [],
+            "stickers": {},
+        }
 
         # Tapped to the front: the stacking is kept for every screen, a repeat counting once.
         order = ["c-1f2e", "s-abc-0", "c-1f2e"]
         await api.put(PATH, json={"boxes": {}, "order": order}, headers=key(kitchen))
         stacked = await api.get("/v1/household/display", params=WEEK, headers=key(hall))
-        assert stacked.json()["layout"] == {"boxes": {}, "order": ["s-abc-0", "c-1f2e"]}
+        assert stacked.json()["layout"] == {
+            "boxes": {},
+            "order": ["s-abc-0", "c-1f2e"],
+            "stickers": {},
+        }
         # An older screen saves spots without a stacking: the stacking stays.
         await api.put(PATH, json={"boxes": {"s-abc-0": [0, 0, 0.5, 0.5]}}, headers=key(hall))
         kept = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
@@ -87,4 +95,38 @@ async def test_moved_cards_keep_their_spot_on_every_screen_of_the_household(
         # Put everything back sends an empty stacking.
         await api.put(PATH, json={"boxes": {}, "order": []}, headers=key(hall))
         back = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
-        assert back.json()["layout"] == {"boxes": {}, "order": []}
+        assert back.json()["layout"] == {"boxes": {}, "order": [], "stickers": {}}
+
+
+@pytest.mark.asyncio
+async def test_stickers_stay_with_their_spot_and_an_older_screen_leaves_them(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from gvas.scheduling.household.screen import STICKERS_MAX, BoardLayout, ScreenError, Sticker
+
+    factory, clock = postgres_session_factory, Clock()
+    business_id, _ = await household(factory, clock)
+    screen = HouseholdScreen(factory, clock=clock)
+    saved = await screen.save_layout(
+        business_id,
+        BoardLayout(
+            boxes={"p-1": (0.1, 0.1, 0.2, 0.2), "k-tree": (0.5, 0.5, 0.09, 0.14)},
+            order=[],
+            stickers={"k-tree": Sticker(kind="tree", turn=400), "k-lost": Sticker(kind="star")},
+        ),
+    )
+    # Turned at most half a circle; one without a spot isn't kept.
+    assert saved.stickers == {"k-tree": Sticker(kind="tree", turn=180.0)}
+    await screen.save_layout(business_id, BoardLayout(boxes={"p-1": (0.2, 0.2, 0.2, 0.2)}))
+    kept = await screen.layout(business_id)
+    assert kept.stickers == {"k-tree": Sticker(kind="tree", turn=180.0)}
+    assert kept.boxes["k-tree"] == (0.5, 0.5, 0.09, 0.14)
+
+    added = await screen.add_sticker(business_id, "🎄")
+    layout = await screen.layout(business_id)
+    assert layout.stickers is not None and layout.stickers[added].kind == "🎄"
+    assert added in layout.boxes
+    for _ in range(STICKERS_MAX - 2):
+        await screen.add_sticker(business_id, "⭐")
+    with pytest.raises(ScreenError):
+        await screen.add_sticker(business_id, "⭐")

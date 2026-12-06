@@ -6,6 +6,7 @@ calendars or pairing. Every change is written to ``household_screen_changes``.""
 
 import json
 import math
+import random
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -120,6 +121,18 @@ def _color(color: str) -> str:
 
 BOARD_KEY = re.compile(r"[a-z]-[A-Za-z0-9-]{1,80}")
 BOARD_ITEMS = 60
+#: Stickers on the Pinboard at once.
+STICKERS_MAX = 30
+STICKER_KEY = re.compile(r"k-[A-Za-z0-9-]{1,40}")
+
+
+class Sticker(BaseModel):
+    """A decoration on the Pinboard: one of the screen's own drawings (by
+    name) or an emoji, turned by ``turn`` degrees. Its spot is in ``boxes``."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: str = Field(min_length=1, max_length=24)
+    turn: float = 0.0
 
 
 class BoardLayout(BaseModel):
@@ -131,9 +144,12 @@ class BoardLayout(BaseModel):
     #: Items tapped to the front, front-most last; the rest keep their own stacking.
     #: Left out (an older screen), the saved stacking stays.
     order: list[str] | None = None
+    #: Sticker key ("k-...") -> what it is. Left out (an older screen), the saved stickers stay.
+    stickers: dict[str, Sticker] | None = None
 
     def checked(self) -> "BoardLayout":
-        if len(self.boxes) > BOARD_ITEMS:
+        decorations = sum(1 for key in self.boxes if key.startswith("k-"))
+        if len(self.boxes) - decorations > BOARD_ITEMS or decorations > STICKERS_MAX:
             raise ScreenError("Too many things on the board.")
         boxes: dict[str, tuple[float, float, float, float]] = {}
         for key, (left, top, width, height) in self.boxes.items():
@@ -153,7 +169,24 @@ class BoardLayout(BaseModel):
             if len(order) > BOARD_ITEMS or not all(map(BOARD_KEY.fullmatch, order)):
                 raise ScreenError("That isn't something on the board.")
             order = list(dict.fromkeys(reversed(order)))[::-1]
-        return BoardLayout(boxes=boxes, order=order)
+        stickers = self.stickers
+        if stickers is not None:
+            if len(stickers) > STICKERS_MAX:
+                raise ScreenError(f"The Pinboard holds {STICKERS_MAX} stickers at most.")
+            if not all(map(STICKER_KEY.fullmatch, stickers)):
+                raise ScreenError("That isn't a sticker.")
+            # A sticker without a spot isn't on the board.
+            stickers = {
+                key: Sticker(
+                    kind=st.kind.strip(),
+                    turn=round(
+                        max(-180.0, min(180.0, st.turn if math.isfinite(st.turn) else 0.0)), 1
+                    ),
+                )
+                for key, st in stickers.items()
+                if key in boxes and st.kind.strip()
+            }
+        return BoardLayout(boxes=boxes, order=order, stickers=stickers)
 
 
 class HouseholdScreen:
@@ -335,12 +368,14 @@ class HouseholdScreen:
         async with self._sessions() as session:
             row = await session.get(HouseholdBoardLayoutRecord, business_id)
         if row is None:
-            return BoardLayout(order=[])
+            return BoardLayout(order=[], stickers={})
         try:
             layout = BoardLayout.model_validate(json.loads(row.boxes))
         except (ValueError, ValidationError):
-            return BoardLayout(order=[])
-        return layout.model_copy(update={"order": layout.order or []})
+            return BoardLayout(order=[], stickers={})
+        return layout.model_copy(
+            update={"order": layout.order or [], "stickers": layout.stickers or {}}
+        )
 
     async def save_layout(self, business_id: UUID, layout: BoardLayout) -> BoardLayout:
         """Replaces the whole arrangement; a key left out goes back to its
@@ -353,15 +388,65 @@ class HouseholdScreen:
                     business_id=business_id, boxes="{}", updated_at=self._clock()
                 )
                 session.add(row)
+            try:
+                stored = BoardLayout.model_validate(json.loads(row.boxes))
+            except (ValueError, ValidationError):
+                stored = BoardLayout()
             if layout.order is None:
-                try:
-                    kept = BoardLayout.model_validate(json.loads(row.boxes)).order
-                except (ValueError, ValidationError):
-                    kept = None
-                layout = layout.model_copy(update={"order": kept or []})
+                layout = layout.model_copy(update={"order": stored.order or []})
+            if layout.stickers is None:
+                # A screen that doesn't know stickers yet leaves them, spots and all.
+                kept = stored.stickers or {}
+                layout = layout.model_copy(
+                    update={
+                        "stickers": kept,
+                        "boxes": {
+                            **layout.boxes,
+                            **{k: stored.boxes[k] for k in kept if k in stored.boxes},
+                        },
+                    }
+                )
             row.boxes = layout.model_dump_json()
             row.updated_at = self._clock()
         return layout
+
+    async def add_sticker(self, business_id: UUID, kind: str) -> str:
+        """Puts a sticker (a drawing's name or an emoji) somewhere on the Pinboard; its key."""
+
+        kind = kind.strip()[:24]
+        if not kind:
+            raise ScreenError("Say which sticker.")
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdBoardLayoutRecord, business_id, with_for_update=True)
+            if row is None:
+                row = HouseholdBoardLayoutRecord(
+                    business_id=business_id, boxes="{}", updated_at=self._clock()
+                )
+                session.add(row)
+            try:
+                layout = BoardLayout.model_validate(json.loads(row.boxes))
+            except (ValueError, ValidationError):
+                layout = BoardLayout()
+            stickers = dict(layout.stickers or {})
+            if len(stickers) >= STICKERS_MAX:
+                raise ScreenError(
+                    f"The Pinboard has {STICKERS_MAX} stickers already; take one down first."
+                )
+            key = f"k-{uuid4().hex[:12]}"
+            spot = random.Random(key)  # noqa: S311 - where a sticker lands, not a secret
+            stickers[key] = Sticker(kind=kind, turn=round(spot.uniform(-14, 14), 1))
+            box = (
+                round(spot.uniform(0.04, 0.84), 4),
+                round(spot.uniform(0.04, 0.8), 4),
+                0.09,
+                0.14,
+            )
+            layout = layout.model_copy(
+                update={"boxes": {**layout.boxes, key: box}, "stickers": stickers}
+            )
+            row.boxes = layout.model_dump_json()
+            row.updated_at = self._clock()
+        return key
 
     async def changes(self, business_id: UUID, limit: int = 50) -> list[tuple[datetime, str, str]]:
         async with self._sessions() as session:
