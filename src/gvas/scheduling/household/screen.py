@@ -148,7 +148,7 @@ class BoardLayout(BaseModel):
     stickers: dict[str, Sticker] | None = None
     #: Stickers this screen took down. Any other saved sticker it didn't send
     #: (one texted in since it last loaded) stays. Not stored.
-    gone: list[str] | None = None
+    gone: list[str] | None = Field(default=None, exclude=True)
 
     def checked(self) -> "BoardLayout":
         decorations = sum(1 for key in self.boxes if key.startswith("k-"))
@@ -189,7 +189,8 @@ class BoardLayout(BaseModel):
                 for key, st in stickers.items()
                 if key in boxes and st.kind.strip()
             }
-        return BoardLayout(boxes=boxes, order=order, stickers=stickers)
+        gone = [k for k in self.gone or [] if STICKER_KEY.fullmatch(k)][: STICKERS_MAX * 2]
+        return BoardLayout(boxes=boxes, order=order, stickers=stickers, gone=gone)
 
 
 class HouseholdScreen:
@@ -423,7 +424,7 @@ class HouseholdScreen:
                     }
                 )
             layout = layout.model_copy(update={"gone": None})
-            row.boxes = layout.model_dump_json(exclude={"gone"})
+            row.boxes = layout.model_dump_json()
             row.updated_at = self._clock()
         return layout
 
