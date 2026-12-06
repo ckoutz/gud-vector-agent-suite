@@ -37,6 +37,8 @@ CROP_PAD = 0.08
 FIND_SIZE = 320
 INSET = 0.025
 SOLID = 0.88
+#: How far (RGB distance) a pixel may be from the middle of the paper and still be paper.
+PAPER_TOLERANCES = (40, 60)
 CONTRAST = 40
 AROUND = 45
 
@@ -125,35 +127,17 @@ def _surrounded(found: Image.Image, quad: list[tuple[int, int]]) -> bool:
     return True
 
 
-def _flatten(picture: Image.Image, near: Box) -> Image.Image | None:
-    """The paper inside ``near``, cut along its own four corners and made upright.
+def _sheet(found: Image.Image, pixels: list[int], mask: list[bool]) -> list[tuple[int, int]] | None:
+    """The corners of the sheet ``mask`` picks out around the middle, or None."""
 
-    None unless the corners are found with confidence: a light sheet that
-    stands out from what's around it and fills the shape its corners make.
-    """
-
-    w, h = picture.size
-    left = max(0.0, near.x - CROP_PAD) * w
-    top = max(0.0, near.y - CROP_PAD) * h
-    right = min(1.0, near.x + near.w + CROP_PAD) * w
-    bottom = min(1.0, near.y + near.h + CROP_PAD) * h
-    if right - left < 40 or bottom - top < 40:
-        return None
-    found = picture.crop((round(left), round(top), round(right), round(bottom))).convert("RGB")
-    scale = FIND_SIZE / max(found.size)
-    found = found.resize((max(1, round(found.width * scale)), max(1, round(found.height * scale))))
-    region = found.convert("L")
-    rw, rh = region.size
-    pixels = list(region.getdata())
-    cut = _otsu(region.histogram())
-    bright = [v > cut for v in pixels]
+    rw, rh = found.size
     cx, cy = rw // 2, rh // 2
     seed = next(
         (
             (x, y)
             for r in range(0, max(rw, rh) // 5)
             for x, y in ((cx + r, cy), (cx - r, cy), (cx, cy + r), (cx, cy - r))
-            if 0 <= x < rw and 0 <= y < rh and bright[y * rw + x]
+            if 0 <= x < rw and 0 <= y < rh and mask[y * rw + x]
         ),
         None,
     )
@@ -174,7 +158,7 @@ def _flatten(picture: Image.Image, near: Box) -> Image.Image | None:
         for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
             if 0 <= nx < rw and 0 <= ny < rh:
                 k = ny * rw + nx
-                if not seen[k] and bright[k]:
+                if not seen[k] and mask[k]:
                     seen[k] = 1
                     stack.append((nx, ny))
     # A sheet that runs into the edge of the search area isn't separate from the background.
@@ -199,6 +183,46 @@ def _flatten(picture: Image.Image, near: Box) -> Image.Image | None:
     if paper - rest < CONTRAST:
         return None
     if not _surrounded(found, quad):
+        return None
+    return quad
+
+
+def _flatten(picture: Image.Image, near: Box) -> Image.Image | None:
+    """The paper inside ``near``, cut along its own four corners and made upright.
+
+    None unless the corners are found with confidence: a light sheet that
+    stands out from what's around it and fills the shape its corners make.
+    """
+
+    w, h = picture.size
+    left = max(0.0, near.x - CROP_PAD) * w
+    top = max(0.0, near.y - CROP_PAD) * h
+    right = min(1.0, near.x + near.w + CROP_PAD) * w
+    bottom = min(1.0, near.y + near.h + CROP_PAD) * h
+    if right - left < 40 or bottom - top < 40:
+        return None
+    found = picture.crop((round(left), round(top), round(right), round(bottom))).convert("RGB")
+    scale = FIND_SIZE / max(found.size)
+    found = found.resize((max(1, round(found.width * scale)), max(1, round(found.height * scale))))
+    region = found.convert("L")
+    rw, rh = region.size
+    pixels = list(region.getdata())
+    cut = _otsu(region.histogram())
+    rgb = list(found.getdata())
+    patch = [
+        rgb[y * rw + x]
+        for y in range(max(0, rh // 2 - 5), min(rh, rh // 2 + 6))
+        for x in range(max(0, rw // 2 - 5), min(rw, rw // 2 + 6))
+    ]
+    paper_colour = [sorted(c[i] for c in patch)[len(patch) // 2] for i in range(3)]
+    # Light-against-dark first; then only what's the paper's own colour, so a
+    # hand or a pale wall touching the card doesn't count as part of it.
+    masks = [[v > cut for v in pixels]] + [
+        [sum((a - b) ** 2 for a, b in zip(c, paper_colour, strict=True)) <= tol**2 for c in rgb]
+        for tol in PAPER_TOLERANCES
+    ]
+    quad = next((q for m in masks if (q := _sheet(found, pixels, m)) is not None), None)
+    if quad is None:
         return None
     mx = sum(p[0] for p in quad) / 4
     my = sum(p[1] for p in quad) / 4
