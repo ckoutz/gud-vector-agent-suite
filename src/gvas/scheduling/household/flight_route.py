@@ -57,6 +57,8 @@ class Airport:
     city: str
     latitude: float
     longitude: float
+    # The airport's own time zone (like "America/New_York"), from the flight's leg.
+    timezone: str | None = None
 
 
 @dataclass
@@ -280,7 +282,10 @@ class HouseholdFlightRoutes:
             code = place.get("code_icao") or place.get("code")
             if code:
                 found = await self._airport(str(code), now)
-                ends[end] = found.__dict__ if found else None
+                zone = place.get("timezone")
+                ends[end] = (
+                    {**found.__dict__, "timezone": str(zone) if zone else None} if found else None
+                )
         asked = (
             list(stored.get("asked", []))
             if stored and stored.get("callsign") == flight.callsign
@@ -317,7 +322,12 @@ class HouseholdFlightRoutes:
             return None
         async with self._sessions.begin() as session:
             if await session.get(HouseholdAirportRecord, code) is None:
-                session.add(HouseholdAirportRecord(**found.__dict__))
+                session.add(
+                    HouseholdAirportRecord(
+                        code=found.code, name=found.name, city=found.city,
+                        latitude=found.latitude, longitude=found.longitude,
+                    )
+                )  # fmt: skip
         return found
 
     async def _used(self, now: datetime) -> int:

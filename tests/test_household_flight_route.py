@@ -31,7 +31,8 @@ class Aero:
         return [
             {"ident": ident, "cancelled": False, "actual_off": "2026-12-01T17:00:00Z",
              "actual_on": None, "estimated_on": self.eta, "progress_percent": 30,
-             "origin": {"code": "KTEB"}, "destination": {"code": "KPBI"}},
+             "origin": {"code": "KTEB", "timezone": "America/New_York"},
+             "destination": {"code": "KPBI", "timezone": "America/New_York"}},
         ]  # fmt: skip
 
     async def airport(self, code: str) -> dict[str, Any]:
