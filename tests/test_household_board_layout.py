@@ -130,3 +130,33 @@ async def test_stickers_stay_with_their_spot_and_an_older_screen_leaves_them(
         await screen.add_sticker(business_id, "⭐")
     with pytest.raises(ScreenError):
         await screen.add_sticker(business_id, "⭐")
+
+
+@pytest.mark.asyncio
+async def test_a_screen_saving_an_old_snapshot_keeps_a_texted_sticker(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from gvas.scheduling.household.screen import BoardLayout, Sticker
+
+    factory, clock = postgres_session_factory, Clock()
+    business_id, _ = await household(factory, clock)
+    screen = HouseholdScreen(factory, clock=clock)
+    texted = await screen.add_sticker(business_id, "🎄")
+    await screen.save_layout(
+        business_id,
+        BoardLayout(
+            boxes={"k-star": (0.1, 0.1, 0.09, 0.14)}, stickers={"k-star": Sticker(kind="star")}
+        ),
+    )
+    kept = await screen.layout(business_id)
+    assert kept.stickers is not None and set(kept.stickers) == {"k-star", texted}
+    await screen.save_layout(
+        business_id,
+        BoardLayout(
+            boxes={"k-star": (0.1, 0.1, 0.09, 0.14)},
+            stickers={"k-star": Sticker(kind="star")},
+            gone=[texted],
+        ),
+    )
+    gone = await screen.layout(business_id)
+    assert gone.stickers is not None and set(gone.stickers) == {"k-star"}

@@ -146,6 +146,9 @@ class BoardLayout(BaseModel):
     order: list[str] | None = None
     #: Sticker key ("k-...") -> what it is. Left out (an older screen), the saved stickers stay.
     stickers: dict[str, Sticker] | None = None
+    #: Stickers this screen took down. Any other saved sticker it didn't send
+    #: (one texted in since it last loaded) stays. Not stored.
+    gone: list[str] | None = None
 
     def checked(self) -> "BoardLayout":
         decorations = sum(1 for key in self.boxes if key.startswith("k-"))
@@ -394,7 +397,20 @@ class HouseholdScreen:
                 stored = BoardLayout()
             if layout.order is None:
                 layout = layout.model_copy(update={"order": stored.order or []})
-            if layout.stickers is None:
+            if layout.stickers is not None:
+                gone = set(layout.gone or [])
+                newer = {
+                    k: v
+                    for k, v in (stored.stickers or {}).items()
+                    if k not in layout.stickers and k not in gone and k in stored.boxes
+                }
+                layout = layout.model_copy(
+                    update={
+                        "stickers": {**layout.stickers, **newer},
+                        "boxes": {**layout.boxes, **{k: stored.boxes[k] for k in newer}},
+                    }
+                )
+            else:
                 # A screen that doesn't know stickers yet leaves them, spots and all.
                 kept = stored.stickers or {}
                 layout = layout.model_copy(
@@ -406,7 +422,8 @@ class HouseholdScreen:
                         },
                     }
                 )
-            row.boxes = layout.model_dump_json()
+            layout = layout.model_copy(update={"gone": None})
+            row.boxes = layout.model_dump_json(exclude={"gone"})
             row.updated_at = self._clock()
         return layout
 

@@ -635,7 +635,7 @@ class AddSticker(_Change):
         await self.household(business)
         emoji = "".join(str(args.get("emoji") or "").split())[:24]
         # Only pictures: no letters or digits, so a sticker can't carry a message.
-        if not emoji or any(c.isalnum() for c in emoji):
+        if not emoji or any(c.isalnum() for c in emoji) or all(ord(c) < 0x2190 for c in emoji):
             raise OwnerChangeRefusedError("Send the sticker as an emoji, like: sticker 🎄")
         return OwnerChangePlan(
             summary=f"Put a {emoji} sticker on the Pinboard?", arguments={"emoji": emoji}
