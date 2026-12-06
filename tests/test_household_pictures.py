@@ -471,3 +471,14 @@ def test_reader_parses_the_card_edges_and_notes() -> None:
     assert reading.crop == Box(0.2, 0.1, 0.8, 0.5)
     assert reading.event is not None and reading.event.notes == "Dinner and dancing to follow"
     assert reading_of({"kind": "photo", "card": {"x": 0, "y": 0, "w": 0, "h": 0}}).crop is None
+
+
+def test_card_held_in_a_hand_by_a_pale_wall_is_still_cut_to_the_paper() -> None:
+    picture = Image.new("RGB", (1000, 1000), (78, 60, 39))
+    picture.paste((185, 175, 140), (0, 0, 330, 520))  # a pale wall touching the card
+    picture.paste((216, 214, 200), (300, 260, 700, 740))
+    picture.paste((216, 174, 146), (200, 480, 330, 700))  # a thumb over the left edge
+    out = io.BytesIO()
+    picture.save(out, format="JPEG", quality=92)
+    card = PillowPictureCleaner().clean(out.getvalue(), (), Box(0.3, 0.26, 0.4, 0.48))
+    assert card.paper and 360 <= card.width < 400 and 430 <= card.height < 480
