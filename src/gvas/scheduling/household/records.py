@@ -526,3 +526,15 @@ class HouseholdFlightAwareUsageRecord(Base):
 
     month: Mapped[str] = mapped_column(String(7), primary_key=True)
     lookups: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class HouseholdHiddenLegRecord(Base):
+    """A next leg of Cam's plane taken off the plane panel; it never comes back."""
+
+    __tablename__ = "household_hidden_legs"
+
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), primary_key=True
+    )
+    leg_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    hidden_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

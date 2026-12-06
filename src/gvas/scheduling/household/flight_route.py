@@ -23,6 +23,7 @@ from gvas.scheduling.household.records import (
     HouseholdAirportRecord,
     HouseholdFlightAwareUsageRecord,
     HouseholdFlightRecord,
+    HouseholdHiddenLegRecord,
 )
 
 MONTHLY_CAP = 200
@@ -33,6 +34,10 @@ OLD = timedelta(hours=2)
 #: However wrong things look, FlightAware is asked at most this often.
 SPACING = timedelta(minutes=10)
 KEY_RETRY = timedelta(minutes=30)
+#: After landing, the plane's next legs are asked for again only this often.
+NEXT_FRESH = timedelta(hours=4)
+#: A landing this recent is today's; an older one may be yesterday's, so it's asked again.
+LANDED_RECENTLY = timedelta(hours=12)
 EARTH_NM = 3440.065
 
 
@@ -62,6 +67,19 @@ class Airport:
 
 
 @dataclass
+class NextLeg:
+    """The plane's next planned leg after it lands: the plane's, maybe not Cam's."""
+
+    id: str
+    ident: str
+    origin: str
+    destination: str
+    leaves_at: datetime
+    #: The departure airport's own zone, for its local time.
+    timezone: str | None = None
+
+
+@dataclass
 class RouteView:
     #: "connected", "key not accepted" or "not set up", shown as "FlightAware: …".
     status: str
@@ -81,6 +99,7 @@ class RouteView:
     estimated: bool = False
     landed: bool = False
     lookups_this_month: int = 0
+    next_leg: NextLeg | None = None
     asked: list[str] = field(default_factory=list)
 
 
@@ -119,6 +138,17 @@ def _when(v: Any) -> datetime | None:
         return datetime.fromisoformat(str(v).replace("Z", "+00:00")) if v else None
     except ValueError:
         return None
+
+
+def _leaves(leg: dict[str, Any]) -> Any:
+    """Takeoff time, else gate departure (many private legs only have that)."""
+
+    return (
+        leg.get("estimated_off")
+        or leg.get("scheduled_off")
+        or leg.get("estimated_out")
+        or leg.get("scheduled_out")
+    )
 
 
 def pick(flights: list[dict[str, Any]], now: datetime) -> dict[str, Any] | None:
@@ -191,7 +221,104 @@ class HouseholdFlightRoutes:
             view.updated_at = _when(stored.get("at"))
         elif stored:
             self._estimate(view, stored, where, now, local=not fetched)
+            if view.landed and status == "connected":
+                view.next_leg = await self._next(business_id, flight, stored, now)
         return view
+
+    async def hide(self, business_id: UUID, leg_id: str) -> None:
+        """Takes a next leg off the panel for good."""
+
+        async with self._sessions.begin() as session:
+            await session.execute(
+                pg_insert(HouseholdHiddenLegRecord)
+                .values(business_id=business_id, leg_id=leg_id[:80], hidden_at=self._clock())
+                .on_conflict_do_nothing()
+            )
+
+    async def _next(
+        self, business_id: UUID, flight: Flight, stored: dict[str, Any], now: datetime
+    ) -> NextLeg | None:
+        """The plane's first planned leg after this landing that nobody took off the panel.
+
+        Asked for once after landing (tail number, then flight number), then
+        at most every few hours; each ask counts toward the monthly cap."""
+
+        ahead = stored.get("next") or {}
+        asked = _when(ahead.get("at"))
+        tried = _when(ahead.get("tried"))
+        if (asked is None or now - asked >= NEXT_FRESH) and (
+            tried is None or now - tried >= SPACING
+        ):
+            legs = await self._upcoming(flight, stored, now)
+            ahead = (
+                {**ahead, "tried": now.isoformat()}
+                if legs is None
+                else {"at": now.isoformat(), "legs": legs}
+            )
+            stored["next"] = ahead
+            await self._store(business_id, flight, stored)
+        async with self._sessions() as session:
+            hidden = set(
+                await session.scalars(
+                    select(HouseholdHiddenLegRecord.leg_id).where(
+                        HouseholdHiddenLegRecord.business_id == business_id
+                    )
+                )
+            )
+        for leg in ahead.get("legs") or []:
+            leaves = _when(leg.get("leaves_at"))
+            if leg.get("id") not in hidden and leaves and leaves > now - timedelta(hours=1):
+                return NextLeg(
+                    str(leg["id"]), str(leg.get("ident") or ""), str(leg.get("origin") or ""),
+                    str(leg.get("destination") or ""), leaves, leg.get("timezone"),
+                )  # fmt: skip
+        return None
+
+    async def _upcoming(
+        self, flight: Flight, stored: dict[str, Any], now: datetime
+    ) -> list[dict[str, Any]] | None:
+        """Up to five planned legs after this landing; None when FlightAware couldn't be asked."""
+
+        assert self._lookup is not None
+        landed = _when(stored.get("eta")) or now
+        for ident in dict.fromkeys(i for i in (stored.get("registration"), flight.callsign) if i):
+            if not await self._count(now):
+                return None
+            try:
+                found = await self._lookup.flights(str(ident))
+            except (AeroKeyError, AeroUnavailableError):
+                return None
+            legs: list[dict[str, Any]] = []
+            for f in found:
+                leaves = _when(_leaves(f))
+                if (
+                    leaves is None
+                    or leaves <= landed
+                    or f.get("cancelled")
+                    or f.get("actual_off")
+                    or not f.get("fa_flight_id")
+                    or f.get("fa_flight_id") == stored.get("fa_flight_id")
+                    or (
+                        stored.get("registration")
+                        and f.get("registration")
+                        and f.get("registration") != stored.get("registration")
+                    )
+                ):
+                    continue
+                start, end = f.get("origin") or {}, f.get("destination") or {}
+                legs.append(
+                    {
+                        "id": str(f["fa_flight_id"]),
+                        "ident": str(f.get("ident") or ""),
+                        "origin": str(start.get("code_icao") or start.get("code") or ""),
+                        "destination": str(end.get("code_icao") or end.get("code") or ""),
+                        "leaves_at": leaves.isoformat(),
+                        "timezone": start.get("timezone"),
+                    }
+                )
+            if legs:
+                return sorted(legs, key=lambda leg: str(leg["leaves_at"]))[:5]
+        return []
 
     def _why(
         self, stored: dict[str, Any] | None, flight: Flight, where: Position | None, now: datetime
@@ -221,7 +348,13 @@ class HouseholdFlightRoutes:
             eta, theirs = self._local_eta(here, d, where, now), _when(stored.get("eta"))
             if eta and theirs and abs(eta - theirs) > DRIFT:
                 return "drift"
-        if now - (_when(stored["at"]) or now) > OLD and "old" not in done:
+        if (
+            now - (_when(stored["at"]) or now) > OLD
+            and "old" not in done
+            and not (
+                stored.get("landed") and now - (_when(stored.get("eta")) or now) < LANDED_RECENTLY
+            )
+        ):
             return "old"
         return None
 
@@ -301,10 +434,16 @@ class HouseholdFlightRoutes:
             "origin": ends.get("origin"),
             "destination": ends.get("destination"),
             "departed_at": leg.get("actual_off") or leg.get("actual_out"),
-            "leaves_at": leg.get("estimated_off")
-            or leg.get("scheduled_off")
-            or leg.get("estimated_out")
-            or leg.get("scheduled_out"),
+            "leaves_at": _leaves(leg),
+            "registration": leg.get("registration"),
+            # The same leg asked again keeps the plane's next legs it already has.
+            **(
+                {"next": stored["next"]}
+                if stored
+                and stored.get("next")
+                and stored.get("fa_flight_id") == leg.get("fa_flight_id")
+                else {}
+            ),
             "eta": leg.get("actual_on") or leg.get("estimated_on") or leg.get("scheduled_on"),
             "percent": leg.get("progress_percent"),
             "landed": bool(leg.get("actual_on")),
