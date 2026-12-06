@@ -304,13 +304,14 @@ class CardOut(BaseModel):
     created_at: datetime
     # The id of the picture on the card's back (fetched like a card's own).
     back: str | None = None
+    paper: bool = False
 
     @classmethod
     def of(cls, card: Card) -> "CardOut":
         return cls(
             id=str(card.id), member_id=str(card.member_id) if card.member_id else None,
             kind=card.kind, title=card.title, note=card.note, has_image=card.has_image,
-            width=card.width, height=card.height, event_day=card.event_day,
+            width=card.width, height=card.height, paper=card.paper, event_day=card.event_day,
             pinned=card.pinned, on_shelf=card.on_shelf, created_at=card.created_at,
             back=str(card.back) if card.back else None,
         )  # fmt: skip

@@ -86,6 +86,7 @@ class CleanedPicture:
     large: bytes
     width: int
     height: int
+    paper: bool = False
 
 
 class PictureStore(Protocol):
@@ -128,6 +129,7 @@ class Card:
     created_at: datetime
     # The picture on the card's back (a flyer's other side), if any.
     back: UUID | None = None
+    paper: bool = False
 
 
 @dataclass(frozen=True)
@@ -154,6 +156,7 @@ def _card(row: HouseholdPictureRecord, back: UUID | None = None) -> Card:
         on_shelf=row.state == "shelf",
         created_at=row.created_at,
         back=back,
+        paper=row.paper,
     )
 
 
@@ -358,6 +361,7 @@ class HouseholdPictures:
                 fresh.member_id = member
                 fresh.has_image = cleaned is not None
                 fresh.width = cleaned.width if cleaned else 0
+                fresh.paper = bool(cleaned and cleaned.paper)
                 fresh.height = cleaned.height if cleaned else 0
                 fresh.event_day = event.day if event else None
             pinned.append(
@@ -596,6 +600,7 @@ class HouseholdPictures:
         async with self._sessions() as session, session.begin():
             row = await self._row(session, business_id, picture_id)
             row.width, row.height = cleaned.width, cleaned.height
+            row.paper = cleaned.paper
             return _card(row)
 
     async def uncover(self, business_id: UUID, picture_id: UUID) -> Card:
@@ -614,6 +619,7 @@ class HouseholdPictures:
             row = await self._row(session, business_id, picture_id)
             row.has_image = True
             row.width, row.height = cleaned.width, cleaned.height
+            row.paper = cleaned.paper
             row.note = ""
             return _card(row)
 

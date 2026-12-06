@@ -33,7 +33,125 @@ SMALL = (480, 720)
 LARGE = (1200, 1600)
 READ_SIZE = (1600, 1600)
 COVER_PAD = 0.01
-CROP_PAD = 0.02
+CROP_PAD = 0.08
+FIND_SIZE = 320
+INSET = 0.025
+SOLID = 0.88
+CONTRAST = 40
+
+
+def _otsu(hist: list[int]) -> int:
+    total = sum(hist)
+    weighted = sum(i * n for i, n in enumerate(hist))
+    below = 0
+    below_sum = 0.0
+    best, cut = -1.0, 128
+    for i, n in enumerate(hist):
+        below += n
+        if not below or below == total:
+            continue
+        below_sum += i * n
+        m0 = below_sum / below
+        m1 = (weighted - below_sum) / (total - below)
+        spread = below * (total - below) * (m0 - m1) ** 2
+        if spread > best:
+            best, cut = spread, i
+    return cut
+
+
+def _flatten(picture: Image.Image, near: Box) -> Image.Image | None:
+    """The paper inside ``near``, cut along its own four corners and made upright.
+
+    None unless the corners are found with confidence: a light sheet that
+    stands out from what's around it and fills the shape its corners make.
+    """
+
+    w, h = picture.size
+    left = max(0.0, near.x - CROP_PAD) * w
+    top = max(0.0, near.y - CROP_PAD) * h
+    right = min(1.0, near.x + near.w + CROP_PAD) * w
+    bottom = min(1.0, near.y + near.h + CROP_PAD) * h
+    if right - left < 40 or bottom - top < 40:
+        return None
+    region = picture.crop((round(left), round(top), round(right), round(bottom))).convert("L")
+    scale = FIND_SIZE / max(region.size)
+    region = region.resize(
+        (max(1, round(region.width * scale)), max(1, round(region.height * scale)))
+    )
+    rw, rh = region.size
+    pixels = list(region.getdata())
+    cut = _otsu(region.histogram())
+    bright = [v > cut for v in pixels]
+    cx, cy = rw // 2, rh // 2
+    seed = next(
+        (
+            (x, y)
+            for r in range(0, max(rw, rh) // 5)
+            for x, y in ((cx + r, cy), (cx - r, cy), (cx, cy + r), (cx, cy - r))
+            if 0 <= x < rw and 0 <= y < rh and bright[y * rw + x]
+        ),
+        None,
+    )
+    if seed is None:
+        return None
+    seen = bytearray(rw * rh)
+    seen[seed[1] * rw + seed[0]] = 1
+    stack = [seed]
+    inside: list[tuple[int, int]] = []
+    edge = {"l": 0, "r": 0, "t": 0, "b": 0}
+    while stack:
+        x, y = stack.pop()
+        inside.append((x, y))
+        edge["l"] += x == 0
+        edge["r"] += x == rw - 1
+        edge["t"] += y == 0
+        edge["b"] += y == rh - 1
+        for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if 0 <= nx < rw and 0 <= ny < rh:
+                k = ny * rw + nx
+                if not seen[k] and bright[k]:
+                    seen[k] = 1
+                    stack.append((nx, ny))
+    # A sheet that runs into the edge of the search area isn't separate from the background.
+    if max(edge["l"], edge["r"]) > rh * 0.3 or max(edge["t"], edge["b"]) > rw * 0.3:
+        return None
+    if len(inside) < rw * rh * 0.2:
+        return None
+    tl = min(inside, key=lambda p: p[0] + p[1])
+    br = max(inside, key=lambda p: p[0] + p[1])
+    tr = max(inside, key=lambda p: p[0] - p[1])
+    bl = min(inside, key=lambda p: p[0] - p[1])
+    quad = [tl, tr, br, bl]
+    area = 0.5 * abs(
+        sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(quad, quad[1:] + quad[:1], strict=True))
+    )
+    if not area or len(inside) / area < SOLID:
+        return None
+    paper = sum(pixels[y * rw + x] for x, y in inside) / len(inside)
+    rest = (sum(pixels) - paper * len(inside)) / max(1, rw * rh - len(inside))
+    if paper - rest < CONTRAST:
+        return None
+    mx = sum(p[0] for p in quad) / 4
+    my = sum(p[1] for p in quad) / 4
+    corners = [
+        (left + (x + (mx - x) * INSET) / scale, top + (y + (my - y) * INSET) / scale)
+        for x, y in quad
+    ]
+
+    def length(a: tuple[float, float], b: tuple[float, float]) -> float:
+        return float(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5)
+
+    c_tl, c_tr, c_br, c_bl = corners
+    out_w = round((length(c_tl, c_tr) + length(c_bl, c_br)) / 2)
+    out_h = round((length(c_tl, c_bl) + length(c_tr, c_br)) / 2)
+    if out_w < 40 or out_h < 40:
+        return None
+    return picture.transform(
+        (out_w, out_h),
+        Image.Transform.QUAD,
+        (*c_tl, *c_bl, *c_br, *c_tr),
+        resample=Image.Resampling.BICUBIC,
+    )
 
 
 class InMemoryPictureStore:
@@ -94,19 +212,14 @@ class PillowPictureCleaner:
                 y1 = min(1.0, box.y + box.h + COVER_PAD) * h
                 if x1 > x0 and y1 > y0:
                     draw.rectangle((x0, y0, x1, y1), fill=(20, 20, 20))
-        if crop is not None:
-            w, h = picture.size
-            edges = (
-                round(max(0.0, crop.x - CROP_PAD) * w),
-                round(max(0.0, crop.y - CROP_PAD) * h),
-                round(min(1.0, crop.x + crop.w + CROP_PAD) * w),
-                round(min(1.0, crop.y + crop.h + CROP_PAD) * h),
-            )
-            if edges[2] - edges[0] > 1 and edges[3] - edges[1] > 1:
-                picture = picture.crop(edges)
+        flat = _flatten(picture, crop) if crop is not None else None
+        if flat is not None:
+            picture = flat
         small, _, _ = _jpeg(picture, SMALL)
         large, width, height = _jpeg(picture, LARGE)
-        return CleanedPicture(small=small, large=large, width=width, height=height)
+        return CleanedPicture(
+            small=small, large=large, width=width, height=height, paper=flat is not None
+        )
 
 
 READER_PROMPT = """You look at one picture texted to a family's kitchen cork board.

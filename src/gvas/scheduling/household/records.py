@@ -309,6 +309,8 @@ class HouseholdPictureRecord(Base):
     has_image: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     width: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     height: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Cut to the paper's own corners, so it's pinned up without a photo frame.
+    paper: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     event_day: Mapped[date | None] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     shelved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
