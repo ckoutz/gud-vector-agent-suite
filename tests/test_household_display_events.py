@@ -267,7 +267,7 @@ async def test_screen_takes_a_status_off_for_a_day_or_the_range_with_a_short_und
     url = "/v1/household/display/events/clear-status"
     cam = {"member_id": str(ids["Cam"])}
 
-    async def days(ref: str) -> tuple[date | None, date | None] | None:
+    async def span(ref: str) -> tuple[date | None, date | None] | None:
         async with factory() as session:
             row = await session.scalar(
                 select(SchedulingExternalEventRecord).where(
@@ -298,7 +298,7 @@ async def test_screen_takes_a_status_off_for_a_day_or_the_range_with_a_short_und
         assert (rest["title"], rest["start"], rest["end"], rest["member_id"]) == (
             "Working", date(2026, 12, 10), date(2026, 12, 13), ids["Cam"],
         )  # fmt: skip
-        assert await days("w1") == (date(2026, 12, 6), date(2026, 12, 9))
+        assert await span("w1") == (date(2026, 12, 6), date(2026, 12, 9))
 
         # Undo puts the range back and takes the second piece off.
         undo = f"{url}/{mid.json()['undo']}/undo"
@@ -307,7 +307,7 @@ async def test_screen_takes_a_status_off_for_a_day_or_the_range_with_a_short_und
         assert writer.changed[-1]["start"] == date(2026, 12, 6)
         assert writer.changed[-1]["end"] == date(2026, 12, 13)
         assert writer.deleted == [(rest["event_id"], ids["Cam"])]
-        assert await days("w1") == (date(2026, 12, 6), date(2026, 12, 13))
+        assert await span("w1") == (date(2026, 12, 6), date(2026, 12, 13))
         assert (await api.post(undo, headers=key)).status_code == 404
 
         # The first day shortens it; the whole range (or a 1-day status) is deleted.
@@ -320,7 +320,7 @@ async def test_screen_takes_a_status_off_for_a_day_or_the_range_with_a_short_und
         whole = await api.post(url, json=cam | {"ref": "w2"}, headers=key)
         one = await api.post(url, json=cam | {"ref": "w3", "day": "2026-12-06"}, headers=key)
         assert writer.removed == [(ids["Cam"], "w2"), (ids["Cam"], "w3")]
-        assert await days("w2") is None
+        assert await span("w2") is None
 
         # Too late: after the undo window it stays off.
         clock.advance(timedelta(seconds=30))
