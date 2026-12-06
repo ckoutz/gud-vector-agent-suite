@@ -60,6 +60,28 @@ def _otsu(hist: list[int]) -> int:
     return cut
 
 
+def _perspective(
+    out: list[tuple[float, float]], into: list[tuple[float, float]]
+) -> tuple[float, ...]:
+    """Pillow's PERSPECTIVE coefficients taking each ``out`` corner to its ``into`` corner."""
+
+    rows: list[list[float]] = []
+    for (x, y), (u, v) in zip(out, into, strict=True):
+        rows.append([x, y, 1, 0, 0, 0, -u * x, -u * y, u])
+        rows.append([0, 0, 0, x, y, 1, -v * x, -v * y, v])
+    n = 8
+    for c in range(n):
+        pivot = max(range(c, n), key=lambda r: abs(rows[r][c]))
+        rows[c], rows[pivot] = rows[pivot], rows[c]
+        if abs(rows[c][c]) < 1e-9:
+            raise ValueError("corners don't make a shape")
+        for r in range(n):
+            if r != c:
+                f = rows[r][c] / rows[c][c]
+                rows[r] = [a - f * b for a, b in zip(rows[r], rows[c], strict=True)]
+    return tuple(rows[i][n] / rows[i][i] for i in range(n))
+
+
 def _surrounded(found: Image.Image, quad: list[tuple[int, int]]) -> bool:
     """Whether just outside each side of the sheet looks like the edge of the picture.
 
@@ -179,10 +201,16 @@ def _flatten(picture: Image.Image, near: Box) -> Image.Image | None:
     out_h = round((length(c_tl, c_bl) + length(c_tr, c_br)) / 2)
     if out_w < 40 or out_h < 40:
         return None
+    try:
+        warp = _perspective(
+            [(0, 0), (out_w, 0), (out_w, out_h), (0, out_h)], [c_tl, c_tr, c_br, c_bl]
+        )
+    except ValueError:
+        return None
     return picture.transform(
         (out_w, out_h),
-        Image.Transform.QUAD,
-        (*c_tl, *c_bl, *c_br, *c_tr),
+        Image.Transform.PERSPECTIVE,
+        warp,
         resample=Image.Resampling.BICUBIC,
     )
 
