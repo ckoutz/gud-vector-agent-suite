@@ -24,6 +24,26 @@ from gvas.scheduling.household.records import (
 from gvas.scheduling.household.reminders import HouseholdReminders
 
 UNDO_FOR = timedelta(minutes=5)
+#: How long "Removed. Undo" can bring a status back (the screen offers it ~10 s).
+CLEAR_UNDO_FOR = timedelta(seconds=20)
+
+
+@dataclass(frozen=True, slots=True)
+class _Cleared:
+    """What a status removal did in Google, so Undo can put it back."""
+
+    business_id: UUID
+    member_id: UUID
+    ref: str
+    title: str
+    start: date
+    end: date
+    location: str
+    description: str
+    deleted: bool
+    added: UUID | None
+    by: str
+    until: datetime
 
 
 class DisplayEventError(Exception):
@@ -102,6 +122,7 @@ class HouseholdDisplayEvents:
         self._writer = writer
         self._clock = clock
         self._reminders = HouseholdReminders(sessions, clock=clock)
+        self._cleared: dict[UUID, _Cleared] = {}
 
     async def add(
         self,
@@ -228,6 +249,135 @@ class HouseholdDisplayEvents:
             )
         await self._log(business_id, member_id, ref, "delete", was, by)
         return was
+
+    async def clear_status(
+        self, business_id: UUID, *, member_id: UUID, ref: str, day: date | None, by: str
+    ) -> tuple[UUID, str]:
+        """Takes a status (an all-day event) off ``member_id``'s calendar in
+        Google: the whole range, or just ``day`` (the event is shortened, or
+        split around it). Returns an undo token and the title."""
+
+        row = await self._copy_row(business_id, member_id, ref)
+        if not row.all_day or row.starts_on is None or row.ends_on is None:
+            raise DisplayEventError("Only an all-day status can be removed here.")
+        start, end = row.starts_on, row.ends_on
+        if day is not None and not start <= day < end:
+            raise DisplayEventError("That day isn't part of this status.")
+        title, location, notes = row.title, row.location or "", row.description or ""
+        zone = (await self._reminders.zone(business_id)).key
+        added: UUID | None = None
+        deleted = day is None or end - start <= timedelta(days=1)
+        try:
+            if deleted:
+                await self._writer.remove(business_id, member_id=member_id, google_id=ref)
+            else:
+                assert day is not None
+                keep = (day + timedelta(days=1), end) if day == start else (start, day)
+                await self._writer.change(
+                    business_id, member_id=member_id, google_id=ref, title=title,
+                    start=keep[0], end=keep[1], time_zone=zone, location=location,
+                    description=notes,
+                )  # fmt: skip
+                if start < day < end - timedelta(days=1):
+                    added = uuid4()
+                    await self._writer.add(
+                        business_id, event_id=added, title=title, start=day + timedelta(days=1),
+                        end=end, time_zone=zone, member_id=member_id, location=location,
+                        description=notes,
+                    )  # fmt: skip
+        except Exception as error:
+            raise DisplayEventError(str(error) or "Google didn't take it off.") from error
+        await self._recopy(business_id, member_id, ref, None if deleted else keep)
+        await self._log(business_id, member_id, ref, "clear", title, by)
+        now = self._clock()
+        self._cleared = {k: v for k, v in self._cleared.items() if v.until > now}
+        token = uuid4()
+        self._cleared[token] = _Cleared(
+            business_id, member_id, ref, title, start, end, location, notes, deleted, added,
+            by[:80], now + CLEAR_UNDO_FOR,
+        )  # fmt: skip
+        return token, title
+
+    async def undo_clear(self, business_id: UUID, token: UUID, *, by: str) -> bool:
+        """Puts back a status this screen just removed, while Undo shows."""
+
+        was = self._cleared.get(token)
+        if (
+            was is None
+            or was.business_id != business_id
+            or was.by != by[:80]
+            or self._clock() > was.until
+        ):
+            return False
+        del self._cleared[token]
+        zone = (await self._reminders.zone(business_id)).key
+        try:
+            if was.deleted:
+                await self._writer.add(
+                    business_id, event_id=uuid4(), title=was.title, start=was.start,
+                    end=was.end, time_zone=zone, member_id=was.member_id,
+                    location=was.location, description=was.description,
+                )  # fmt: skip
+            else:
+                await self._writer.change(
+                    business_id, member_id=was.member_id, google_id=was.ref, title=was.title,
+                    start=was.start, end=was.end, time_zone=zone, location=was.location,
+                    description=was.description,
+                )  # fmt: skip
+                if was.added is not None:
+                    await self._writer.delete(
+                        business_id, event_id=was.added, member_id=was.member_id
+                    )
+        except Exception as error:
+            raise DisplayEventError(str(error) or "Google didn't put it back.") from error
+        if not was.deleted:
+            await self._recopy(business_id, was.member_id, was.ref, (was.start, was.end))
+        await self._log(business_id, was.member_id, was.ref, "unclear", was.title, by)
+        return True
+
+    async def _copy_row(
+        self, business_id: UUID, member_id: UUID, ref: str
+    ) -> SchedulingExternalEventRecord:
+        async with self._sessions() as session:
+            row = await session.scalar(
+                select(SchedulingExternalEventRecord)
+                .join(
+                    SchedulingExternalLinkRecord,
+                    SchedulingExternalLinkRecord.id == SchedulingExternalEventRecord.link_id,
+                )
+                .where(
+                    SchedulingExternalLinkRecord.business_id == business_id,
+                    SchedulingExternalLinkRecord.resource_id == member_id,
+                    SchedulingExternalLinkRecord.read_events,
+                    SchedulingExternalEventRecord.external_id == ref,
+                )
+                .limit(1)
+            )
+        if row is None:
+            raise DisplayEventError("That event isn't on the screen any more.")
+        return row
+
+    async def _recopy(
+        self, business_id: UUID, member_id: UUID, ref: str, days: tuple[date, date] | None
+    ) -> None:
+        """The screen's copy follows at once (None: gone); Google's next copy confirms it."""
+
+        links = select(SchedulingExternalLinkRecord.id).where(
+            SchedulingExternalLinkRecord.business_id == business_id,
+            SchedulingExternalLinkRecord.resource_id == member_id,
+        )
+        async with self._sessions() as session, session.begin():
+            rows = await session.scalars(
+                select(SchedulingExternalEventRecord).where(
+                    SchedulingExternalEventRecord.external_id == ref,
+                    SchedulingExternalEventRecord.link_id.in_(links),
+                )
+            )
+            for row in rows:
+                if days is None:
+                    await session.delete(row)
+                else:
+                    row.starts_on, row.ends_on = days
 
     async def _copied(self, business_id: UUID, member_id: UUID, ref: str) -> str:
         """The title of the event ``ref`` in our copy of this member's calendar;

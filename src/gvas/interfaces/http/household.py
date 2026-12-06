@@ -192,6 +192,17 @@ class EventEditIn(EventRefIn):
     notes: str = ""
 
 
+class StatusClearIn(EventRefIn):
+    """A status (all-day event) to take off: just ``day``, or the whole range."""
+
+    day: date | None = None
+
+
+class StatusClearOut(BaseModel):
+    undo: UUID
+    title: str
+
+
 class EventEditOut(BaseModel):
     when: str
 
@@ -1017,6 +1028,39 @@ def create_household_display_router(
             raise HTTPException(422, str(error), headers=_NO_STORE) from error
         return Response(status_code=204, headers=_NO_STORE)
 
+    @router.post(path + "/events/clear-status", response_model=StatusClearOut)
+    async def clear_status(
+        body: StatusClearIn, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> StatusClearOut:
+        """The screen takes a status off the Family or an allowed calendar in
+        Google: the whole range, or one day. The screen asks first."""
+
+        response.headers.update(_NO_STORE)
+        household, label = await editing(authorization, body.member_id)
+        assert display_events is not None
+        try:
+            token, title = await display_events.clear_status(
+                household, member_id=body.member_id, ref=body.ref[:1024], day=body.day, by=label
+            )
+        except DisplayEventError as error:
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        return StatusClearOut(undo=token, title=title)
+
+    @router.post(path + "/events/clear-status/{token}/undo", status_code=204)
+    async def undo_clear_status(
+        token: UUID, authorization: Annotated[str, Header()] = ""
+    ) -> Response:
+        household, label = await opened(authorization)
+        if display_events is None:
+            raise HTTPException(503, "Changing events isn't set up.", headers=_NO_STORE)
+        try:
+            done = await display_events.undo_clear(household, token, by=label)
+        except DisplayEventError as error:
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        if not done:
+            raise HTTPException(404, "It's too late to undo that.", headers=_NO_STORE)
+        return Response(status_code=204, headers=_NO_STORE)
+
     @router.post(path + "/events/{event_id}/undo", status_code=204)
     async def undo_event(
         event_id: UUID, response: Response, authorization: Annotated[str, Header()] = ""
@@ -1246,6 +1290,20 @@ def create_household_display_router(
                 member_id=body.member_id, color=body.color, enabled=body.enabled,
                 away=body.away, link_id=link_id, by=label,
             )  # fmt: skip
+        except ScreenError as error:
+            raise refused(error) from error
+        return await settings_out(household, link_id)
+
+    @router.delete(path + "/settings/tags/{tag_id}", response_model=SettingsOut)
+    async def delete_tag(
+        tag_id: UUID, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> SettingsOut:
+        response.headers.update(_NO_STORE)
+        household, label, link_id = await opened_screen(authorization)
+        try:
+            await settings_allowed(household).delete_tag(
+                household, tag_id, link_id=link_id, by=label
+            )
         except ScreenError as error:
             raise refused(error) from error
         return await settings_out(household, link_id)

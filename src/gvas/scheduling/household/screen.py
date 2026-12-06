@@ -312,6 +312,18 @@ class HouseholdScreen:
                 self._log(session, business_id, link_id, by, what)
             return after
 
+    async def delete_tag(self, business_id: UUID, tag_id: UUID, *, link_id: UUID, by: str) -> None:
+        """Deletes a status tag rule. No calendar event changes; days that
+        matched it just lose its ring."""
+
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdStatusTagRecord, tag_id, with_for_update=True)
+            if row is None or row.business_id != business_id:
+                raise ScreenError("That status tag isn't on this screen.")
+            name = row.name
+            await session.delete(row)
+            self._log(session, business_id, link_id, by, f'Status tag "{name}" was deleted')
+
     async def set_color(
         self, business_id: UUID, member_id: UUID, color: str, *, link_id: UUID, by: str
     ) -> str:

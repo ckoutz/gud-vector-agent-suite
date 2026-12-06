@@ -220,3 +220,116 @@ async def test_screen_edits_and_deletes_only_family_and_allowed_calendars(
     assert (
         apple_maps("1200 Main St, Concord") == "https://maps.apple.com/?q=1200+Main+St%2C+Concord"
     )
+
+
+@pytest.mark.asyncio
+async def test_screen_takes_a_status_off_for_a_day_or_the_range_with_a_short_undo(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from sqlalchemy import select
+
+    from gvas.scheduling.core.records import SchedulingExternalEventRecord
+    from test_household_calendar import household
+
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
+    business_id, ids = await household(factory, clock)
+    async with factory() as session, session.begin():
+        for name, ref, title, days in (
+            ("Cam", "w1", "Working", 7),
+            ("Cam", "w2", "Working", 7),
+            ("Cam", "w3", "Working", 1),
+            ("Emily", "v1", "Vacation", 3),
+            ("Cam", "t1", "Gym", 0),
+        ):
+            session.add(
+                SchedulingExternalEventRecord(
+                    id=uuid4(), link_id=ids[name], external_id=ref, title=title,
+                    all_day=days > 0,
+                    starts_on=date(2026, 12, 6) if days else None,
+                    ends_on=date(2026, 12, 6) + timedelta(days=days) if days else None,
+                    starts_at=None if days else datetime(2026, 12, 6, 9, tzinfo=LA),
+                    ends_at=None if days else datetime(2026, 12, 6, 10, tzinfo=LA),
+                )
+            )  # fmt: skip
+    writer = Writer()
+    links = HouseholdDisplayLinks(factory, clock=clock)
+    issued = await links.issue(business_id, "Kitchen")
+    app = FastAPI()
+    app.include_router(
+        create_household_display_router(
+            links, HouseholdCalendar(factory, clock=clock), HouseholdChores(factory, clock=clock),
+            display_events=HouseholdDisplayEvents(factory, writer, clock=clock),
+            editable_members=frozenset({"cam"}),
+        )
+    )  # fmt: skip
+    key = {"Authorization": f"Bearer {issued.token}"}
+    url = "/v1/household/display/events/clear-status"
+    cam = {"member_id": str(ids["Cam"])}
+
+    async def days(ref: str) -> tuple[date | None, date | None] | None:
+        async with factory() as session:
+            row = await session.scalar(
+                select(SchedulingExternalEventRecord).where(
+                    SchedulingExternalEventRecord.external_id == ref
+                )
+            )
+        return None if row is None else (row.starts_on, row.ends_on)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as api:
+        emily = {"member_id": str(ids["Emily"]), "ref": "v1"}
+        assert (await api.post(url, json=emily, headers=key)).status_code == 403
+        timed = await api.post(url, json=cam | {"ref": "t1"}, headers=key)
+        assert timed.status_code == 422
+        outside = await api.post(url, json=cam | {"ref": "w1", "day": "2026-12-13"}, headers=key)
+        assert outside.status_code == 422
+        assert (writer.changed, writer.removed, writer.added) == ([], [], [])
+
+        # A middle day splits Sun-Sat around Wednesday.
+        mid = await api.post(url, json=cam | {"ref": "w1", "day": "2026-12-09"}, headers=key)
+        assert mid.json()["title"] == "Working"
+        [short] = writer.changed
+        assert (short["google_id"], short["start"], short["end"]) == (
+            "w1", date(2026, 12, 6), date(2026, 12, 9),
+        )  # fmt: skip
+        [rest] = writer.added
+        assert (rest["title"], rest["start"], rest["end"], rest["member_id"]) == (
+            "Working", date(2026, 12, 10), date(2026, 12, 13), ids["Cam"],
+        )  # fmt: skip
+        assert await days("w1") == (date(2026, 12, 6), date(2026, 12, 9))
+
+        # Undo puts the range back and takes the second piece off.
+        undo = f"{url}/{mid.json()['undo']}/undo"
+        assert (await api.post(undo)).status_code == 401
+        assert (await api.post(undo, headers=key)).status_code == 204
+        assert writer.changed[-1]["start"] == date(2026, 12, 6)
+        assert writer.changed[-1]["end"] == date(2026, 12, 13)
+        assert writer.deleted == [(rest["event_id"], ids["Cam"])]
+        assert await days("w1") == (date(2026, 12, 6), date(2026, 12, 13))
+        assert (await api.post(undo, headers=key)).status_code == 404
+
+        # The first day shortens it; the whole range (or a 1-day status) is deleted.
+        first = await api.post(url, json=cam | {"ref": "w1", "day": "2026-12-06"}, headers=key)
+        assert first.status_code == 200
+        assert (writer.changed[-1]["start"], writer.changed[-1]["end"]) == (
+            date(2026, 12, 7), date(2026, 12, 13),
+        )  # fmt: skip
+        assert len(writer.added) == 1
+        whole = await api.post(url, json=cam | {"ref": "w2"}, headers=key)
+        one = await api.post(url, json=cam | {"ref": "w3", "day": "2026-12-06"}, headers=key)
+        assert writer.removed == [(ids["Cam"], "w2"), (ids["Cam"], "w3")]
+        assert await days("w2") is None
+
+        # Too late: after the undo window it stays off.
+        clock.advance(timedelta(seconds=30))
+        late = await api.post(f"{url}/{one.json()['undo']}/undo", headers=key)
+        assert late.status_code == 404
+        # Undo of a deleted status puts a new copy in Google.
+        clock.advance(timedelta(seconds=-30))
+        back = await api.post(f"{url}/{whole.json()['undo']}/undo", headers=key)
+        assert back.status_code == 204
+        assert (writer.added[-1]["title"], writer.added[-1]["start"], writer.added[-1]["end"]) == (
+            "Working", date(2026, 12, 6), date(2026, 12, 13),
+        )  # fmt: skip
