@@ -202,7 +202,8 @@ def _sheet(
             if 0 <= nx < rw and 0 <= ny < rh and not seen[ny * rw + nx]:
                 seen[ny * rw + nx] = 2
                 stack.append((nx, ny))
-    filled = rw * rh - outside
+    # Only for a sheet picked out by its colour; a light sheet keeps the old, stricter test.
+    filled = rw * rh - outside if darker_ok else len(inside)
     tl = min(inside, key=lambda p: p[0] + p[1])
     br = max(inside, key=lambda p: p[0] + p[1])
     tr = max(inside, key=lambda p: p[0] - p[1])
@@ -216,9 +217,12 @@ def _sheet(
     if not area or not SOLID <= filled / area <= 1 / SOLID**0.5:
         return None
     paper = sum(pixels[y * rw + x] for x, y in inside) / len(inside)
-    # Against what's around the sheet only, not what's printed on it.
-    around = [pixels[k] for k in range(rw * rh) if seen[k] == 2]
-    rest = sum(around) / max(1, len(around))
+    if darker_ok:
+        # Against what's around the sheet only, not what's printed on it.
+        around = [pixels[k] for k in range(rw * rh) if seen[k] == 2]
+        rest = sum(around) / max(1, len(around))
+    else:
+        rest = (sum(pixels) - paper * len(inside)) / max(1, rw * rh - len(inside))
     if (abs(paper - rest) if darker_ok else paper - rest) < CONTRAST:
         return None
     if not _surrounded(found, quad):
@@ -244,8 +248,11 @@ def _edges(
     bx0, by0, bx1, by1 = box
     slopes = [i / 100 for i in range(-25, 26)]
 
-    def side(across: bool, at: float, lo: float, hi: float) -> tuple[float, float] | None:
-        """(offset, slope) of the best line near ``at``: a row if ``across``, else a column."""
+    def side(across: bool, at: float, lo: float, hi: float, out: int) -> tuple[float, float] | None:
+        """(offset, slope) of the line near ``at`` (a row if ``across``, else a column).
+
+        Of the strong ones, the outermost (``out``: -1 up or left, 1 down or right),
+        so a frame printed just inside the card's edge isn't taken for it."""
 
         size, length = (rh, rw) if across else (rw, rh)
         lo, hi = max(0.0, lo), min(length - 1.0, hi)
@@ -254,7 +261,7 @@ def _edges(
         if len(steps) < 5:
             return None
         band = round(0.08 * size)
-        top: tuple[int, float, float] | None = None
+        lines: list[tuple[int, int, float, float]] = []
         for c in range(round(at) - band, round(at) + band + 1):
             for s in slopes:
                 total = hits = 0
@@ -272,14 +279,20 @@ def _edges(
                     total += min(g, 150)
                     hits += g >= EDGE_STRONG
                 else:
-                    if hits >= EDGE_SHARE * len(steps) and (top is None or total > top[0]):
-                        top = (total, c - s * mid, s)
-        return None if top is None else (top[1], top[2])
+                    if hits >= EDGE_SHARE * len(steps):
+                        lines.append((total, c, c - s * mid, s))
+        if not lines:
+            return None
+        strong = max(line[0] for line in lines) * 0.75
+        _, _, offset, slope = max(
+            (ln for ln in lines if ln[0] >= strong), key=lambda ln: ln[1] * out
+        )
+        return offset, slope
 
-    t = side(True, by0, bx0, bx1)
-    b = side(True, by1, bx0, bx1)
-    lft = side(False, bx0, by0, by1)
-    rgt = side(False, bx1, by0, by1)
+    t = side(True, by0, bx0, bx1, -1)
+    b = side(True, by1, bx0, bx1, 1)
+    lft = side(False, bx0, by0, by1, -1)
+    rgt = side(False, bx1, by0, by1, 1)
     if not (t and b and lft and rgt):
         return None
 
