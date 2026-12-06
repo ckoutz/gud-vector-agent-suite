@@ -233,6 +233,10 @@ class ChoreTick(BaseModel):
     done: bool
 
 
+class ChoreEdit(BaseModel):
+    text: str = Field(min_length=1, max_length=400)
+
+
 class PairIn(BaseModel):
     code: str
 
@@ -1075,13 +1079,42 @@ def create_household_display_router(
 
     @router.delete(path + "/chores/{chore_id}", status_code=204)
     async def remove_todo(
-        chore_id: UUID, response: Response, authorization: Annotated[str, Header()] = ""
+        chore_id: UUID,
+        response: Response,
+        authorization: Annotated[str, Header()] = "",
+        edited: bool = False,
     ) -> Response:
+        """Deletes a to-do this screen added; with edited=true (the sticky's
+        edit mode, after a Yes) any line."""
+
         household, label = await opened(authorization)
+        if edited:
+            if not await chores.take_off(household, chore_id, by=label):
+                raise HTTPException(404, "That line isn't on the board.", headers=_NO_STORE)
+            return Response(status_code=204, headers=_NO_STORE)
         if not await chores.remove_added(household, chore_id, by=label):
             raise HTTPException(404, "Only to-dos added here can be deleted here.",
                                 headers=_NO_STORE)  # fmt: skip
         return Response(status_code=204, headers=_NO_STORE)
+
+    @router.patch(path + "/chores/{chore_id}", response_model=ChoreOut)
+    async def rename_todo(
+        chore_id: UUID,
+        body: ChoreEdit,
+        response: Response,
+        authorization: Annotated[str, Header()] = "",
+    ) -> ChoreOut:
+        """The sticky's edit mode rewrites a line."""
+
+        response.headers.update(_NO_STORE)
+        household, label = await opened(authorization)
+        try:
+            chore = await chores.rename(household, chore_id, body.text, by=label)
+        except ValueError as error:
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        if chore is None:
+            raise HTTPException(404, "That line isn't on the board.", headers=_NO_STORE)
+        return ChoreOut.of(chore)
 
     @router.post(path + "/chores/{chore_id}", response_model=ChoreOut)
     async def tick(

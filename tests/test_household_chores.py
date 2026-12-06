@@ -129,6 +129,16 @@ async def test_screen_adds_and_deletes_only_its_own_todos_and_texts_once_an_hour
         assert (await api.delete(f"{url}/{texted}", headers=key)).status_code == 404
         assert (await api.delete(f"{url}/{emily.json()['id']}", headers=key)).status_code == 204
         assert (await api.delete(f"{url}/{emily.json()['id']}", headers=key)).status_code == 404
+        renamed = await api.patch(
+            f"{url}/{texted}", json={"text": " Take out  trash "}, headers=key
+        )
+        assert renamed.status_code == 200 and renamed.json()["text"] == "Take out trash"
+        long = {"text": "x" * 121}
+        assert (await api.patch(f"{url}/{texted}", json=long, headers=key)).status_code == 422
+        gone = await api.delete(f"{url}/{texted}", params={"edited": "true"}, headers=key)
+        assert gone.status_code == 204
+        again = await api.patch(f"{url}/{texted}", json={"text": "Back"}, headers=key)
+        assert again.status_code == 404
         await api.post(url, json={**body, "text": "Eggs"}, headers=key)
         assert (await api.post(url, json={**body, "text": "x"}, headers=key)).status_code == 429
 
