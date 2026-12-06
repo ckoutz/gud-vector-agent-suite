@@ -296,6 +296,11 @@ class HouseholdFlightRoutes:
                     or f.get("actual_off")
                     or not f.get("fa_flight_id")
                     or f.get("fa_flight_id") == stored.get("fa_flight_id")
+                    or (
+                        stored.get("registration")
+                        and f.get("registration")
+                        and f.get("registration") != stored.get("registration")
+                    )
                 ):
                     continue
                 start, end = f.get("origin") or {}, f.get("destination") or {}
@@ -341,7 +346,11 @@ class HouseholdFlightRoutes:
             eta, theirs = self._local_eta(here, d, where, now), _when(stored.get("eta"))
             if eta and theirs and abs(eta - theirs) > DRIFT:
                 return "drift"
-        if now - (_when(stored["at"]) or now) > OLD and "old" not in done:
+        if (
+            now - (_when(stored["at"]) or now) > OLD
+            and "old" not in done
+            and not stored.get("landed")
+        ):
             return "old"
         return None
 

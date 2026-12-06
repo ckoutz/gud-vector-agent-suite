@@ -181,6 +181,9 @@ async def test_before_takeoff_the_route_carries_the_takeoff_time(
              "scheduled_out": "2026-12-01T16:30:00Z", "estimated_off": "2026-12-01T16:45:00Z",
              "estimated_on": "2026-12-01T19:30:00Z", "progress_percent": 0,
              "origin": {"code": "KTEB"}, "destination": {"code": "KPBI"}},
+            {"fa_flight_id": "D", "ident": ident, "registration": "N999QS", "cancelled": False,
+             "actual_off": None, "scheduled_out": "2026-12-02T09:00:00Z",
+             "origin": {"code": "KPBI"}, "destination": {"code": "KBOS"}},
         ]  # fmt: skip
 
     aero.flights = waiting  # type: ignore[method-assign]
@@ -223,7 +226,8 @@ async def test_after_landing_the_plane_next_leg_shows_and_can_be_taken_off(
         ]  # fmt: skip
 
     aero.flights = flights  # type: ignore[method-assign]
-    routes = HouseholdFlightRoutes(factory, aero, clock=lambda: start)
+    at = [start]
+    routes = HouseholdFlightRoutes(factory, aero, clock=lambda: at[0])
     flight = Flight("EJA629", date(2026, 12, 1), None)
     first = await routes.view(business_id, flight, None)
     assert first.landed and first.next_leg is not None
@@ -238,3 +242,12 @@ async def test_after_landing_the_plane_next_leg_shows_and_can_be_taken_off(
     assert again.next_leg is not None and again.next_leg.id == "C"
     # One lookup for the route, one for the plane's next legs; hiding asks nothing.
     assert [c for c in aero.calls if not c.startswith("airports/")] == ["EJA629", "N629QS"]
+    # A landed route isn't asked for again, and the next legs stay cached for hours.
+    at[0] = start + timedelta(hours=3)
+    assert (await routes.view(business_id, flight, None)).next_leg.id == "C"  # type: ignore[union-attr]
+    assert [c for c in aero.calls if not c.startswith("airports/")] == ["EJA629", "N629QS"]
+    # Later: no tail-number legs; the flight number's legs on another plane are skipped.
+    later.clear()
+    at[0] = start + timedelta(hours=8)
+    assert (await routes.view(business_id, flight, None)).next_leg is None
+    assert [c for c in aero.calls if not c.startswith("airports/")][2:] == ["N629QS", "EJA629"]
