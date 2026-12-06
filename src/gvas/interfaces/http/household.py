@@ -344,6 +344,7 @@ class FlightRouteOut(BaseModel):
     origin: AirportOut | None = None
     destination: AirportOut | None = None
     departed_at: datetime | None = None
+    leaves_at: datetime | None = None
     flightaware_eta: datetime | None = None
     updated_at: datetime | None = None
     #: Worked out from the free position when `estimated`, else FlightAware's.

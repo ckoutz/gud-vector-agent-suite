@@ -163,3 +163,29 @@ async def test_cap_holds_under_concurrent_taps(
     routes = HouseholdFlightRoutes(factory, Aero(), clock=lambda: start, cap=3)
     got = await asyncio.gather(*(routes._count(start) for _ in range(8)))
     assert sum(got) == 3
+
+
+async def test_before_takeoff_the_route_carries_the_takeoff_time(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    start = datetime(2026, 12, 1, 15, tzinfo=UTC)
+    business_id, _ = await _household(factory, Clock(start))
+    await HouseholdFlights(factory, None).set(business_id, "EJA629", date(2026, 12, 1), by="Screen")
+    aero = Aero()
+
+    async def waiting(ident: str) -> list[dict[str, Any]]:
+        aero.calls.append(ident)
+        return [
+            {"ident": ident, "cancelled": False, "actual_off": None, "actual_on": None,
+             "scheduled_out": "2026-12-01T16:30:00Z", "estimated_off": "2026-12-01T16:45:00Z",
+             "estimated_on": "2026-12-01T19:30:00Z", "progress_percent": 0,
+             "origin": {"code": "KTEB"}, "destination": {"code": "KPBI"}},
+        ]  # fmt: skip
+
+    aero.flights = waiting  # type: ignore[method-assign]
+    view = await HouseholdFlightRoutes(factory, aero, clock=lambda: start).view(
+        business_id, Flight("EJA629", date(2026, 12, 1), None), None
+    )
+    assert view.departed_at is None
+    assert view.leaves_at == datetime(2026, 12, 1, 16, 45, tzinfo=UTC)
