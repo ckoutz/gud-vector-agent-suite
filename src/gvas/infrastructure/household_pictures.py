@@ -90,8 +90,21 @@ def _surrounded(found: Image.Image, quad: list[tuple[int, int]]) -> bool:
 
     rw, rh = found.size
     colours = cast(list[tuple[int, int, int]], list(found.getdata()))
-    rim = [colours[y * rw + x] for x in range(0, rw, 4) for y in (0, rh - 1)]
-    rim += [colours[y * rw + x] for y in range(0, rh, 4) for x in (0, rw - 1)]
+    reach = 0.12 * max(rw, rh)
+
+    def rim(x: int, y: int) -> list[tuple[int, int, int]]:
+        """The picture's edge nearest (x, y), so a far-off shadow can't stand in for it."""
+
+        gaps = {"l": x, "r": rw - 1 - x, "t": y, "b": rh - 1 - y}
+        side = min(gaps, key=lambda k: gaps[k])
+        if side in "lr":
+            col = 0 if side == "l" else rw - 1
+            lo, hi = max(0, round(y - reach)), min(rh, round(y + reach) + 1)
+            return [colours[yy * rw + col] for yy in range(lo, hi, 2)]
+        row = 0 if side == "t" else rh - 1
+        lo, hi = max(0, round(x - reach)), min(rw, round(x + reach) + 1)
+        return [colours[row * rw + xx] for xx in range(lo, hi, 2)]
+
     step = 0.04 * max(rw, rh)
     for a, b in zip(quad, quad[1:] + quad[:1], strict=True):
         ex, ey = b[0] - a[0], b[1] - a[1]
@@ -104,8 +117,9 @@ def _surrounded(found: Image.Image, quad: list[tuple[int, int]]) -> bool:
                 like += 1
                 continue
             c = colours[y * rw + x]
-            # Near any colour round the edge, so a shadow across the table still counts as table.
-            like += any(sum((c[i] - r[i]) ** 2 for i in range(3)) < AROUND**2 for r in rim)
+            # Near a colour on the closest stretch of the edge: a shadow across the
+            # table still counts as table, a dark footer still doesn't.
+            like += any(sum((c[i] - r[i]) ** 2 for i in range(3)) < AROUND**2 for r in rim(x, y))
         if like < 3:
             return False
     return True

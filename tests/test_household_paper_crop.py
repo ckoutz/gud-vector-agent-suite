@@ -87,3 +87,16 @@ def test_a_shadow_across_the_table_still_flattens() -> None:
     clean = PillowPictureCleaner().clean(out.getvalue(), [], Box(x=0.23, y=0.14, w=0.54, h=0.76))
 
     assert clean.paper
+
+
+def test_a_footer_matching_a_far_shadow_keeps_the_full_photo() -> None:
+    img = Image.new("RGB", (1200, 900), (110, 80, 55))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((0, 0, 1200, 120), fill=(25, 35, 90))
+    draw.polygon([(300, 150), (900, 150), (900, 780), (300, 780)], fill=(245, 238, 220))
+    draw.rectangle((300, 600, 900, 780), fill=(25, 35, 90))
+    out = BytesIO()
+    img.save(out, "JPEG", quality=92)
+    clean = PillowPictureCleaner().clean(out.getvalue(), [], Box(x=0.23, y=0.14, w=0.54, h=0.76))
+
+    assert not clean.paper
