@@ -127,6 +127,31 @@ class HouseholdChores:
             row.removed_at = self._clock()
             return True
 
+    async def rename(
+        self, business_id: UUID, chore_id: UUID, text: str, *, by: str
+    ) -> Chore | None:
+        """The screen's edit mode rewrites a line. None when it's gone."""
+
+        text = " ".join(text.split())
+        if not text or len(text) > 120:
+            raise ValueError("A chore needs a short description (up to 120 characters).")
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdChoreRecord, chore_id, with_for_update=True)
+            if row is None or row.business_id != business_id or row.removed_at is not None:
+                return None
+            row.text = text
+            return _chore(row)
+
+    async def take_off(self, business_id: UUID, chore_id: UUID, *, by: str) -> bool:
+        """The screen's edit mode deletes any line, texted ones too, after a Yes."""
+
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdChoreRecord, chore_id, with_for_update=True)
+            if row is None or row.business_id != business_id or row.removed_at is not None:
+                return False
+            row.removed_at, row.removed_by = self._clock(), by[:80]
+            return True
+
     async def remove_added(self, business_id: UUID, chore_id: UUID, *, by: str) -> bool:
         """The counter screen takes back a to-do it added. Texted ones stay."""
 
