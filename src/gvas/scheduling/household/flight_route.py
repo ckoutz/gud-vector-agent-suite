@@ -69,6 +69,8 @@ class RouteView:
     origin: Airport | None = None
     destination: Airport | None = None
     departed_at: datetime | None = None
+    #: Before wheels-up: FlightAware's estimated (else scheduled) takeoff.
+    leaves_at: datetime | None = None
     #: FlightAware's own arrival (wheels down) estimate, and when it was fetched.
     flightaware_eta: datetime | None = None
     updated_at: datetime | None = None
@@ -244,6 +246,7 @@ class HouseholdFlightRoutes:
         view.origin = Airport(**o) if o else None
         view.destination = Airport(**d) if d else None
         view.departed_at = _when(stored.get("departed_at"))
+        view.leaves_at = _when(stored.get("leaves_at"))
         view.flightaware_eta = view.eta = _when(stored.get("eta"))
         view.updated_at = _when(stored.get("at"))
         view.percent = stored.get("percent")
@@ -297,6 +300,9 @@ class HouseholdFlightRoutes:
             "origin": ends.get("origin"),
             "destination": ends.get("destination"),
             "departed_at": leg.get("actual_off") or leg.get("actual_out"),
+            "leaves_at": leg.get("estimated_off")
+            or leg.get("scheduled_off")
+            or leg.get("scheduled_out"),
             "eta": leg.get("actual_on") or leg.get("estimated_on") or leg.get("scheduled_on"),
             "percent": leg.get("progress_percent"),
             "landed": bool(leg.get("actual_on")),
