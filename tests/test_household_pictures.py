@@ -427,7 +427,8 @@ async def test_paper_is_cropped_to_its_edges_and_the_original_kept(
         "Family Ranch, Moss Landing, notes Dinner and dancing to follow, for family"
     )
     [card] = await pictures.cards(business_id)
-    assert (card.width, card.height) == (540, 640)  # the card plus a 2% margin
+    # A plain photo has no paper edges to be sure of, so the full photo stays.
+    assert (card.width, card.height) == (1000, 1000) and not card.paper
     original = Image.open(io.BytesIO(await store.get(business_id, invite, "original")))
     assert original.size == (1000, 1000)
 
