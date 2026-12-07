@@ -28,6 +28,7 @@ from gvas.scheduling.household.approvals import (
 )
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import Chore, HouseholdChores
+from gvas.scheduling.household.dinner import DinnerRound, HouseholdDinner, Prefs
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import (
     KEPT_OFF_SCREEN,
@@ -460,6 +461,57 @@ class TimerIn(BaseModel):
     seconds: int
 
 
+class DinnerIdeaOut(BaseModel):
+    title: str
+    minutes: int
+    new: bool
+
+
+class DinnerOut(BaseModel):
+    round: int
+    state: str
+    options: list[DinnerIdeaOut]
+    #: Member id -> 1..3, 0 for none of them; the people who vote, by id.
+    votes: dict[str, int]
+    voters: dict[str, str]
+    tonight: str | None
+    said: str
+
+    @classmethod
+    def of(cls, plan: DinnerRound) -> "DinnerOut":
+        return cls(
+            round=plan.round, state=plan.state,
+            options=[DinnerIdeaOut(title=i.title, minutes=i.minutes, new=i.new)
+                     for i in plan.options],
+            votes={str(k): v for k, v in plan.votes.items()},
+            voters={str(k): v for k, v in plan.voters.items()},
+            tonight=plan.tonight.title if plan.tonight else None, said=plan.said,
+        )  # fmt: skip
+
+
+class DinnerVoteIn(BaseModel):
+    member_id: UUID
+    #: 1..3, 0 for none of them, -1 for "just pick for us".
+    pick: int = Field(ge=-1, le=3)
+    #: The round the screen showed; a tap on ideas already replaced is refused (409).
+    round: int | None = None
+
+
+class DinnerPersonIn(BaseModel):
+    member_id: UUID
+    diet: str = Field(default="", max_length=500)
+    dislikes: str = Field(default="", max_length=500)
+    favourites: str = Field(default="", max_length=2000)
+    minutes: int = Field(default=45, ge=10, le=240)
+
+
+class DinnerSetupIO(BaseModel):
+    people: list[DinnerPersonIn]
+    #: Weekday "0" (Monday) to "6" -> member id of who cooks.
+    cooks: dict[str, UUID] = {}
+    staples: list[str] = []
+
+
 class DisplayOut(BaseModel):
     cards: list[CardOut] = []
     time_zone: str
@@ -485,6 +537,8 @@ class DisplayOut(BaseModel):
     flight: FlightOut | None = None
     #: This morning's summary, from 7 AM until noon.
     morning: str | None = None
+    #: Today's dinner vote, or what's for dinner once decided.
+    dinner: DinnerOut | None = None
 
 
 def create_household_display_router(
@@ -495,6 +549,7 @@ def create_household_display_router(
     weather: HouseholdWeather | None = None,
     routines: HouseholdChoreRules | None = None,
     morning: HouseholdMorning | None = None,
+    dinner: HouseholdDinner | None = None,
     path: str = "/v1/household/display",
     pair_misses_per_minute: int = 10,
     adds_per_hour: int = 30,
@@ -628,6 +683,9 @@ def create_household_display_router(
             ),
             tags=[TagOut.of(t) for t in view.tags],
             morning=await morning.screen_summary(household) if morning else None,
+            dinner=DinnerOut.of(plan)
+            if dinner and (plan := await dinner.tonight(household))
+            else None,
             screen=await screen.values(link_id) if screen else ScreenValues(),
             layout=await screen.layout(household) if screen else BoardLayout(order=[], stickers={}),
             timers=[TimerOut.of(t) for t in await timers.running(household)] if timers else [],
@@ -803,6 +861,63 @@ def create_household_display_router(
             recent.remove(now)
             raise HTTPException(422, str(error), headers=_NO_STORE) from error
         return [GroceryOut.of(g) for g in added]
+
+    @router.post(path + "/dinner/vote", response_model=DinnerOut)
+    async def dinner_vote(
+        body: DinnerVoteIn, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> DinnerOut:
+        """A tap on the screen: anyone there may vote for anyone (Cameron's choice)."""
+
+        response.headers.update(_NO_STORE)
+        household, _ = await opened(authorization)
+        if dinner is None:
+            raise HTTPException(404, "Dinner ideas aren't on yet.", headers=_NO_STORE)
+        shown = await dinner.tonight(household)
+        if body.round is not None and (shown is None or shown.round != body.round):
+            raise HTTPException(409, "Those ideas were replaced.", headers=_NO_STORE)
+        await dinner.vote(household, body.member_id, body.pick)
+        plan = await dinner.tonight(household)
+        if plan is None:
+            raise HTTPException(404, "There's no dinner vote going.", headers=_NO_STORE)
+        return DinnerOut.of(plan)
+
+    @router.get(path + "/dinner/setup", response_model=DinnerSetupIO)
+    async def dinner_setup(
+        response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> DinnerSetupIO:
+        response.headers.update(_NO_STORE)
+        household, _, _ = await opened_screen(authorization)
+        if dinner is None:
+            raise HTTPException(404, "Dinner ideas aren't on yet.", headers=_NO_STORE)
+        cooks, staples = await dinner.setup(household)
+        return DinnerSetupIO(
+            people=[DinnerPersonIn(member_id=p.member_id, diet=p.diet, dislikes=p.dislikes,
+                                   favourites=p.favourites, minutes=p.minutes)
+                    for p in await dinner.prefs(household)],
+            cooks={str(day): member for day, member in cooks.items()}, staples=staples,
+        )  # fmt: skip
+
+    @router.put(path + "/dinner/setup", response_model=DinnerSetupIO)
+    async def save_dinner_setup(
+        body: DinnerSetupIO, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> DinnerSetupIO:
+        response.headers.update(_NO_STORE)
+        household, _, _ = await opened_screen(authorization)
+        settings_allowed(household)
+        if dinner is None:
+            raise HTTPException(404, "Dinner ideas aren't on yet.", headers=_NO_STORE)
+        try:
+            for person in body.people:
+                prefs = Prefs(person.member_id, "", person.diet, person.dislikes,
+                              person.favourites, person.minutes)  # fmt: skip
+                await dinner.set_prefs(household, prefs)
+            await dinner.set_setup(
+                household, {int(day): member for day, member in body.cooks.items()},
+                body.staples,
+            )  # fmt: skip
+        except ValueError as error:
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        return await dinner_setup(response, authorization)
 
     @router.post(path + "/groceries/clear", status_code=204)
     async def clear_groceries(

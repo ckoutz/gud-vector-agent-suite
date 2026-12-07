@@ -53,8 +53,8 @@ async def test_no_more_than_six_nudges_a_day(
     business_id, _ids = await _household(factory, Clock(_at(6)))
     morning = HouseholdMorning(factory, clock=lambda: _at(10))
     claimed = [
-        await morning._claim(business_id, f"test:{n}", date(2026, 12, 8), counts=True)
+        await morning.claim(business_id, f"test:{n}", date(2026, 12, 8), counts=True)
         for n in range(NUDGES_PER_DAY + 2)
     ]
     assert claimed == [True] * NUDGES_PER_DAY + [False, False]
-    assert await morning._claim(business_id, "marker", date(2026, 12, 8), counts=False)
+    assert await morning.claim(business_id, "marker", date(2026, 12, 8), counts=False)

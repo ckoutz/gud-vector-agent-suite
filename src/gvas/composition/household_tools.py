@@ -25,12 +25,14 @@ from gvas.domain.owner_assistant import (
     OwnerChangeRefusedError,
     OwnerChangeTool,
 )
+from gvas.domain.owner_commands import is_yes
 from gvas.domain.repositories import BusinessRecord
 from gvas.infrastructure.models import Conversation, InboundMessage, OutboundMessage
 from gvas.scheduling.core.records import SchedulingResourceRecord
 from gvas.scheduling.household.approvals import ApprovalError, HouseholdApprovals
 from gvas.scheduling.household.calendar import DisplayEvent, HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
+from gvas.scheduling.household.dinner import ASK_CHOOSE, OPEN, PICK, HouseholdDinner, parse_vote
 from gvas.scheduling.household.display_events import (
     KEPT_OFF_SCREEN,
     DisplayEventError,
@@ -1836,15 +1838,23 @@ class HouseholdAwareAnswering:
         *,
         pictures: HouseholdPictures | None = None,
         approvals: HouseholdApprovals | None = None,
+        dinner: HouseholdDinner | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._pictures = pictures
         self._approvals = approvals
+        self._dinner = dinner
         self._owner = owner
         self._mom_bot = mom_bot
         self._sessions = sessions
         self._clock = clock
         self._calendar = HouseholdCalendar(sessions)
+
+    async def _waiting_for_yes(self, business_id: BusinessId, conversation_ref: str) -> bool:
+        """A YES here belongs to Oma's own question in this thread before dinner's."""
+
+        waiting = getattr(self._owner, "waiting_for_yes", None)
+        return bool(waiting and await waiting(business_id, conversation_ref))
 
     async def answer(
         self,
@@ -1866,6 +1876,20 @@ class HouseholdAwareAnswering:
         ):
             return approved
         sender = await self._sender(UUID(str(business_id)), conversation_ref)
+        if self._dinner is not None and sender is not None:
+            plan = await self._dinner.tonight(UUID(str(business_id)))
+            vote = (
+                parse_vote(text) if plan is not None and plan.state in (OPEN, ASK_CHOOSE) else None
+            )
+            if (
+                plan is not None
+                and plan.state == ASK_CHOOSE
+                and is_yes(text)
+                and not await self._waiting_for_yes(business_id, conversation_ref)
+            ):
+                vote = PICK
+            if vote is not None and plan is not None and sender in plan.voters:
+                return await self._dinner.vote(UUID(str(business_id)), sender, vote, by_text=True)
         if not history and conversation_ref:
             history = await self._thread(UUID(str(business_id)), said, conversation_ref, sender)
         token = SENDER.set(sender)

@@ -567,3 +567,52 @@ class HouseholdNudgeRecord(Base):
     counts: Mapped[bool] = mapped_column(Boolean, nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class HouseholdDinnerPrefsRecord(Base):
+    """One person's food notes for Oma's dinner ideas."""
+
+    __tablename__ = "household_dinner_prefs"
+
+    member_id: Mapped[UUID] = mapped_column(
+        ForeignKey("scheduling_resources.id", ondelete="CASCADE"), primary_key=True
+    )
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False
+    )
+    diet: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    dislikes: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    favourites: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=45, server_default="45")
+
+
+class HouseholdDinnerSettingsRecord(Base):
+    __tablename__ = "household_dinner_settings"
+
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), primary_key=True
+    )
+    #: JSON: weekday 0 (Monday) to 6 -> member id, for who cooks.
+    cooks: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    staples: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+
+
+class HouseholdDinnerRoundRecord(Base):
+    """One round of three dinner ideas for a day (at most two a day)."""
+
+    __tablename__ = "household_dinner_rounds"
+    __table_args__ = (UniqueConstraint("business_id", "day", "round"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False
+    )
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    round: Mapped[int] = mapped_column(Integer, nullable=False)
+    options: Mapped[str] = mapped_column(Text, nullable=False)
+    votes: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    state: Mapped[str] = mapped_column(String(20), nullable=False)
+    winner: Mapped[int | None] = mapped_column(Integer)
+    said: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

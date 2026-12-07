@@ -134,6 +134,7 @@ from gvas.infrastructure.unit_of_work import (
 )
 from gvas.infrastructure.usage_ledger import SqlUsageLedger
 from gvas.scheduling.household.approvals import HouseholdApprovals
+from gvas.scheduling.household.dinner import HouseholdDinner
 from gvas.scheduling.household.display_events import HouseholdDisplayEvents
 from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.weather import FetchForecast
@@ -194,6 +195,7 @@ class ApplicationPorts:
     household_pictures: HouseholdPictures | None = None
     # Private requests approved on the member's own phone (or by texting YES 47).
     household_approvals: HouseholdApprovals | None = None
+    household_dinner: HouseholdDinner | None = None
     availability: AvailabilityPort | None = None
     customer_email: CustomerQuoteDeliveryPort | None = None
     # The ledger the metered adapters write to; the ceiling guard reads the same
@@ -428,6 +430,7 @@ def build_application(
             sessions,
             pictures=ports.household_pictures,
             approvals=ports.household_approvals,
+            dinner=ports.household_dinner,
         )
     router = WorkflowRouter(
         [

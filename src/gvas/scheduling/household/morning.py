@@ -130,7 +130,7 @@ class HouseholdMorning:
             )
         return row.text if row is not None else None
 
-    async def _claim(
+    async def claim(
         self, business_id: UUID, key: str, day: date, *, counts: bool, text: str = ""
     ) -> bool:
         async with self._sessions() as session, session.begin():
@@ -216,7 +216,7 @@ class HouseholdMorning:
         if MORNING_AT <= now.time() < MORNING_UNTIL:
             key = f"morning:{today.isoformat()}"
             text = await self.summary(business_id)
-            if await self._claim(business_id, key, today, counts=textable, text=text):
+            if await self.claim(business_id, key, today, counts=textable, text=text):
                 sent += await self._send(texter, business_id, text, [key]) if textable else 0
         if not textable:
             # Only the screen's card; claim nothing a later "yes" to texts would need.
@@ -226,11 +226,11 @@ class HouseholdMorning:
                 and now < e.start <= now + APPOINTMENT_BEFORE]  # fmt: skip
         fresh = [
             event for event in soon
-            if await self._claim(business_id, _appointment_key(event), today, counts=False)
+            if await self.claim(business_id, _appointment_key(event), today, counts=False)
         ]  # fmt: skip
         if fresh:
             key = f"appointments:{fresh[0].id}:{now.isoformat()}"
-            if await self._claim(business_id, key, today, counts=True):
+            if await self.claim(business_id, key, today, counts=True):
                 text = "In about an hour: " + "; ".join(
                     f"{e.title} at {_at(e.start, zone)}" for e in fresh
                 )
@@ -239,7 +239,7 @@ class HouseholdMorning:
         if CHORES_AT <= now.time() < CHORES_UNTIL:
             open_due = await self._due(business_id, zone, today)
             key = f"chores:{today.isoformat()}"
-            if open_due and await self._claim(business_id, key, today, counts=True):
+            if open_due and await self.claim(business_id, key, today, counts=True):
                 text = "Still to do today: " + ", ".join(open_due) + "."
                 sent += await self._send(texter, business_id, text, [key])
         return sent
