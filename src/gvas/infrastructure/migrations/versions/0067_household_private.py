@@ -29,5 +29,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # The older release has no private items: take them out rather than share them.
     for table in _TABLES:
+        rows = sa.table(table, sa.column("private_to"))
+        op.execute(rows.delete().where(rows.c.private_to.is_not(None)))
         op.drop_column(table, "private_to")
