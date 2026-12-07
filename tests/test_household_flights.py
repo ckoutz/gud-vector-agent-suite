@@ -237,3 +237,30 @@ async def test_a_typed_leading_zero_still_finds_the_broadcast_callsign(
     flight, seen = await flights.live(business_id, start.date())
     assert flight is not None and flight.callsign == "EJA0917"
     assert seen is not None and flight.icao24 == "a77ec5" and flights.reachable
+
+
+@pytest.mark.asyncio
+async def test_a_netjets_flight_is_found_under_its_tail_and_629qs_is_the_tail(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from gvas.scheduling.household.flights import callsign
+
+    assert callsign("629QS") == "N629QS" and callsign("n629qs") == "N629QS"
+    factory = postgres_session_factory
+    start = datetime(2026, 12, 1, 9, tzinfo=LA)
+    business_id, _ = await _household(factory, Clock(start))
+    sky = Sky()
+    sky.rows = [OTHER, ["a8391b", "N629QS  ", *UP[2:]]]
+    flights = HouseholdFlights(factory, sky, clock=lambda: start)
+    for typed in ("EJA629", "629QS"):
+        await flights.set(business_id, typed, start.date(), by="Screen")
+        flight, seen = await flights.live(business_id, start.date())
+        assert seen is not None and seen.airborne
+        assert flight is not None and flight.icao24 == "a8391b"
+    # Known by its hex now, the tail broadcast is still Cam's EJA629.
+    await flights.set(business_id, "EJA629", start.date(), by="Screen")
+    later = start + timedelta(minutes=5)
+    flights = HouseholdFlights(factory, sky, clock=lambda: later)
+    await flights.live(business_id, start.date())
+    flight, seen = await flights.live(business_id, start.date())
+    assert seen is not None and flight is not None and flight.icao24 == "a8391b"
