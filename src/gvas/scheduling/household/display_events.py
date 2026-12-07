@@ -63,6 +63,11 @@ def _clean(title: str, location: str, notes: str) -> tuple[str, str, str]:
     return title, location, notes
 
 
+#: In an event's description: a private or surprise date Oma keeps off the
+#: counter screen (it still shows in its owner's own Google calendar).
+KEPT_OFF_SCREEN = "Kept off the counter screen by Oma."
+
+
 class EventWriter(Protocol):
     async def add(
         self,
@@ -76,6 +81,7 @@ class EventWriter(Protocol):
         member_id: UUID | None = None,
         location: str = "",
         description: str = "",
+        recurrence: str = "",
     ) -> None: ...
 
     async def delete(

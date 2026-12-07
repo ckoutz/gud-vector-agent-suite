@@ -264,6 +264,7 @@ class HouseholdEventWriter:
         member_id: UUID | None = None,
         location: str = "",
         description: str = "",
+        recurrence: str = "",
     ) -> None:
         credentials_ref, calendar_id = await self._link(business_id, member_id)
         if isinstance(start, datetime) and isinstance(end, datetime):
@@ -278,6 +279,8 @@ class HouseholdEventWriter:
             body["location"] = location
         if description:
             body["description"] = description
+        if recurrence:
+            body["recurrence"] = [recurrence]
         try:
             token = await self._access_token(credentials_ref)
             response = await self._client.post(

@@ -31,7 +31,11 @@ from gvas.scheduling.core.records import SchedulingResourceRecord
 from gvas.scheduling.household.approvals import ApprovalError, HouseholdApprovals
 from gvas.scheduling.household.calendar import DisplayEvent, HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
-from gvas.scheduling.household.display_events import DisplayEventError, HouseholdDisplayEvents
+from gvas.scheduling.household.display_events import (
+    KEPT_OFF_SCREEN,
+    DisplayEventError,
+    HouseholdDisplayEvents,
+)
 from gvas.scheduling.household.flights import FlightError, HouseholdFlights, callsign
 from gvas.scheduling.household.groceries import Grocery, GroceryError, HouseholdGroceries
 from gvas.scheduling.household.pictures import (
@@ -42,6 +46,7 @@ from gvas.scheduling.household.pictures import (
 )
 from gvas.scheduling.household.records import HouseholdReminderRecord, HouseholdReminderSendRecord
 from gvas.scheduling.household.reminders import (
+    MONTHLY,
     REPEATS,
     HouseholdReminders,
     ReminderError,
@@ -1110,9 +1115,11 @@ class HouseholdEventPort(Protocol):
         member_id: UUID | None = None,
         location: str = "",
         description: str = "",
+        recurrence: str = "",
     ) -> None:
         """Adds the event to the member's calendar (the Family calendar for
-        None); the same ``event_id`` adds it once. Raises with a plain-words
+        None), repeating by ``recurrence`` (an RRULE) when given; the same
+        ``event_id`` adds it once. Raises with a plain-words
         reason."""
         ...
 
@@ -1271,6 +1278,147 @@ class AddEvent:
         except Exception as error:
             raise OwnerChangeRefusedError(str(error) or "Google didn't take it back.") from error
         return "Took that event off the calendar."
+
+
+def _on(year: int, month: int, day: int) -> date:
+    """That month and day in ``year``; Feb 29 is Feb 28 outside leap years."""
+
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return date(year, month, day - 1)
+
+
+#: (days before, words) for a yearly date's reminders, sent at 9 AM.
+YEARLY_NUDGES = ((7, "is in a week"), (1, "is tomorrow"))
+
+
+class AddYearly(_Small, _Change):
+    """A birthday, anniversary or other yearly date: a yearly all-day event in
+    Google (the Family calendar, or the texter's own when private or a surprise,
+    kept off the counter screen) and reminders a week and a day before."""
+
+    spec = OwnerAssistantTool(
+        "change_add_yearly",
+        "Propose a birthday, anniversary or other date that comes back every year.",
+        {"what": {"type": "string",
+                  "description": "Like \"Mom's birthday\" or \"Our anniversary\"."},
+         "month": {"type": "integer", "description": "1-12."},
+         "day": {"type": "integer", "description": "1-31."},
+         "since": {"type": ["integer", "null"],
+                   "description": "The year it began (born, married), only if they said it."},
+         "private": _PRIVATE},
+    )  # fmt: skip
+
+    def __init__(self, reminders: HouseholdReminders, events: HouseholdEventPort | None) -> None:
+        super().__init__(reminders)
+        self._events = events
+
+    async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
+        if self._events is None:
+            raise OwnerChangeRefusedError("Adding events to Google isn't set up yet.")
+        household, zone = await self.household(business)
+        what = " ".join(str(args.get("what") or "").split())
+        if not what or len(what) > 80:
+            raise OwnerChangeRefusedError("Say whose birthday or what the date is.")
+        try:
+            month, day = int(args["month"]), int(args["day"])
+            date(2000, month, day)
+        except (KeyError, TypeError, ValueError):
+            raise OwnerChangeRefusedError("Say the month and day, like March 3.") from None
+        today = datetime.now(zone).date()
+        try:
+            since = int(args.get("since") or 0) or None
+        except (TypeError, ValueError):
+            since = None
+        if since is not None and not 1900 <= since <= today.year:
+            since = None
+        first = _on(today.year, month, day)
+        if first < today:
+            first = _on(today.year + 1, month, day)
+        private = _private_to(args)
+        member, calendar = None, "the Family calendar"
+        if private:
+            name = (await self._reminders.names(household)).get(private)
+            try:
+                member, calendar = await self._reminders.event_calendar(household, name)
+            except ReminderError as error:
+                raise OwnerChangeRefusedError(str(error)) from error
+        kept = " (kept off the counter screen)" if private else ""
+        on = f"{date(2000, month, day):%B} {day}"
+        return OwnerChangePlan(
+            summary=f'Add "{what}" every {on} to {calendar}{kept}, with reminders a week '
+                    "before and the day before at 9 AM?",
+            arguments={"what": what, "month": month, "day": day, "since": since,
+                       "first": first.isoformat(), "event": str(uuid4()),
+                       "member": str(member) if member else None,
+                       "calendar": calendar.split(" (")[0],
+                       "private_to": str(private) if private else None},
+        )  # fmt: skip
+
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
+        if self._events is None:
+            raise OwnerChangeRefusedError("Adding events to Google isn't set up yet.")
+        household, zone = await self.household(business)
+        month, day = int(str(arguments["month"])), int(str(arguments["day"]))
+        first = date.fromisoformat(str(arguments["first"]))
+        member, private = arguments.get("member"), arguments.get("private_to")
+        rule = "RRULE:FREQ=YEARLY"
+        if (month, day) == (2, 29):
+            rule += ";BYMONTH=2;BYMONTHDAY=-1"
+        notes = [f"Since {arguments['since']}."] if arguments.get("since") else []
+        if private:
+            notes.append(KEPT_OFF_SCREEN)
+        try:
+            await self._events.add(
+                household, event_id=UUID(str(arguments["event"])), title=str(arguments["what"]),
+                start=first, end=first + timedelta(days=1), time_zone=zone.key,
+                member_id=UUID(str(member)) if member else None,
+                description=" ".join(notes), recurrence=rule,
+            )  # fmt: skip
+        except Exception as error:
+            raise OwnerChangeRefusedError(str(error) or "Google didn't take it.") from error
+        now = datetime.now(zone)
+        made: list[JsonValue] = []
+        for before, words in YEARLY_NUDGES:
+            on = first
+            due = datetime.combine(on - timedelta(days=before), time(9), zone)
+            if due <= now:
+                on = _on(first.year + 1, month, day)
+                due = datetime.combine(on - timedelta(days=before), time(9), zone)
+            made.append(
+                str(
+                    await self._reminders.add(
+                        household, title=f"{arguments['what']} {words} ({on:%b} {on.day})",
+                        due_at=due, repeat=MONTHLY, every=12, zone=zone,
+                        private_to=UUID(str(private)) if private else None,
+                    )
+                )
+            )  # fmt: skip
+        said = f"{date(2000, month, day):%B} {day}"
+        return (
+            f'Added "{arguments["what"]}" every {said} to {arguments["calendar"]}, '
+            "with reminders a week and a day before.",
+            {"event": arguments["event"], "member": member, "reminders": made},
+        )
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        if self._events is None or not isinstance(made, dict):
+            raise OwnerChangeRefusedError("Adding events to Google isn't set up yet.")
+        household = UUID(str(business.business_id))
+        member, reminders = made.get("member"), made.get("reminders")
+        try:
+            await self._events.delete(
+                household, event_id=UUID(str(made["event"])),
+                member_id=UUID(str(member)) if member else None,
+            )  # fmt: skip
+        except Exception as error:
+            raise OwnerChangeRefusedError(str(error) or "Google didn't take it back.") from error
+        for reminder in reminders if isinstance(reminders, list) else []:
+            await self._reminders.cancel(household, UUID(str(reminder)))
+        return "Took that date and its reminders back."
 
 
 def _span(start: object, end: object, zone: ZoneInfo) -> tuple[datetime | date, datetime | date]:
@@ -1645,6 +1793,7 @@ def mom_bot_change_tools(
             todo=AddChore(reminders, chores),
             asks_yes=reminders.asks_yes,
         ),  # fmt: skip
+        AddYearly(reminders, events),
         CancelEvents(HouseholdCalendar(sessions, clock=now), display_events, editable, now=now),
         *(
             tool(reminders, pictures)
