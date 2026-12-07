@@ -134,10 +134,8 @@ async def test_first_tap_shows_flightaware_arrival_and_no_data_is_remembered(
     routes = HouseholdFlightRoutes(factory, blocked, clock=lambda: start)
     for _ in range(3):
         view = await routes.view(business_id, hidden, at(34.9, -76.5))
-    assert blocked.calls == [
-        "EJA999",
-        "N999QS",
-    ]  # both forms, once and view.note and "public" in view.note
+    # Both forms are asked, once.
+    assert blocked.calls == ["EJA999", "N999QS"] and view.note and "public" in view.note
 
 
 def test_pick_prefers_todays_leg_over_one_that_landed() -> None:
