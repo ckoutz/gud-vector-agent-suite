@@ -58,3 +58,22 @@ async def test_no_more_than_six_nudges_a_day(
     ]
     assert claimed == [True] * NUDGES_PER_DAY + [False, False]
     assert await morning.claim(business_id, "marker", date(2026, 12, 8), counts=False)
+
+
+@pytest.mark.asyncio
+async def test_with_morning_texts_off_only_the_screen_card_comes(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    business_id, ids = await _household(factory, Clock(_at(6)))
+    reminders = HouseholdReminders(factory)
+    await reminders.consent(business_id, ids["Cam"], CAM_PHONE, source="setup by Cameron")
+    assert await reminders.morning_texts(business_id) is True
+    await reminders.set_morning_texts(business_id, on=False)
+    texter = Texter()
+    morning = HouseholdMorning(factory, clock=lambda: _at(7, 5))
+    assert await morning.send_due(texter) == 0
+    assert texter.sent == []
+    assert (await morning.screen_summary(business_id) or "").startswith("Good morning!")
+    await reminders.set_morning_texts(business_id, on=True)
+    assert await HouseholdMorning(factory, clock=lambda: _at(17, 2)).send_due(texter) == 0

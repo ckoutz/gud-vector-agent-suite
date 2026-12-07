@@ -212,7 +212,11 @@ class HouseholdMorning:
         if in_quiet_hours(now, zone):
             return 0
         today, sent = now.date(), 0
-        textable = texter is not None and bool(await self._reminders.recipients(business_id))
+        textable = (
+            texter is not None
+            and await self._reminders.morning_texts(business_id)
+            and bool(await self._reminders.recipients(business_id))
+        )
         if MORNING_AT <= now.time() < MORNING_UNTIL:
             key = f"morning:{today.isoformat()}"
             text = await self.summary(business_id)
