@@ -19,8 +19,9 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.scheduling.household.records import HouseholdPictureRecord
+from gvas.scheduling.household.records import HouseholdPictureRecord, HouseholdStickerRecord
 from gvas.scheduling.household.reminders import HouseholdReminders, ReminderError, fold_name
+from gvas.scheduling.household.screen import HouseholdScreen, ScreenError
 
 BOARD_CARDS = 10
 MAX_PINS = 4
@@ -30,6 +31,13 @@ NEW_KEPT_FOR = timedelta(days=7)
 MAX_BYTES = 5_000_000
 KINDS = ("photo", "invite", "mail", "doc")
 IMAGE_NAMES = ("original", "small", "large")
+#: Stickers kept in the tray's Mine tab (the board itself holds 30 of any kind).
+MINE_MAX = 40
+MINE_KIND = "mine:"
+# "sticker" in the text: a cut-out whose see-through part the phone sent as a plain colour.
+#: Bits two digests may differ by and still be the same sticker.
+SAME_LOOK = 6
+STICKER_WORD = re.compile(r"\bstickers?\b", re.IGNORECASE)
 PICTURE_PREFIX = "[picture:"
 FILLER = {"the", "a", "my", "that", "this", "card", "picture", "down", "take"}
 # "this is the back of the party flyer" with a picture puts it on that card's back.
@@ -81,6 +89,26 @@ class PictureReading:
 
 
 @dataclass(frozen=True)
+class CutOut:
+    """A sticker: the picture without its see-through background, as a PNG."""
+
+    png: bytes
+    width: int
+    height: int
+    #: Its look: a 64-bit difference hash, the average colour and the shape
+    #: (16 + 6 + 4 hex digits); a re-saved copy is a near match.
+    digest: str
+
+
+@dataclass(frozen=True)
+class MySticker:
+    id: UUID
+    title: str
+    width: int
+    height: int
+
+
+@dataclass(frozen=True)
 class CleanedPicture:
     small: bytes
     large: bytes
@@ -112,6 +140,12 @@ class PictureCleaner(Protocol):
         makes the board and enlarged copies. The original is never changed."""
         ...
 
+    def cut_out(self, image: bytes, *, plain: bool) -> CutOut | None:
+        """The picture as a sticker when it's see-through around its subject;
+        with ``plain``, also when the background is one plain colour (a
+        phone's cut-out that lost its transparency on the way). None otherwise."""
+        ...
+
 
 @dataclass(frozen=True)
 class Card:
@@ -139,6 +173,21 @@ class Processed:
     event_request: str | None = None
     # A plain request to put the newest card on another card's back (with YES).
     pair_request: str | None = None
+
+
+def _same_look(a: str, b: str) -> bool:
+    """Whether two stickers' digests are the same picture, re-saved or not."""
+
+    try:
+        if len(a) != 26 or len(b) != 26:
+            return a == b
+        if (int(a[:16], 16) ^ int(b[:16], 16)).bit_count() > SAME_LOOK:
+            return False
+        colour = [abs(int(a[i : i + 2], 16) - int(b[i : i + 2], 16)) for i in (16, 18, 20)]
+        shape_a, shape_b = int(a[22:], 16), int(b[22:], 16)
+        return max(colour) <= 16 and abs(shape_a - shape_b) <= 0.05 * max(shape_a, shape_b, 1)
+    except ValueError:
+        return a == b
 
 
 def _card(row: HouseholdPictureRecord, back: UUID | None = None) -> Card:
@@ -259,6 +308,7 @@ class HouseholdPictures:
                 ask, named = (named.title or None), None
         first: tuple[UUID, str, str] | None = None
         made: list[UUID] = []
+        stuck: list[str] = []
         for index, picture_id in enumerate(ids):
             async with self._sessions() as session:
                 row = await session.get(HouseholdPictureRecord, picture_id)
@@ -284,6 +334,16 @@ class HouseholdPictures:
                 unread += 1
                 continue
             kind = reading.kind if reading.kind in KINDS else "photo"
+            try:
+                cut = self._cleaner.cut_out(original, plain=bool(STICKER_WORD.search(caption)))
+            except PictureError:
+                cut = None
+            if cut is not None:
+                stuck.append(
+                    await self._stick_up(business_id, picture_id, original, row.media_type, cut,
+                                         " ".join(reading.title.split())[:120])
+                )  # fmt: skip
+                continue
             member: UUID | None = None
             if reading.about:
                 try:
@@ -374,6 +434,8 @@ class HouseholdPictures:
                 pinned[-1] += " (as a text card; I couldn't hide the private bits on the picture)"
         await self._make_room(business_id)
         requests = [event_request(*events[k]) for k in events]
+        if stuck and not pinned and not backs:
+            return Processed(" ".join(stuck))
         if backs and not pinned:
             reply = "Put that on the back of " + ", ".join(backs) + "; tap the card to flip it."
             return Processed(reply, requests[0] if requests else None)
@@ -400,6 +462,8 @@ class HouseholdPictures:
                 )
             elif recent is not None:
                 pair = recent[0]
+        if stuck:
+            reply += " " + " ".join(stuck)
         if unread:
             count = "one picture" if unread == 1 else f"{unread} pictures"
             reply += f" I couldn't read {count} just now; please send it again in a bit."
@@ -700,6 +764,116 @@ class HouseholdPictures:
                 )
             )
         return _card(best, UUID(str(back)) if back else None)
+
+    async def _stick_up(
+        self,
+        business_id: UUID,
+        picture_id: UUID,
+        original: bytes,
+        media_type: str,
+        cut: CutOut,
+        title: str,
+    ) -> str:
+        """Keeps a texted-in sticker in Mine (once, however often it's sent)
+        and puts it up on the board; the picture itself never becomes a card.
+        What Oma says about it."""
+
+        name = title or "sticker"
+        if "sticker" not in name.lower():
+            name += " sticker"
+        now = self._clock()
+        async with self._sessions() as session:
+            rows = list(
+                await session.scalars(
+                    select(HouseholdStickerRecord).where(
+                        HouseholdStickerRecord.business_id == business_id
+                    )
+                )
+            )
+        kept = min(
+            (r for r in rows if _same_look(r.digest, cut.digest)),
+            key=lambda r: (r.removed_at is not None, r.created_at),
+            default=None,
+        )
+        mine = sum(r.removed_at is None for r in rows)
+        again = kept is not None and kept.removed_at is None
+        if kept is not None and kept.title:
+            name = kept.title
+        if not again and mine >= MINE_MAX:
+            return (
+                f"Mine already holds {MINE_MAX} stickers, so I didn't keep the {name}; "
+                "remove one in the sticker tray first."
+            )
+        if kept is None:
+            sticker_id = uuid4()
+            await self._store.put(business_id, sticker_id, "original", original, media_type)
+            await self._store.put(business_id, sticker_id, "sticker", cut.png, "image/png")
+            async with self._sessions() as session, session.begin():
+                session.add(
+                    HouseholdStickerRecord(
+                        id=sticker_id,
+                        business_id=business_id,
+                        digest=cut.digest,
+                        title=name[:120],
+                        width=cut.width,
+                        height=cut.height,
+                        created_at=now,
+                    )
+                )
+        else:
+            sticker_id = UUID(str(kept.id))
+            if kept.removed_at is not None:
+                async with self._sessions() as session, session.begin():
+                    fresh = await session.get(HouseholdStickerRecord, sticker_id)
+                    if fresh is not None:
+                        fresh.removed_at = None
+        async with self._sessions() as session, session.begin():
+            fresh_picture = await session.get(HouseholdPictureRecord, picture_id)
+            if fresh_picture is not None and fresh_picture.deleted_at is None:
+                fresh_picture.deleted_at = now - UNDO_FOR
+                fresh_picture.deleted_by = "sticker"
+        kept_note = "It's already in Mine." if again else "Saved it in Mine too."
+        try:
+            await HouseholdScreen(self._sessions, clock=self._clock).add_sticker(
+                business_id, MINE_KIND + sticker_id.hex
+            )
+        except ScreenError as error:
+            return f"{error} " + (
+                "It's already in Mine." if again else f"Saved the {name} in Mine."
+            )
+        return f"Put the {name} up on the board. {kept_note}"
+
+    async def my_stickers(self, business_id: UUID) -> list[MySticker]:
+        """The stickers in Mine, newest first."""
+
+        async with self._sessions() as session:
+            rows = await session.scalars(
+                select(HouseholdStickerRecord)
+                .where(
+                    HouseholdStickerRecord.business_id == business_id,
+                    HouseholdStickerRecord.removed_at.is_(None),
+                )
+                .order_by(HouseholdStickerRecord.created_at.desc())
+            )
+            return [MySticker(UUID(str(r.id)), r.title, r.width, r.height) for r in rows]
+
+    async def sticker_image(self, business_id: UUID, sticker_id: UUID) -> bytes:
+        """A texted-in sticker's PNG, also once removed from Mine (copies on the board stay)."""
+
+        async with self._sessions() as session:
+            row = await session.get(HouseholdStickerRecord, sticker_id)
+        if row is None or row.business_id != business_id:
+            raise PictureError("No such sticker.")
+        return await self._store.get(business_id, sticker_id, "sticker")
+
+    async def remove_sticker(self, business_id: UUID, sticker_id: UUID) -> None:
+        """Takes a sticker out of Mine; any copy on the board stays up."""
+
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdStickerRecord, sticker_id, with_for_update=True)
+            if row is None or row.business_id != business_id or row.removed_at is not None:
+                raise PictureError("That sticker isn't in Mine.")
+            row.removed_at = self._clock()
 
     async def image(self, business_id: UUID, picture_id: UUID, size: str) -> bytes:
         if size not in ("small", "large"):

@@ -1,0 +1,121 @@
+import io
+from datetime import datetime, timedelta
+from typing import cast
+from zoneinfo import ZoneInfo
+
+import pytest
+from PIL import Image, ImageDraw
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from gvas.infrastructure.household_pictures import PillowPictureCleaner
+from gvas.scheduling.household.pictures import MINE_MAX, PictureError, PictureReading
+from gvas.scheduling.household.screen import HouseholdScreen
+from scheduling_fixtures import Clock
+from test_household_pictures import _jpeg, _service
+from test_household_reminders import _household
+
+LA = ZoneInfo("America/Los_Angeles")
+
+
+def _alpha(picture: Image.Image, xy: tuple[int, int]) -> int:
+    return cast(tuple[int, int, int, int], picture.getpixel(xy))[3]
+
+
+def _cut_out_jpeg(background: tuple[int, int, int] = (0, 0, 0), shift: int = 0) -> bytes:
+    """A phone cut-out after MMS: the dog on plain black, saved as a JPEG."""
+
+    picture = Image.new("RGB", (400, 480), background)
+    draw = ImageDraw.Draw(picture)
+    draw.ellipse((80 + shift, 60, 320 + shift, 440), fill=(230, 200, 160))
+    draw.ellipse((150 + shift, 150, 170 + shift, 170), fill=(10, 10, 10))  # a dark eye inside
+    out = io.BytesIO()
+    picture.save(out, format="JPEG", quality=90)
+    return out.getvalue()
+
+
+def _cut_out_png() -> bytes:
+    picture = Image.new("RGBA", (300, 300), (0, 0, 0, 0))
+    ImageDraw.Draw(picture).ellipse((50, 40, 250, 260), fill=(240, 120, 40, 255))
+    out = io.BytesIO()
+    picture.save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_cut_out_keeps_transparency_and_lifts_a_plain_background() -> None:
+    cleaner = PillowPictureCleaner()
+    # Real transparency is a sticker, whatever the text says.
+    png = cleaner.cut_out(_cut_out_png(), plain=False)
+    assert png is not None
+    sticker = Image.open(io.BytesIO(png.png))
+    assert sticker.mode == "RGBA" and _alpha(sticker, (0, 0)) == 0
+    assert (png.width, png.height) == sticker.size == (201, 221)
+    # A plain black surround only with "sticker" in the text.
+    assert cleaner.cut_out(_cut_out_jpeg(), plain=False) is None
+    lifted = cleaner.cut_out(_cut_out_jpeg(), plain=True)
+    assert lifted is not None
+    dog = Image.open(io.BytesIO(lifted.png))
+    w, h = dog.size
+    assert dog.mode == "RGBA" and _alpha(dog, (0, 0)) == 0
+    assert _alpha(dog, (w // 2, h // 2)) == 255
+    # The dark eye inside the dog isn't cut away.
+    assert _alpha(dog, (160 - 80, 160 - 60)) == 255
+    # An ordinary photo never turns into a sticker.
+    assert cleaner.cut_out(_jpeg(), plain=True) is None
+    # The same look re-saved by the carrier keeps the same digest.
+    again = cleaner.cut_out(_cut_out_jpeg((2, 1, 0)), plain=True)
+    assert again is not None and again.digest == lifted.digest
+
+
+@pytest.mark.asyncio
+async def test_a_texted_sticker_goes_up_and_into_mine_once(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock(datetime(2026, 12, 7, 9, 50, tzinfo=LA))
+    business_id, _ = await _household(postgres_session_factory, clock)
+    pictures, store, reader = _service(postgres_session_factory, clock)
+    screen = HouseholdScreen(postgres_session_factory, clock=clock)
+
+    reader.next.append(PictureReading("photo", "Dog sticker"))
+    sent = _cut_out_jpeg()
+    [first] = await pictures.intake(business_id, [(sent, "image/jpeg")])
+    done = await pictures.process(business_id, [first], "Add sticker to pinboard")
+    assert done.reply == "Put the Dog sticker up on the board. Saved it in Mine too."
+    assert await pictures.cards(business_id) == []
+    [mine] = await pictures.my_stickers(business_id)
+    assert mine.title == "Dog sticker"
+    assert await store.get(business_id, mine.id, "original") == sent
+    png = Image.open(io.BytesIO(await pictures.sticker_image(business_id, mine.id)))
+    assert png.format == "PNG" and png.mode == "RGBA"
+    layout = await screen.layout(business_id)
+    assert [s.kind for s in (layout.stickers or {}).values()] == ["mine:" + mine.id.hex]
+
+    # Texted again (re-saved by the carrier): up again, still one in Mine.
+    clock.advance(timedelta(minutes=5))
+    reader.next.append(PictureReading("photo", "Murphy"))
+    [second] = await pictures.intake(business_id, [(_cut_out_jpeg((1, 0, 1)), "image/jpeg")])
+    done = await pictures.process(business_id, [second], "sticker")
+    assert done.reply == "Put the Dog sticker up on the board. It's already in Mine."
+    assert [s.id for s in await pictures.my_stickers(business_id)] == [mine.id]
+    assert len((await screen.layout(business_id)).stickers or {}) == 2
+
+    # A see-through PNG is a sticker without the word.
+    clock.advance(timedelta(minutes=1))
+    reader.next.append(PictureReading("photo", "Orange ball"))
+    [ball] = await pictures.intake(business_id, [(_cut_out_png(), "image/png")])
+    done = await pictures.process(business_id, [ball], "")
+    assert done.reply == "Put the Orange ball sticker up on the board. Saved it in Mine too."
+
+    # Out of Mine; the board copies stay and still show.
+    await pictures.remove_sticker(business_id, mine.id)
+    assert [s.title for s in await pictures.my_stickers(business_id)] == ["Orange ball sticker"]
+    assert len((await screen.layout(business_id)).stickers or {}) == 3
+    assert await pictures.sticker_image(business_id, mine.id)
+    with pytest.raises(PictureError):
+        await pictures.remove_sticker(business_id, mine.id)
+    # Texting it once more brings it back to Mine.
+    reader.next.append(PictureReading("photo", "Dog"))
+    [third] = await pictures.intake(business_id, [(sent, "image/jpeg")])
+    done = await pictures.process(business_id, [third], "sticker please")
+    assert done.reply == "Put the Dog sticker up on the board. Saved it in Mine too."
+    assert len(await pictures.my_stickers(business_id)) == 2
+    assert MINE_MAX == 40

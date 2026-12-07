@@ -131,7 +131,8 @@ class Sticker(BaseModel):
     name) or an emoji, turned by ``turn`` degrees. Its spot is in ``boxes``."""
 
     model_config = ConfigDict(extra="forbid")
-    kind: str = Field(min_length=1, max_length=24)
+    #: A drawing's name, an emoji, or "mine:<id>" for one texted in.
+    kind: str = Field(min_length=1, max_length=40)
     turn: float = 0.0
 
 
@@ -445,7 +446,7 @@ class HouseholdScreen:
     async def add_sticker(self, business_id: UUID, kind: str) -> str:
         """Puts a sticker (a drawing's name or an emoji) somewhere on the Pinboard; its key."""
 
-        kind = kind.strip()[:24]
+        kind = kind.strip()[:40]
         if not kind:
             raise ScreenError("Say which sticker.")
         async with self._sessions() as session, session.begin():

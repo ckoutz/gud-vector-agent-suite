@@ -14,7 +14,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import httpx
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from gvas.config import OpenAISettings
 from gvas.infrastructure.object_storage import R2PictureStore, picture_key
@@ -22,6 +22,7 @@ from gvas.scheduling.household.pictures import (
     KINDS,
     Box,
     CleanedPicture,
+    CutOut,
     PictureError,
     PictureEvent,
     PictureReading,
@@ -448,7 +449,80 @@ def _jpeg(picture: Image.Image, size: tuple[int, int]) -> tuple[bytes, int, int]
     return out.getvalue(), copy.width, copy.height
 
 
+#: A sticker's longest side once cut out.
+STICKER_SIDE = 600
+#: How far (brightness) from the plain background a pixel may be and still be background.
+PLAIN_NEAR = 18
+
+
+def _opened(image: bytes) -> Image.Image:
+    try:
+        opened = Image.open(io.BytesIO(image))
+        if opened.width * opened.height > MAX_PIXELS:
+            raise PictureError("That picture is too big.")
+        opened.load()
+    except (OSError, Image.DecompressionBombError) as error:
+        raise PictureError("That isn't a picture I can open.") from error
+    return ImageOps.exif_transpose(opened)
+
+
+def _plain_background(picture: Image.Image) -> Image.Image | None:
+    """Where the picture is one plain colour reaching in from its edges (a
+    cut-out whose transparency the phone sent as black or white): 255 there."""
+
+    w, h = picture.size
+    edge = [(x, y) for x in range(0, w, 4) for y in (0, h - 1)]
+    edge += [(x, y) for y in range(0, h, 4) for x in (0, w - 1)]
+    colours = [cast(tuple[int, int, int], picture.getpixel(xy)) for xy in edge]
+    plain = tuple(sorted(c[i] for c in colours)[len(colours) // 2] for i in range(3))
+    near = sum(max(abs(a - b) for a, b in zip(c, plain, strict=True)) <= 24 for c in colours)
+    if near < 0.9 * len(colours):
+        return None
+    far = ImageChops.difference(picture, Image.new("RGB", picture.size, plain)).convert("L")
+    flat = far.point(lambda v: 255 if v <= PLAIN_NEAR else 0)
+    for xy in edge:
+        if flat.getpixel(xy) == 255:
+            ImageDraw.floodfill(flat, xy, 128)
+    outside = flat.point(lambda v: 255 if v == 128 else 0)
+    share = outside.histogram()[255] / (w * h)
+    return outside if 0.05 <= share <= 0.95 else None
+
+
 class PillowPictureCleaner:
+    def cut_out(self, image: bytes, *, plain: bool) -> CutOut | None:
+        picture = _opened(image).convert("RGBA")
+        alpha = picture.getchannel("A")
+        clear = sum(alpha.histogram()[:16]) / (picture.width * picture.height)
+        if clear < 0.02:
+            if not plain:
+                return None
+            outside = _plain_background(picture.convert("RGB"))
+            if outside is None:
+                return None
+            # A pixel in from the edge, softened, so no dark rim is left round the subject.
+            alpha = ImageOps.invert(outside).filter(ImageFilter.MinFilter(3))
+            picture.putalpha(alpha.filter(ImageFilter.GaussianBlur(0.8)))
+        box = picture.getchannel("A").point(lambda a: 255 if a >= 16 else 0).getbbox()
+        if box is None:
+            return None
+        picture = picture.crop(box)
+        picture.thumbnail((STICKER_SIDE, STICKER_SIDE), Image.Resampling.LANCZOS)
+        # A difference hash of its look on grey: re-saving barely changes it.
+        grey = Image.new("RGBA", picture.size, (128, 128, 128, 255))
+        grey.alpha_composite(picture)
+        look = list(grey.convert("L").resize((9, 8), Image.Resampling.BILINEAR).getdata())
+        bits = 0
+        for i in range(72):
+            if i % 9 != 8:
+                bits = bits << 1 | (look[i] < look[i + 1])
+        # Then its average colour and its shape (width per 1000 of height).
+        r, g, b, _ = picture.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))  # type: ignore[misc]
+        shape = min(round(1000 * picture.width / picture.height), 0xFFFF)
+        digest = f"{bits:016x}{r:02x}{g:02x}{b:02x}{shape:04x}"
+        out = io.BytesIO()
+        picture.save(out, format="PNG", optimize=True)
+        return CutOut(out.getvalue(), picture.width, picture.height, digest)
+
     def clean(self, image: bytes, cover: Sequence[Box], crop: Box | None = None) -> CleanedPicture:
         picture = _upright(image)
         if cover:

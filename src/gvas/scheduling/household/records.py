@@ -621,3 +621,25 @@ class HouseholdDinnerRoundRecord(Base):
     said: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HouseholdStickerRecord(Base):
+    """A sticker the household texted in (a cut-out picture), kept in the
+    tray's Mine tab so it can go up again. Bytes live in object storage under
+    its id ("original" as sent, "sticker" the transparent PNG); a removed one
+    keeps its bytes, so copies still on the board keep showing."""
+
+    __tablename__ = "household_my_stickers"
+    __table_args__ = (UniqueConstraint("business_id", "digest"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    #: The cut-out's look, so the same picture texted twice is kept once.
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
