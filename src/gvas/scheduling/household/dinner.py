@@ -220,7 +220,9 @@ class HouseholdDinner:
             row.said, row.opened_at, voters,
         )  # fmt: skip
 
-    async def _open(self, business_id: UUID, today: date, number: int) -> DinnerRound | None:
+    async def _open(self, business_id: UUID, today: date, number: int) -> UUID | None:
+        """The new round's id, or None when no ideas came."""
+
         if self._ideas is None:
             return None
         people = await self.prefs(business_id)
@@ -242,14 +244,14 @@ class HouseholdDinner:
         async with self._sessions() as session, session.begin():
             session.add(
                 HouseholdDinnerRoundRecord(
-                    id=uuid4(), business_id=business_id, day=today, round=number,
+                    id=(opened := uuid4()), business_id=business_id, day=today, round=number,
                     options=json.dumps([{"title": i.title, "minutes": i.minutes,
                                          "ingredients": list(i.ingredients), "new": i.new}
                                         for i in ideas[:3]]),
                     votes="{}", state=OPEN, opened_at=self._clock(),
                 )
             )  # fmt: skip
-        return await self.tonight(business_id)
+        return opened
 
     async def _history(self, business_id: UUID, today: date) -> tuple[list[str], list[str]]:
         async with self._sessions() as session:
@@ -382,7 +384,7 @@ class HouseholdDinner:
             if not await self._save(plan, state=LAPSED, decided_at=self._clock(), said="No match."):
                 # Decided meanwhile ("just pick for us" while the ideas were coming).
                 async with self._sessions() as session, session.begin():
-                    row = await session.get(HouseholdDinnerRoundRecord, fresh.id)
+                    row = await session.get(HouseholdDinnerRoundRecord, fresh)
                     if row is not None:
                         await session.delete(row)
             return True
