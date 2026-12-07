@@ -478,7 +478,10 @@ def _plain_background(picture: Image.Image) -> Image.Image | None:
     near = sum(max(abs(a - b) for a, b in zip(c, plain, strict=True)) <= 24 for c in colours)
     if near < 0.9 * len(colours):
         return None
-    far = ImageChops.difference(picture, Image.new("RGB", picture.size, plain)).convert("L")
+    # The largest channel difference, so a navy or dark red subject on black stays.
+    far = ImageChops.difference(picture, Image.new("RGB", picture.size, plain))
+    r, g, b = far.split()
+    far = ImageChops.lighter(ImageChops.lighter(r, g), b)
     flat = far.point(lambda v: 255 if v <= PLAIN_NEAR else 0)
     for xy in edge:
         if flat.getpixel(xy) == 255:
@@ -507,18 +510,22 @@ class PillowPictureCleaner:
             return None
         picture = picture.crop(box)
         picture.thumbnail((STICKER_SIDE, STICKER_SIDE), Image.Resampling.LANCZOS)
-        # A difference hash of its look on grey: re-saving barely changes it.
+        # Difference hashes of its look on grey, across and down: re-saving barely changes them.
         grey = Image.new("RGBA", picture.size, (128, 128, 128, 255))
         grey.alpha_composite(picture)
-        look = list(grey.convert("L").resize((9, 8), Image.Resampling.BILINEAR).getdata())
+        flat = grey.convert("L")
+        across = list(flat.resize((9, 8), Image.Resampling.BILINEAR).getdata())
+        down = list(flat.resize((8, 9), Image.Resampling.BILINEAR).getdata())
         bits = 0
         for i in range(72):
             if i % 9 != 8:
-                bits = bits << 1 | (look[i] < look[i + 1])
+                bits = bits << 1 | (across[i] < across[i + 1])
+        for i in range(64):
+            bits = bits << 1 | (down[i] < down[i + 8])
         # Then its average colour and its shape (width per 1000 of height).
         r, g, b, _ = picture.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))  # type: ignore[misc]
         shape = min(round(1000 * picture.width / picture.height), 0xFFFF)
-        digest = f"{bits:016x}{r:02x}{g:02x}{b:02x}{shape:04x}"
+        digest = f"{bits:032x}{r:02x}{g:02x}{b:02x}{shape:04x}"
         out = io.BytesIO()
         picture.save(out, format="PNG", optimize=True)
         return CutOut(out.getvalue(), picture.width, picture.height, digest)

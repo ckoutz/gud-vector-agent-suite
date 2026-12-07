@@ -95,8 +95,8 @@ class CutOut:
     png: bytes
     width: int
     height: int
-    #: Its look: a 64-bit difference hash, the average colour and the shape
-    #: (16 + 6 + 4 hex digits); a re-saved copy is a near match.
+    #: Its look: two 64-bit difference hashes (across, down), the average
+    #: colour and the shape (32 + 6 + 4 hex digits); a re-saved copy is a near match.
     digest: str
 
 
@@ -179,12 +179,13 @@ def _same_look(a: str, b: str) -> bool:
     """Whether two stickers' digests are the same picture, re-saved or not."""
 
     try:
-        if len(a) != 26 or len(b) != 26:
+        if len(a) != 42 or len(b) != 42:
             return a == b
-        if (int(a[:16], 16) ^ int(b[:16], 16)).bit_count() > SAME_LOOK:
+        if any((int(a[i : i + 16], 16) ^ int(b[i : i + 16], 16)).bit_count() > SAME_LOOK
+               for i in (0, 16)):  # fmt: skip
             return False
-        colour = [abs(int(a[i : i + 2], 16) - int(b[i : i + 2], 16)) for i in (16, 18, 20)]
-        shape_a, shape_b = int(a[22:], 16), int(b[22:], 16)
+        colour = [abs(int(a[i : i + 2], 16) - int(b[i : i + 2], 16)) for i in (32, 34, 36)]
+        shape_a, shape_b = int(a[38:], 16), int(b[38:], 16)
         return max(colour) <= 16 and abs(shape_a - shape_b) <= 0.05 * max(shape_a, shape_b, 1)
     except ValueError:
         return a == b

@@ -119,3 +119,34 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
     assert done.reply == "Put the Dog sticker up on the board. Saved it in Mine too."
     assert len(await pictures.my_stickers(business_id)) == 2
     assert MINE_MAX == 40
+
+
+def _flag(top: tuple[int, int, int], bottom: tuple[int, int, int]) -> bytes:
+    picture = Image.new("RGBA", (300, 200), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(picture)
+    draw.rectangle((20, 20, 279, 99), fill=(*top, 255))
+    draw.rectangle((20, 100, 279, 179), fill=(*bottom, 255))
+    out = io.BytesIO()
+    picture.save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_look_alikes_stay_apart_and_dark_subjects_stay() -> None:
+    from gvas.scheduling.household.pictures import _same_look
+
+    cleaner = PillowPictureCleaner()
+    poland = cleaner.cut_out(_flag((255, 255, 255), (220, 20, 60)), plain=False)
+    indonesia = cleaner.cut_out(_flag((220, 20, 60), (255, 255, 255)), plain=False)
+    assert poland is not None and indonesia is not None
+    assert not _same_look(poland.digest, indonesia.digest)
+    assert _same_look(poland.digest, poland.digest)
+
+    picture = Image.new("RGB", (300, 300), (0, 0, 0))
+    ImageDraw.Draw(picture).ellipse((60, 60, 240, 240), fill=(0, 0, 128))
+    out = io.BytesIO()
+    picture.save(out, format="JPEG", quality=92)
+    navy = cleaner.cut_out(out.getvalue(), plain=True)
+    assert navy is not None
+    sticker = Image.open(io.BytesIO(navy.png))
+    assert _alpha(sticker, (sticker.width // 2, sticker.height // 2)) == 255
+    assert _alpha(sticker, (0, 0)) == 0
