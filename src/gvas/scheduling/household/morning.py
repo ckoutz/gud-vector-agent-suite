@@ -12,6 +12,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, func, select
+from sqlalchemy import text as sql
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -133,6 +134,11 @@ class HouseholdMorning:
         self, business_id: UUID, key: str, day: date, *, counts: bool, text: str = ""
     ) -> bool:
         async with self._sessions() as session, session.begin():
+            # One claim at a time per household, so two workers can't both take the last slot.
+            await session.execute(
+                sql("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                {"key": f"household.nudges:{business_id}"},
+            )
             if counts:
                 sent = await session.scalar(
                     select(func.count()).select_from(HouseholdNudgeRecord).where(
