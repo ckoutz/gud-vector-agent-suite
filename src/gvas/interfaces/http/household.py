@@ -493,6 +493,8 @@ class DinnerVoteIn(BaseModel):
     member_id: UUID
     #: 1..3, 0 for none of them, -1 for "just pick for us".
     pick: int = Field(ge=-1, le=3)
+    #: The round the screen showed; a tap on ideas already replaced is refused (409).
+    round: int | None = None
 
 
 class DinnerPersonIn(BaseModel):
@@ -870,6 +872,9 @@ def create_household_display_router(
         household, _ = await opened(authorization)
         if dinner is None:
             raise HTTPException(404, "Dinner ideas aren't on yet.", headers=_NO_STORE)
+        shown = await dinner.tonight(household)
+        if body.round is not None and (shown is None or shown.round != body.round):
+            raise HTTPException(409, "Those ideas were replaced.", headers=_NO_STORE)
         await dinner.vote(household, body.member_id, body.pick)
         plan = await dinner.tonight(household)
         if plan is None:
