@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -573,14 +573,15 @@ async def test_a_refusal_beside_small_changes_done_is_said_and_one_follow_up_is_
 
     # A separate request waiting for YES isn't dropped by "undo".
     await small.text("note bread")
-    asks_yes = small.tool.instant
+    tool = cast(SmallNoteTool, small.tool)
+    asks_yes = tool.instant
 
     async def never(business: BusinessRecord) -> bool:
         return False
 
-    small.tool.instant = never  # type: ignore[method-assign]
+    tool.instant = never  # type: ignore[method-assign]
     await small.text("note gate")
-    small.tool.instant = asks_yes  # type: ignore[method-assign]
+    tool.instant = asks_yes  # type: ignore[method-assign]
     assert await small.text("undo") == "Took the note back."
     assert (await small.text("YES")).startswith('Done: added the note "gate".')
 
@@ -596,7 +597,7 @@ async def test_a_change_that_needs_yes_waits_for_its_own_text_after_small_ones(
     async def asks(business: BusinessRecord) -> bool:
         return small.model.results == []
 
-    small.tool.instant = asks  # type: ignore[method-assign]
+    cast(SmallNoteTool, small.tool).instant = asks  # type: ignore[method-assign]
     reply = await small.text("notes milk gate")
 
     assert reply == f'Done: added the note "milk". {UNDO_NOTE}\n\n{ONE_CHANGE_NOTE}'

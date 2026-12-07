@@ -106,6 +106,15 @@ NO_CHANGE_SET_UP_NOTE = (
     "(Nothing is set up for a YES, so a YES now changes nothing. "
     "To make a change, ask again, one change per text.)"
 )
+# With no change made, a reply that opens as a confirmation ("Got it, it's a
+# sticker") or says something was changed is never passed on.
+_ACK = re.compile(r"^\W*(?:got it|done|all set|noted)\b[\s,.!:;]*", re.IGNORECASE)
+_CHANGED = re.compile(
+    r"\bI(?:'ve| have)\s+(?:added|saved|made|put|changed|updated|set|turned|pinned|moved"
+    r"|removed|deleted|marked)\b",
+    re.IGNORECASE,
+)
+NOTHING_CHANGED_REPLY = "I didn't change anything. Tell me what to change and I'll do it."
 # Only code asks for YES. When a model reply seems to ask for one with no
 # change proposed, the answer is kept and this note is added, so a quoted
 # customer "YES" costs one extra line and a real false ask can't mislead.
@@ -501,9 +510,11 @@ class OwnerAssistant:
         system_prompt: str | None = None,
         ceilings: UsageCeilingGuard | None = None,
         alerts: OwnerAssistantAlertPort | None = None,
+        no_false_confirms: bool = False,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._unit_of_work_factory = unit_of_work_factory
+        self._no_false_confirms = no_false_confirms
         self._model = model
         self._tools = tools
         self._read_specs = TOOLS if read_tools is None else read_tools
@@ -696,6 +707,8 @@ class OwnerAssistant:
             "owner assistant answered",
             extra={"business_id": str(business_id), "tools": list(answer.tools_called)},
         )
+        if self._no_false_confirms:
+            reply = _unconfirmed(reply)
         note = ""
         if any(pattern.search(reply) for pattern in _ASKS_FOR_YES):
             logger.warning(
@@ -934,6 +947,20 @@ class OwnerAssistant:
             business, next_change, offered[1], "", command.conversation_ref, keyed=True
         )
         return f"{done}\n\n{proposal}"
+
+
+def _unconfirmed(reply: str) -> str:
+    """A reply with no change made: no "Got it" before a question, and none
+    that confirms anything."""
+
+    if _CHANGED.search(reply):
+        return NOTHING_CHANGED_REPLY
+    if (ack := _ACK.match(reply)) is None:
+        return reply
+    rest = reply[ack.end() :].strip()
+    if "?" not in rest:
+        return NOTHING_CHANGED_REPLY
+    return rest[:1].upper() + rest[1:]
 
 
 def _same_item(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:

@@ -23,6 +23,8 @@ from gvas.scheduling.household.records import HouseholdPictureRecord, HouseholdS
 from gvas.scheduling.household.reminders import HouseholdReminders, ReminderError, fold_name
 from gvas.scheduling.household.screen import HouseholdScreen, ScreenError
 
+JsonLike = str | bool | None
+
 BOARD_CARDS = 10
 MAX_PINS = 4
 UNDO_FOR = timedelta(hours=24)
@@ -38,6 +40,8 @@ MINE_KIND = "mine:"
 #: Bits per 64 two digests may differ by (on average) and still be the same sticker.
 SAME_LOOK = 6
 STICKER_WORD = re.compile(r"\bstickers?\b", re.IGNORECASE)
+#: "That's a sticker" this soon after a picture means that picture.
+STICKER_AFTER = timedelta(minutes=10)
 PICTURE_PREFIX = "[picture:"
 FILLER = {"the", "a", "my", "that", "this", "card", "picture", "down", "take"}
 # "this is the back of the party flyer" with a picture puts it on that card's back.
@@ -106,6 +110,18 @@ class MySticker:
     title: str
     width: int
     height: int
+
+
+@dataclass(frozen=True)
+class StuckUp:
+    """What putting a texted-in sticker up did."""
+
+    reply: str
+    sticker_id: UUID | None
+    #: Its key on the board; None when the board was full (or Mine, so nothing was kept).
+    key: str | None
+    #: It wasn't in Mine before (new, or back after a remove).
+    added: bool
 
 
 @dataclass(frozen=True)
@@ -340,10 +356,18 @@ class HouseholdPictures:
             except PictureError:
                 cut = None
             if cut is not None:
-                stuck.append(
-                    await self._stick_up(business_id, picture_id, original, row.media_type, cut,
-                                         " ".join(reading.title.split())[:120])
-                )  # fmt: skip
+                up = await self._stick_up(business_id, original, row.media_type, cut,
+                                          " ".join(reading.title.split())[:120])  # fmt: skip
+                stuck.append(up.reply)
+                if up.sticker_id is None:
+                    # Mine was full: the original stays (unused) for NEW_KEPT_FOR.
+                    continue
+                # The picture itself never becomes a card (Mine keeps the original).
+                async with self._sessions() as session, session.begin():
+                    fresh_picture = await session.get(HouseholdPictureRecord, picture_id)
+                    if fresh_picture is not None and fresh_picture.deleted_at is None:
+                        fresh_picture.deleted_at = self._clock() - UNDO_FOR
+                        fresh_picture.deleted_by = "sticker"
                 continue
             member: UUID | None = None
             if reading.about:
@@ -769,15 +793,13 @@ class HouseholdPictures:
     async def _stick_up(
         self,
         business_id: UUID,
-        picture_id: UUID,
         original: bytes,
         media_type: str,
         cut: CutOut,
         title: str,
-    ) -> str:
+    ) -> StuckUp:
         """Keeps a texted-in sticker in Mine (once, however often it's sent)
-        and puts it up on the board; the picture itself never becomes a card.
-        What Oma says about it."""
+        and puts it up on the board."""
 
         name = title or "sticker"
         if "sticker" not in name.lower():
@@ -801,9 +823,12 @@ class HouseholdPictures:
         if kept is not None and kept.title:
             name = kept.title
         if not again and mine >= MINE_MAX:
-            return (
+            return StuckUp(
                 f"Mine already holds {MINE_MAX} stickers, so I didn't keep the {name}; "
-                "remove one in the sticker tray first."
+                "remove one in the sticker tray first.",
+                None,
+                None,
+                False,
             )
         if kept is None:
             sticker_id = uuid4()
@@ -828,21 +853,124 @@ class HouseholdPictures:
                     fresh = await session.get(HouseholdStickerRecord, sticker_id)
                     if fresh is not None:
                         fresh.removed_at = None
-        async with self._sessions() as session, session.begin():
-            fresh_picture = await session.get(HouseholdPictureRecord, picture_id)
-            if fresh_picture is not None and fresh_picture.deleted_at is None:
-                fresh_picture.deleted_at = now - UNDO_FOR
-                fresh_picture.deleted_by = "sticker"
         kept_note = "It's already in Mine." if again else "Saved it in Mine too."
         try:
-            await HouseholdScreen(self._sessions, clock=self._clock).add_sticker(
+            key = await HouseholdScreen(self._sessions, clock=self._clock).add_sticker(
                 business_id, MINE_KIND + sticker_id.hex
             )
         except ScreenError as error:
-            return f"{error} " + (
-                "It's already in Mine." if again else f"Saved the {name} in Mine."
+            said = "It's already in Mine." if again else f"Saved the {name} in Mine."
+            return StuckUp(f"{error} {said}", sticker_id, None, not again)
+        return StuckUp(f"Put the {name} up on the board. {kept_note}", sticker_id, key, not again)
+
+    async def sticker_candidate(self, business_id: UUID, words: str = "") -> Card:
+        """The picture a "that's a sticker" text means: the card its words
+        name, or else the picture texted in the last STICKER_AFTER."""
+
+        if words.strip():
+            return await self.find(business_id, words)
+        async with self._sessions() as session:
+            row = await session.scalar(
+                select(HouseholdPictureRecord)
+                .where(
+                    HouseholdPictureRecord.business_id == business_id,
+                    HouseholdPictureRecord.created_at >= self._clock() - STICKER_AFTER,
+                    HouseholdPictureRecord.state != "back",
+                )
+                .order_by(HouseholdPictureRecord.created_at.desc())
+                .limit(1)
             )
-        return f"Put the {name} up on the board. {kept_note}"
+        if row is None:
+            raise PictureError(
+                "I don't see a picture from the last few minutes. "
+                "Text it again with the word sticker."
+            )
+        if row.deleted_by == "sticker":
+            raise PictureError("That picture is a sticker already.")
+        if row.state not in ("board", "shelf") or row.purged_at is not None:
+            raise PictureError("I couldn't use that picture. Text it again with the word sticker.")
+        return _card(row)
+
+    async def make_sticker(
+        self, business_id: UUID, picture_id: UUID
+    ) -> tuple[str, dict[str, JsonLike]]:
+        """Turns a pinned picture into a sticker: the cut-out goes up and into
+        Mine, and the framed photo comes down. What Oma says, and what undo needs."""
+
+        async with self._sessions() as session:
+            row = await session.get(HouseholdPictureRecord, picture_id)
+        if (
+            row is None
+            or row.business_id != business_id
+            or row.purged_at is not None
+            or row.state not in ("board", "shelf")
+        ):
+            raise PictureError("I can't find that picture any more.")
+        if row.deleted_by == "sticker":
+            raise PictureError("That picture is a sticker already.")
+        async with self._sessions() as session:
+            if await self._backs(session, row):
+                raise PictureError("That card has a back, so it stays a card.")
+        original = await self._store.get(business_id, picture_id, "original")
+        try:
+            cut = self._cleaner.cut_out(original, plain=True)
+        except PictureError:
+            cut = None
+        if cut is None:
+            raise PictureError(
+                "I couldn't lift the background off that picture. A sticker needs the cut-out "
+                "on plain black or white, or see-through; on the iPhone, touch and hold the "
+                "subject, then Copy or Share it."
+            )
+        up = await self._stick_up(business_id, original, row.media_type, cut, row.title)
+        if up.sticker_id is None:
+            raise PictureError(up.reply)
+        made: dict[str, JsonLike] = {
+            "picture": str(picture_id),
+            "sticker": str(up.sticker_id),
+            "key": up.key,
+            "added": up.added,
+            "down_at": row.deleted_at.isoformat() if row.deleted_at else None,
+            "down_by": row.deleted_by,
+        }
+        if up.key is None:
+            # The board is full: the photo stays up until a sticker comes down.
+            return f"{up.reply} The photo stays up for now.", made
+        async with self._sessions() as session, session.begin():
+            fresh = await session.get(HouseholdPictureRecord, picture_id)
+            if fresh is not None:
+                fresh.deleted_at = fresh.deleted_at or self._clock()
+                fresh.deleted_by = "sticker"
+        was_up = row.deleted_at is None
+        return (f"Took down the framed photo. {up.reply}" if was_up else up.reply), made
+
+    async def unmake_sticker(self, business_id: UUID, made: dict[str, JsonLike]) -> str:
+        """Undoes make_sticker: the sticker comes down (and out of Mine if it
+        was added), and the framed photo goes back as it was."""
+
+        if isinstance(key := made.get("key"), str):
+            await HouseholdScreen(self._sessions, clock=self._clock).remove_sticker(
+                business_id, key
+            )
+        if made.get("added"):
+            async with self._sessions() as session, session.begin():
+                sticker = await session.get(HouseholdStickerRecord, UUID(str(made["sticker"])))
+                if sticker is not None and sticker.removed_at is None:
+                    sticker.removed_at = self._clock()
+        back = False
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdPictureRecord, UUID(str(made["picture"])))
+            if row is not None and row.purged_at is None and row.deleted_by == "sticker":
+                down_at = made.get("down_at")
+                row.deleted_at = (
+                    datetime.fromisoformat(down_at) if isinstance(down_at, str) else None
+                )
+                row.deleted_by = str(made["down_by"]) if made.get("down_by") else None
+                back = row.deleted_at is None
+        if back:
+            await self._make_room(business_id)
+            return "Took the sticker down and put the photo back up."
+        return "Took the sticker down."
 
     async def my_stickers(self, business_id: UUID) -> list[MySticker]:
         """The stickers in Mine, newest first."""

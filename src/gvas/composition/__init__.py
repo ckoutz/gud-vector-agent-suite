@@ -422,6 +422,7 @@ def build_application(
             ),
             read_tools=MOM_BOT_READ_TOOLS,
             system_prompt=MOM_BOT_PROMPT,
+            no_false_confirms=True,
             now=now,
         )
         answering = HouseholdAwareAnswering(

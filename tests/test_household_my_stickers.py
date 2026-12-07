@@ -7,6 +7,7 @@ import pytest
 from PIL import Image, ImageDraw
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from gvas.application.owner_assistant import NOTHING_CHANGED_REPLY, _unconfirmed
 from gvas.infrastructure.household_pictures import PillowPictureCleaner
 from gvas.scheduling.household.pictures import MINE_MAX, PictureError, PictureReading
 from gvas.scheduling.household.screen import HouseholdScreen
@@ -150,3 +151,81 @@ def test_look_alikes_stay_apart_and_dark_subjects_stay() -> None:
     sticker = Image.open(io.BytesIO(navy.png))
     assert _alpha(sticker, (sticker.width // 2, sticker.height // 2)) == 255
     assert _alpha(sticker, (0, 0)) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_picture_pinned_then_called_a_sticker_becomes_one_and_undo_puts_it_back(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock(datetime(2026, 12, 7, 15, 20, tzinfo=LA))
+    business_id, _ = await _household(postgres_session_factory, clock)
+    pictures, store, reader = _service(postgres_session_factory, clock)
+    screen = HouseholdScreen(postgres_session_factory, clock=clock)
+
+    # The phone's cut-out came alone, so it was pinned as a framed photo.
+    reader.next.append(PictureReading("photo", "Child in suspenders"))
+    sent = _cut_out_jpeg()
+    [child] = await pictures.intake(business_id, [(sent, "image/jpeg")])
+    assert (await pictures.process(business_id, [child], "")).reply == (
+        "Pinned Child in suspenders on the board."
+    )
+    clock.advance(timedelta(minutes=2))
+    card = await pictures.sticker_candidate(business_id)
+    assert card.id == child
+    said, made = await pictures.make_sticker(business_id, child)
+    assert said == (
+        "Took down the framed photo. Put the Child in suspenders sticker up on the board. "
+        "Saved it in Mine too."
+    )
+    assert await pictures.cards(business_id) == []
+    [mine] = await pictures.my_stickers(business_id)
+    assert await store.get(business_id, mine.id, "original") == sent
+    layout = await screen.layout(business_id)
+    assert [s.kind for s in (layout.stickers or {}).values()] == ["mine:" + mine.id.hex]
+    with pytest.raises(PictureError, match="a sticker already"):
+        await pictures.sticker_candidate(business_id)
+
+    # Undo: the sticker comes down and out of Mine, and the photo is back.
+    assert await pictures.unmake_sticker(business_id, made) == (
+        "Took the sticker down and put the photo back up."
+    )
+    assert [c.id for c in await pictures.cards(business_id)] == [child]
+    assert await pictures.my_stickers(business_id) == []
+    assert not (await screen.layout(business_id)).stickers
+
+    # Made again: still one in Mine; an ordinary photo can't be lifted.
+    said, _ = await pictures.make_sticker(business_id, child)
+    assert said.endswith("Saved it in Mine too.")
+    assert len(await pictures.my_stickers(business_id)) == 1
+    reader.next.append(PictureReading("photo", "Murphy at the park"))
+    [photo] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    await pictures.process(business_id, [photo], "")
+    with pytest.raises(PictureError, match="couldn't lift the background"):
+        await pictures.make_sticker(business_id, photo)
+    assert [c.id for c in await pictures.cards(business_id)] == [photo]
+
+    # Only a picture from the last 10 minutes is "that" picture.
+    clock.advance(timedelta(minutes=11))
+    with pytest.raises(PictureError, match="last few minutes"):
+        await pictures.sticker_candidate(business_id)
+    assert (await pictures.sticker_candidate(business_id, "Murphy park")).id == photo
+
+    # A picture that went straight up as a sticker is "that" one, not an older photo.
+    reader.next.append(PictureReading("photo", "Bear"))
+    [bear] = await pictures.intake(business_id, [(_cut_out_jpeg(shift=30), "image/jpeg")])
+    await pictures.process(business_id, [bear], "sticker")
+    with pytest.raises(PictureError, match="a sticker already"):
+        await pictures.sticker_candidate(business_id)
+
+
+@pytest.mark.parametrize(
+    ("said", "passed_on"),
+    [
+        ("Got it, it's a sticker!", NOTHING_CHANGED_REPLY),
+        ("Got it. What time should I remind you?", "What time should I remind you?"),
+        ("I've added it as a sticker.", NOTHING_CHANGED_REPLY),
+        ("You have the dentist at 3 PM.", "You have the dentist at 3 PM."),
+    ],
+)
+def test_no_confirmation_without_a_change(said: str, passed_on: str) -> None:
+    assert _unconfirmed(said) == passed_on
