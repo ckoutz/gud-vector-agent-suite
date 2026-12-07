@@ -43,10 +43,20 @@ class FlightError(ValueError):
     pass
 
 
+#: A NetJets tail typed without its N (629QS).
+QS_TAIL = re.compile(r"^\d{1,4}QS$")
+#: NetJets flies a plane as EJA629 or under its tail N629QS, interchangeably.
+_EJA = re.compile(r"^EJA0*(\d{1,4})$")
+_QS = re.compile(r"^N(\d{1,4})QS$")
+
+
 def callsign(text: str) -> str:
-    """EJA917 from 'eja 917' or 'EJA-917'; raises FlightError if it isn't one."""
+    """EJA917 from 'eja 917' or 'EJA-917', N629QS from '629QS'; raises
+    FlightError if it isn't one."""
 
     sign = re.sub(r"[\s-]", "", text).upper()
+    if QS_TAIL.match(sign):
+        sign = "N" + sign
     if not CALLSIGN.match(sign):
         raise FlightError("That doesn't look like a flight number; try one like EJA917.")
     return sign
@@ -79,6 +89,18 @@ def _bare(sign: str) -> str:
     """EJA846 for EJA0846, to match a typed number to a broadcast one either way."""
 
     return re.sub(r"^([A-Z]{3})0+(?=\d)", r"\1", sign)
+
+
+def _signs(sign: str) -> tuple[str, ...]:
+    """What the plane may broadcast for a typed sign: a NetJets EJA629 is
+    often seen only as its tail N629QS, and the other way round."""
+
+    bare = _bare(sign)
+    if m := _EJA.match(sign):
+        return (bare, f"N{m.group(1)}QS")
+    if m := _QS.match(sign):
+        return (bare, f"EJA{m.group(1)}")
+    return (bare,)
 
 
 def _sign(row: list[Any]) -> str:
@@ -175,7 +197,7 @@ class HouseholdFlights:
                     return flight, cached[1] if cached else None
                 rows = await self._fetch(flight.icao24, flight.callsign)
                 # a blank callsign is still it
-                if rows and _bare(_sign(rows[0])) in ("", _bare(flight.callsign)):
+                if rows and _bare(_sign(rows[0])) in ("", *_signs(flight.callsign)):
                     found = position(rows[0])
                 elif rows:  # the plane flies another callsign now: look for Cam's again
                     flight = Flight(flight.callsign, flight.day, None)
@@ -186,11 +208,13 @@ class HouseholdFlights:
             ):
                 self._searched[flight.callsign] = now
                 self._afford(now)
-                sky = await self._fetch(None, flight.callsign)
-                row = next((r for r in sky if _bare(_sign(r)) == _bare(flight.callsign)), None)
-                if row is None and _bare(flight.callsign) != flight.callsign:
-                    sky = await self._fetch(None, _bare(flight.callsign))
-                    row = next((r for r in sky if _bare(_sign(r)) == _bare(flight.callsign)), None)
+                signs = _signs(flight.callsign)
+                row = None
+                for ask in dict.fromkeys((flight.callsign, *signs)):
+                    sky = await self._fetch(None, ask)
+                    row = next((r for r in sky if _bare(_sign(r)) in signs), None)
+                    if row:
+                        break
                 if row:
                     found = position(row)
                     flight = Flight(flight.callsign, flight.day, str(row[0]).lower())
