@@ -794,7 +794,7 @@ class OwnerAssistant:
             )
             await unit_of_work.commit()
         try:
-            return await change.undo(business, last.arguments["undo"])  # type: ignore[attr-defined]
+            return str(await change.undo(business, last.arguments["undo"]))  # type: ignore[attr-defined]
         except OwnerChangeRefusedError as refusal:
             return f"I couldn't undo that: {refusal}"
 
