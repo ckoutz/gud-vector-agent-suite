@@ -1344,6 +1344,11 @@ class AddYearly(_Small, _Change):
                 member, calendar = await self._reminders.event_calendar(household, name)
             except ReminderError as error:
                 raise OwnerChangeRefusedError(str(error)) from error
+            if member != private:
+                raise OwnerChangeRefusedError(
+                    "Your own calendar isn't connected yet, so I can't keep that date private. "
+                    'Text it without "private" to put it on the Family calendar.'
+                )
         kept = " (kept off the counter screen)" if private else ""
         on = f"{date(2000, month, day):%B} {day}"
         return OwnerChangePlan(
