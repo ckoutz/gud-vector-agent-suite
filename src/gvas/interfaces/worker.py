@@ -35,6 +35,7 @@ from gvas.infrastructure.google_calendar import (
     GoogleEventsCalendar,
     GoogleVisitWriter,
 )
+from gvas.infrastructure.household_dinner import OpenAIDinnerIdeas
 from gvas.infrastructure.open_meteo import open_meteo
 from gvas.infrastructure.telnyx.api import TelnyxMessagingApiSender
 from gvas.infrastructure.telnyx.household_text import TelnyxHouseholdTexter
@@ -44,6 +45,7 @@ from gvas.interfaces.logging_setup import configure_logging
 from gvas.scheduling.core.engine import SchedulingEngine
 from gvas.scheduling.core.sync_job import run_sync_round
 from gvas.scheduling.household.chores import HouseholdChores
+from gvas.scheduling.household.dinner import HouseholdDinner, flying_today
 from gvas.scheduling.household.morning import HouseholdMorning
 from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.reminders import HouseholdReminders
@@ -191,6 +193,13 @@ async def _send_morning(morning: HouseholdMorning, texter: TelnyxHouseholdTexter
         logger.info("household morning texts: %d sent", sent)
 
 
+async def _send_dinner(dinner: HouseholdDinner, texter: TelnyxHouseholdTexter | None) -> None:
+    try:
+        await dinner.send_due(texter)
+    except Exception:
+        logger.exception("household dinner failed; retrying next round")
+
+
 async def _send_todo_notices(todos: HouseholdChores, texter: TelnyxHouseholdTexter) -> None:
     try:
         await todos.send_notices(texter)
@@ -231,6 +240,11 @@ async def run_worker(runtime: ProductionRuntime, stopping: asyncio.Event) -> int
     chore_rules = HouseholdChoreRules(schedule_sessions)
     pictures = household_pictures(runtime.settings, runtime.http_client, schedule_sessions)
     todos = HouseholdChores(schedule_sessions)
+    dinner = HouseholdDinner(
+        schedule_sessions,
+        OpenAIDinnerIdeas(runtime.settings.openai, runtime.http_client),
+        flying=flying_today(schedule_sessions),
+    )
     morning = HouseholdMorning(
         schedule_sessions, HouseholdWeather(schedule_sessions, open_meteo(runtime.http_client))
     )
@@ -251,6 +265,7 @@ async def run_worker(runtime: ProductionRuntime, stopping: asyncio.Event) -> int
                 await _send_reminders(reminders, household_texter)
                 await _send_todo_notices(todos, household_texter)
             await _send_morning(morning, household_texter)
+            await _send_dinner(dinner, household_texter)
             await _decide_chores(chore_rules)
             if pictures is not None:
                 await _sweep_pictures(pictures)

@@ -91,6 +91,7 @@ from gvas.infrastructure.demo import (
 )
 from gvas.infrastructure.google_calendar import GoogleAccessTokens
 from gvas.infrastructure.google_connect import GoogleCalendarConnect
+from gvas.infrastructure.household_dinner import OpenAIDinnerIdeas
 from gvas.infrastructure.household_google import HouseholdEventWriter, HouseholdGoogleConnect
 from gvas.infrastructure.household_pictures import (
     OpenAIPictureReader,
@@ -181,6 +182,7 @@ from gvas.scheduling.field_service.booking import FieldServiceScheduling
 from gvas.scheduling.household.approvals import HouseholdApprovals
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
+from gvas.scheduling.household.dinner import HouseholdDinner, flying_today
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import HouseholdDisplayEvents
 from gvas.scheduling.household.flight_route import HouseholdFlightRoutes
@@ -817,6 +819,11 @@ def build_production_ports(
         household_forecast=open_meteo(client),
         household_pictures=household_pictures(settings, client, session_factory),
         household_approvals=household_approvals(settings, client, session_factory),
+        household_dinner=HouseholdDinner(
+            session_factory,
+            OpenAIDinnerIdeas(settings.openai, client),
+            flying=flying_today(session_factory),
+        ),  # fmt: skip
         intake_agent=intake_agent,
         owner_assistant=owner_assistant,
         owner_assistant_alerts=EmailOwnerAssistantAlerts(
@@ -915,6 +922,11 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
             weather=HouseholdWeather(session_factory, open_meteo(client)),
             routines=HouseholdChoreRules(session_factory),
             morning=HouseholdMorning(session_factory),
+            dinner=HouseholdDinner(
+                session_factory,
+                OpenAIDinnerIdeas(resolved.openai, client),
+                flying=flying_today(session_factory),
+            ),  # fmt: skip
             display_events=(
                 HouseholdDisplayEvents(session_factory, writer)
                 if (writer := _household_events(resolved, client, session_factory))
