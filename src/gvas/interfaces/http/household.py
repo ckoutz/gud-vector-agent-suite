@@ -148,6 +148,8 @@ class SettingsOut(BaseModel):
     changes: list[ChangeOut]
     #: Whether Oma asks YES before small changes by text (Off: she just does them).
     ask_yes: bool = False
+    #: Whether Oma texts the morning summary and her own nudges (On: she does).
+    morning_texts: bool = True
 
 
 class AskYesIn(BaseModel):
@@ -1365,6 +1367,7 @@ def create_household_display_router(
                 for at, by, what in await screen.changes(household, 20)
             ],  # fmt: skip
             ask_yes=await reminders.asks_yes(household) if reminders else False,
+            morning_texts=await reminders.morning_texts(household) if reminders else True,
         )
 
     def refused(error: ScreenError) -> HTTPException:
@@ -1397,6 +1400,18 @@ def create_household_display_router(
         if reminders is None:
             raise HTTPException(404, "Settings aren't on yet.", headers=_NO_STORE)
         await reminders.set_ask_yes(household, on=body.on)
+        return await settings_out(household, link_id)
+
+    @router.put(path + "/settings/morning-texts", response_model=SettingsOut)
+    async def save_morning_texts(
+        body: AskYesIn, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> SettingsOut:
+        response.headers.update(_NO_STORE)
+        household, _, link_id = await opened_screen(authorization)
+        settings_allowed(household)
+        if reminders is None:
+            raise HTTPException(404, "Settings aren't on yet.", headers=_NO_STORE)
+        await reminders.set_morning_texts(household, on=body.on)
         return await settings_out(household, link_id)
 
     @router.put(path + "/board/layout", response_model=BoardLayout)

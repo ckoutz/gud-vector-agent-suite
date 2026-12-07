@@ -548,6 +548,22 @@ class HouseholdReminders:
             row.ask_yes = on
             row.updated_at = self._clock()
 
+    async def morning_texts(self, business_id: UUID) -> bool:
+        """Whether Oma texts the morning summary and her nudges; On unless turned off."""
+
+        async with self._sessions() as session:
+            row = await session.get(HouseholdSettingsRecord, business_id)
+        return row is None or row.morning_texts
+
+    async def set_morning_texts(self, business_id: UUID, *, on: bool) -> None:
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdSettingsRecord, business_id, with_for_update=True)
+            if row is None:
+                row = HouseholdSettingsRecord(business_id=business_id, place="")
+                session.add(row)
+            row.morning_texts = on
+            row.updated_at = self._clock()
+
     async def zone(self, business_id: UUID) -> ZoneInfo:
         """The household's zone: its first member's, else Los Angeles."""
 

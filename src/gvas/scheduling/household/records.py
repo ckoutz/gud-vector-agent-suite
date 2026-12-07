@@ -15,6 +15,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     false,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -247,6 +248,10 @@ class HouseholdSettingsRecord(Base):
     #: Whether Oma asks YES before small changes (a shopping line, a to-do...).
     ask_yes: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
+    )
+    #: Whether Oma texts the morning summary and her own nudges (On unless turned off).
+    morning_texts: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
     )
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
