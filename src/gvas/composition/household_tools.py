@@ -328,6 +328,7 @@ class MomBotReadTools:
              **({"address": event.location, "maps": apple_maps(event.location)}
                 if event.location else {})}
             for event in view.events
+            if KEPT_OFF_SCREEN not in event.notes or event.member_id == SENDER.get()
         ]  # fmt: skip
         return {
             "events": rows,
