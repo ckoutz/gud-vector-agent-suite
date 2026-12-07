@@ -65,10 +65,14 @@ GUS_NUMBER, MOM_NUMBER = "+19255946915", "+18775411550"
 
 class FakeEvents:
     def __init__(self) -> None:
+        self.deleted: list[dict[str, Any]] = []
         self.added: list[dict[str, Any]] = []
 
     async def add(self, business_id: UUID, **event: Any) -> None:
         self.added.append({"business_id": business_id, **event})
+
+    async def delete(self, business_id: UUID, **event: Any) -> None:
+        self.deleted.append(event)
 
 
 def _household() -> Any:

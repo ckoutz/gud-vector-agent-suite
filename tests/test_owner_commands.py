@@ -494,6 +494,11 @@ class SmallNoteTool(NoteTool):
         return "Took the note back."
 
 
+def _undone(setup: Setup) -> list[JsonValue]:
+    assert isinstance(setup.tool, SmallNoteTool)
+    return setup.tool.undone
+
+
 @pytest.fixture
 async def small(session_factory: async_sessionmaker[AsyncSession]) -> Setup:
     built = Setup(session_factory)
@@ -513,7 +518,7 @@ async def test_a_small_change_is_done_at_once_and_says_how_to_undo(small: Setup)
     assert small.tool.applied == [(small.business_id, {"text": "milk"})]
     assert await small.text("YES") == NOTHING_PENDING_REPLY
     assert await small.text("Undo") == "Took the note back."
-    assert small.tool.undone == ["made-milk"]
+    assert _undone(small) == ["made-milk"]
     # Only the last one, and only once.
     assert await small.text("undo") == NOTHING_TO_UNDO_REPLY
 
@@ -524,7 +529,7 @@ async def test_undo_only_reaches_back_ten_minutes(small: Setup) -> None:
     small.clock.advance(timedelta(minutes=11))
 
     assert await small.text("undo that") == NOTHING_TO_UNDO_REPLY
-    assert small.tool.undone == []
+    assert _undone(small) == []
 
 
 @pytest.mark.asyncio
