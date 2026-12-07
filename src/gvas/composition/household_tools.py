@@ -1069,7 +1069,12 @@ class DoneChore(_Change):
         except ValueError:
             raise OwnerChangeRefusedError("I can't find that chore.") from None
         chore = next(
-            (c for c in await self._chores.board(household, zone) if c.id == chore_id), None
+            (
+                c
+                for c in await self._chores.board(household, zone, viewer=SENDER.get())
+                if c.id == chore_id
+            ),
+            None,
         )
         if chore is None:
             raise OwnerChangeRefusedError("I can't find that chore.")
