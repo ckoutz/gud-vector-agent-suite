@@ -107,11 +107,10 @@ async def test_photo_invite_and_mail_cards(
                                       summary="Dentist: cleaning Tue Jan 6, 9 AM"))  # fmt: skip
     [letter] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
     done = await pictures.process(business_id, [letter], "")
-    assert "text card" in done.reply and done.event_request is None
-    card = (await pictures.cards(business_id))[0]
-    assert (card.has_image, card.note) == (False, "Dentist: cleaning Tue Jan 6, 9 AM")
-    with pytest.raises(PictureError):
-        await pictures.image(business_id, letter, "large")
+    # Nothing is ever blacked out or held back: an unsure letter is still the picture.
+    assert done.event_request is None
+    assert (await pictures.cards(business_id))[0].has_image
+    assert not _dark(await pictures.image(business_id, letter, "large"))
     assert (await pictures.find(business_id, "the dentist letter")).id == letter
 
     # Not readable as a picture, not an image, or someone else's household: nothing.
@@ -267,7 +266,7 @@ def _dark(picture: bytes) -> bool:
 
 
 @pytest.mark.asyncio
-async def test_invites_keep_their_address_and_bars_come_off_on_request(
+async def test_nothing_is_ever_covered_and_uncover_still_works(
     postgres_session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
@@ -283,7 +282,7 @@ async def test_invites_keep_their_address_and_bars_come_off_on_request(
     reader.next.append(PictureReading("mail", "Water bill", cover=everything))
     [bill] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
     await pictures.process(business_id, [bill], "")
-    assert _dark(await pictures.image(business_id, bill, "large"))
+    assert not _dark(await pictures.image(business_id, bill, "large"))
     card = await pictures.uncover(business_id, bill)
     assert card.has_image and not _dark(await pictures.image(business_id, bill, "large"))
     assert not _dark(await pictures.image(business_id, bill, "small"))
