@@ -210,6 +210,13 @@ async def test_a_picture_pinned_then_called_a_sticker_becomes_one_and_undo_puts_
         await pictures.sticker_candidate(business_id)
     assert (await pictures.sticker_candidate(business_id, "Murphy park")).id == photo
 
+    # A picture that went straight up as a sticker is "that" one, not an older photo.
+    reader.next.append(PictureReading("photo", "Bear"))
+    [bear] = await pictures.intake(business_id, [(_cut_out_jpeg(shift=30), "image/jpeg")])
+    await pictures.process(business_id, [bear], "sticker")
+    with pytest.raises(PictureError, match="a sticker already"):
+        await pictures.sticker_candidate(business_id)
+
 
 @pytest.mark.parametrize(
     ("said", "passed_on"),

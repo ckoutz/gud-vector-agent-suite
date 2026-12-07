@@ -359,6 +359,9 @@ class HouseholdPictures:
                 up = await self._stick_up(business_id, original, row.media_type, cut,
                                           " ".join(reading.title.split())[:120])  # fmt: skip
                 stuck.append(up.reply)
+                if up.sticker_id is None:
+                    # Mine was full: the original stays (unused) for NEW_KEPT_FOR.
+                    continue
                 # The picture itself never becomes a card (Mine keeps the original).
                 async with self._sessions() as session, session.begin():
                     fresh_picture = await session.get(HouseholdPictureRecord, picture_id)
@@ -872,8 +875,7 @@ class HouseholdPictures:
                 .where(
                     HouseholdPictureRecord.business_id == business_id,
                     HouseholdPictureRecord.created_at >= self._clock() - STICKER_AFTER,
-                    HouseholdPictureRecord.state.in_(("board", "shelf")),
-                    HouseholdPictureRecord.purged_at.is_(None),
+                    HouseholdPictureRecord.state != "back",
                 )
                 .order_by(HouseholdPictureRecord.created_at.desc())
                 .limit(1)
@@ -885,6 +887,8 @@ class HouseholdPictures:
             )
         if row.deleted_by == "sticker":
             raise PictureError("That picture is a sticker already.")
+        if row.state not in ("board", "shelf") or row.purged_at is not None:
+            raise PictureError("I couldn't use that picture. Text it again with the word sticker.")
         return _card(row)
 
     async def make_sticker(
@@ -904,6 +908,9 @@ class HouseholdPictures:
             raise PictureError("I can't find that picture any more.")
         if row.deleted_by == "sticker":
             raise PictureError("That picture is a sticker already.")
+        async with self._sessions() as session:
+            if await self._backs(session, row):
+                raise PictureError("That card has a back, so it stays a card.")
         original = await self._store.get(business_id, picture_id, "original")
         try:
             cut = self._cleaner.cut_out(original, plain=True)
