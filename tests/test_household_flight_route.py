@@ -134,7 +134,10 @@ async def test_first_tap_shows_flightaware_arrival_and_no_data_is_remembered(
     routes = HouseholdFlightRoutes(factory, blocked, clock=lambda: start)
     for _ in range(3):
         view = await routes.view(business_id, hidden, at(34.9, -76.5))
-    assert blocked.calls == ["EJA999"] and view.note and "public" in view.note
+    assert blocked.calls == [
+        "EJA999",
+        "N999QS",
+    ]  # both forms, once and view.note and "public" in view.note
 
 
 def test_pick_prefers_todays_leg_over_one_that_landed() -> None:
@@ -279,3 +282,31 @@ async def test_a_landing_from_yesterday_is_looked_up_again_later(
     at[0] = start + timedelta(hours=3)
     await routes.view(business_id, flight, None)
     assert aero.calls[before:] == ["EJA629"]
+
+
+@pytest.mark.asyncio
+async def test_an_international_leg_is_found_under_the_tail(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from gvas.scheduling.household.flights import callsign, searched_for
+
+    assert callsign("629") == "EJA629" and callsign("629QS") == "N629QS"
+    assert searched_for("EJA629") == ("EJA629", "N629QS")
+    assert searched_for("N629QS") == ("N629QS", "EJA629")
+
+    class Tail(Aero):
+        async def flights(self, ident: str) -> list[dict[str, Any]]:
+            legs = await super().flights(ident)
+            return legs if ident == "N629QS" else []
+
+    factory = postgres_session_factory
+    start = datetime(2026, 12, 1, 18, tzinfo=UTC)
+    business_id, _ = await _household(factory, Clock(start))
+    await HouseholdFlights(factory, None).set(business_id, "629", date(2026, 12, 1), by="Screen")
+    flight = Flight("EJA629", date(2026, 12, 1), None)
+    aero = Tail()
+    view = await HouseholdFlightRoutes(factory, aero, clock=lambda: start).view(
+        business_id, flight, None
+    )
+    assert aero.calls[:2] == ["flights/EJA629", "flights/N629QS"]
+    assert view.origin and view.origin.code == "KTEB" and view.lookups_this_month == 4

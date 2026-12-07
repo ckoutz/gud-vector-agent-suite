@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.scheduling.household.flights import Flight, Position
+from gvas.scheduling.household.flights import Flight, Position, searched_for
 from gvas.scheduling.household.records import (
     HouseholdAirportRecord,
     HouseholdFlightAwareUsageRecord,
@@ -410,7 +410,13 @@ class HouseholdFlightRoutes:
         self, flight: Flight, now: datetime, stored: dict[str, Any] | None, why: str
     ) -> dict[str, Any] | None:
         assert self._lookup is not None
-        leg = pick(await self._lookup.flights(flight.callsign), now)
+        leg = None
+        # International legs are filed under the tail (N629QS), domestic as EJA629.
+        for n, ident in enumerate(searched_for(flight.callsign)):
+            if n and not await self._count(now):
+                break
+            if leg := pick(await self._lookup.flights(ident), now):
+                break
         if leg is None:
             return None
         ends: dict[str, Any] = {}

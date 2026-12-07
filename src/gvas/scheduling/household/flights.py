@@ -45,18 +45,22 @@ class FlightError(ValueError):
 
 #: A NetJets tail typed without its N (629QS).
 QS_TAIL = re.compile(r"^\d{1,4}QS$")
+#: A NetJets flight typed as its number alone (629).
+_DIGITS = re.compile(r"^\d{1,4}$")
 #: NetJets flies a plane as EJA629 or under its tail N629QS, interchangeably.
 _EJA = re.compile(r"^EJA0*(\d{1,4})$")
 _QS = re.compile(r"^N(\d{1,4})QS$")
 
 
 def callsign(text: str) -> str:
-    """EJA917 from 'eja 917' or 'EJA-917', N629QS from '629QS'; raises
+    """EJA917 from 'eja 917', 'EJA-917' or '917', N629QS from '629QS'; raises
     FlightError if it isn't one."""
 
     sign = re.sub(r"[\s-]", "", text).upper()
     if QS_TAIL.match(sign):
         sign = "N" + sign
+    elif _DIGITS.match(sign):
+        sign = "EJA" + sign
     if not CALLSIGN.match(sign):
         raise FlightError("That doesn't look like a flight number; try one like EJA917.")
     return sign
@@ -101,6 +105,12 @@ def _signs(sign: str) -> tuple[str, ...]:
     if m := _QS.match(sign):
         return (bare, f"EJA{m.group(1)}")
     return (bare,)
+
+
+def searched_for(sign: str) -> tuple[str, ...]:
+    """Every name a typed sign is looked for under, the typed one first."""
+
+    return tuple(dict.fromkeys((sign, *_signs(sign))))
 
 
 def _sign(row: list[Any]) -> str:
@@ -210,7 +220,7 @@ class HouseholdFlights:
                 self._afford(now)
                 signs = _signs(flight.callsign)
                 row = None
-                for n, ask in enumerate(dict.fromkeys((flight.callsign, *signs))):
+                for n, ask in enumerate(searched_for(flight.callsign)):
                     if n and not self._afford(now):  # each other name costs a lookup too
                         break
                     sky = await self._fetch(None, ask)
