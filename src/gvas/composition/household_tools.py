@@ -597,6 +597,11 @@ class AddChore(_Small, _Change):
             raise OwnerChangeRefusedError(str(error)) from error
         return f'Added the to-do "{arguments["what"]}".', str(made)
 
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        if await self._chores.remove(UUID(str(business.business_id)), UUID(str(made))):
+            return "Took that to-do back."
+        return "That to-do is gone already."
+
 
 def _length(seconds: int) -> str:
     hours, rest = divmod(seconds, 3600)
@@ -605,11 +610,6 @@ def _length(seconds: int) -> str:
     parts += [f"{minutes} minute{'s' * (minutes != 1)}"] * bool(minutes)
     parts += [f"{secs} second{'s' * (secs != 1)}"] * bool(secs)
     return " ".join(parts)
-
-    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
-        if await self._chores.remove(UUID(str(business.business_id)), UUID(str(made))):
-            return "Took that to-do back."
-        return "That to-do is gone already."
 
 
 class AddGroceries(_Small, _Change):
@@ -1205,27 +1205,6 @@ class AddEvent:
             arguments=plan.arguments,
         )
 
-
-def _span(start: object, end: object, zone: ZoneInfo) -> tuple[datetime | date, datetime | date]:
-    """(start, end) as zone-aware datetimes, or as dates for all day (end exclusive)."""
-
-    text = str(start or "").strip()
-    if len(text) == 10:
-        try:
-            first = date.fromisoformat(text)
-            last = date.fromisoformat(str(end)) if end else first
-        except ValueError as error:
-            raise OwnerChangeRefusedError("Say the day, like Dec 5.") from error
-        stop = last if last > first else last + timedelta(days=1)
-        if stop <= first or (stop - first).days > 60:
-            raise OwnerChangeRefusedError("That event's days don't add up.")
-        return first, stop
-    begins = _local(text, zone)
-    ends = _local(end, zone) if end else begins + timedelta(hours=1)
-    if not begins < ends <= begins + timedelta(days=14):
-        raise OwnerChangeRefusedError("The event has to end after it starts.")
-    return begins, ends
-
     async def instant(self, business: BusinessRecord) -> bool:
         return self._asks_yes is not None and not await self._asks_yes(
             UUID(str(business.business_id))
@@ -1249,6 +1228,27 @@ def _span(start: object, end: object, zone: ZoneInfo) -> tuple[datetime | date, 
         except Exception as error:
             raise OwnerChangeRefusedError(str(error) or "Google didn't take it back.") from error
         return "Took that event off the calendar."
+
+
+def _span(start: object, end: object, zone: ZoneInfo) -> tuple[datetime | date, datetime | date]:
+    """(start, end) as zone-aware datetimes, or as dates for all day (end exclusive)."""
+
+    text = str(start or "").strip()
+    if len(text) == 10:
+        try:
+            first = date.fromisoformat(text)
+            last = date.fromisoformat(str(end)) if end else first
+        except ValueError as error:
+            raise OwnerChangeRefusedError("Say the day, like Dec 5.") from error
+        stop = last if last > first else last + timedelta(days=1)
+        if stop <= first or (stop - first).days > 60:
+            raise OwnerChangeRefusedError("That event's days don't add up.")
+        return first, stop
+    begins = _local(text, zone)
+    ends = _local(end, zone) if end else begins + timedelta(hours=1)
+    if not begins < ends <= begins + timedelta(days=14):
+        raise OwnerChangeRefusedError("The event has to end after it starts.")
+    return begins, ends
 
 
 class _CardChange(_Change):
