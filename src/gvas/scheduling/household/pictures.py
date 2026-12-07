@@ -301,10 +301,9 @@ class HouseholdPictures:
                 and (SIDES.search(caption) or kind == "invite")
             ):
                 front = (first[0], first[2])
-            if front is not None and not (kind in ("mail", "doc") and reading.unsure):
+            if front is not None:
                 try:
-                    cover = reading.cover if kind in ("mail", "doc") else ()
-                    side = self._cleaner.clean(original, cover, _crop(kind, reading))
+                    side = self._cleaner.clean(original, (), _crop(kind, reading))
                 except PictureError:
                     failed += 1
                     await self._discard(picture_id)
@@ -337,17 +336,15 @@ class HouseholdPictures:
                 backs.append(front[1] or "the card")
                 continue
             cleaned: CleanedPicture | None = None
-            if not (kind in ("mail", "doc") and reading.unsure):
-                try:
-                    # Bars only on mail and documents: an invitation's place and time are the point.
-                    cover = reading.cover if kind in ("mail", "doc") else ()
-                    cleaned = self._cleaner.clean(original, cover, _crop(kind, reading))
-                except PictureError:
-                    failed += 1
-                    await self._discard(picture_id)
-                    continue
-                await self._store.put(business_id, picture_id, "small", cleaned.small, "image/jpeg")
-                await self._store.put(business_id, picture_id, "large", cleaned.large, "image/jpeg")
+            # Nothing is ever blacked out: Cameron's rule for every picture.
+            try:
+                cleaned = self._cleaner.clean(original, (), _crop(kind, reading))
+            except PictureError:
+                failed += 1
+                await self._discard(picture_id)
+                continue
+            await self._store.put(business_id, picture_id, "small", cleaned.small, "image/jpeg")
+            await self._store.put(business_id, picture_id, "large", cleaned.large, "image/jpeg")
             title = " ".join(reading.title.split())[:120]
             event = reading.event if kind == "invite" else None
             async with self._sessions() as session, session.begin():
@@ -579,7 +576,7 @@ class HouseholdPictures:
 
     async def recrop(self, business_id: UUID, picture_id: UUID) -> Card:
         """Reads a card's original again and crops it to the card or paper
-        itself (bars stay on mail and documents). The original is kept."""
+        itself, never with bars. The original is kept."""
 
         async with self._sessions() as session:
             row = await self._row(session, business_id, picture_id)
@@ -593,8 +590,7 @@ class HouseholdPictures:
         crop = _crop(row.kind, reading)
         if crop is None:
             raise PictureError("I couldn't find the card's edges, so it stays as it is.")
-        cover = reading.cover if row.kind in ("mail", "doc") else ()
-        cleaned = self._cleaner.clean(original, cover, crop)
+        cleaned = self._cleaner.clean(original, (), crop)
         await self._store.put(business_id, picture_id, "small", cleaned.small, "image/jpeg")
         await self._store.put(business_id, picture_id, "large", cleaned.large, "image/jpeg")
         async with self._sessions() as session, session.begin():

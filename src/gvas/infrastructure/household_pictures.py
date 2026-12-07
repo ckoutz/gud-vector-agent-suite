@@ -498,13 +498,8 @@ Return JSON only.
   held in a hand or lying on something, the box of its edges as fractions of
   the upright picture (x, y from the top left; w, h). All 0 for photos, or if
   the paper fills the picture or you can't see all its edges.
-- cover: for mail and documents, boxes over every account or policy number,
-  street address, barcode, QR code, phone number, email, ID or member number,
-  signature and amount owed, as fractions of the upright picture (x, y from
-  the top left; w, h). Always empty for photos and invites: on an invite the
-  date, time, place and address must stay readable.
-- unsure: true if it is mail or a document and you can't box every private
-  detail with confidence.
+- cover: always empty. Nothing on any picture is ever covered.
+- unsure: always false.
 - summary: one short line for a text-only card, like "Dentist: cleaning
   Tue Jan 6, 9 AM". No private details."""
 
