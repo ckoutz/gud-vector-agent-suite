@@ -31,7 +31,7 @@ from gvas.scheduling.household.chores import Chore, HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import DisplayEventError, HouseholdDisplayEvents
 from gvas.scheduling.household.flight_route import HouseholdFlightRoutes
-from gvas.scheduling.household.flights import FlightError, HouseholdFlights
+from gvas.scheduling.household.flights import FlightError, HouseholdFlights, searched_for
 from gvas.scheduling.household.groceries import Grocery, GroceryError, HouseholdGroceries
 from gvas.scheduling.household.pictures import Card, HouseholdPictures, PictureError
 from gvas.scheduling.household.routines import ChoreDay, HouseholdChoreRules
@@ -394,6 +394,8 @@ class LiveFlightOut(BaseModel):
     found: bool = False
     #: False when no flight tracker answered the last lookup.
     reachable: bool = True
+    #: The names the plane was looked for under when it wasn't found.
+    tried: list[str] = []
     airborne: bool = False
     altitude_ft: int | None = None
     speed_kt: int | None = None
@@ -824,7 +826,8 @@ def create_household_display_router(
         flight, where = await flights.live(household, await local_today(household))
         out = FlightOut(callsign=flight.callsign, day=flight.day) if flight else None
         if where is None:
-            return LiveFlightOut(flight=out, reachable=flights.reachable)
+            tried = list(searched_for(flight.callsign)) if flight else []
+            return LiveFlightOut(flight=out, reachable=flights.reachable, tried=tried)
         return LiveFlightOut(
             flight=out, found=True, reachable=flights.reachable,
             airborne=where.airborne, altitude_ft=where.altitude_ft,
