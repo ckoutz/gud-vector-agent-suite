@@ -1261,7 +1261,7 @@ def create_household_display_router(
         return Response(
             content,
             media_type="image/png",
-            headers={"Cache-Control": "private, max-age=86400", "X-Robots-Tag": "noindex"},
+            headers={"Cache-Control": "private, max-age=600", "X-Robots-Tag": "noindex"},
         )
 
     @router.delete(path + "/stickers/{sticker_id}", status_code=204)
