@@ -19,6 +19,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from gvas.domain.owner import CalendarConnectError
+from gvas.infrastructure.google_calendar import GoogleVisitWriter
 from gvas.infrastructure.household_google import HouseholdGoogleConnect
 from gvas.scheduling.household.approvals import (
     ApprovalError,
@@ -521,8 +522,22 @@ class MyStickerOut(BaseModel):
     height: int
 
 
+class YearlyOut(BaseModel):
+    """A birthday or anniversary Oma added: shown in its own look, every year."""
+
+    id: str
+    title: str
+    month: int
+    day: int
+    #: The year it began (born, married), when known.
+    since: int | None = None
+
+
 class DisplayOut(BaseModel):
     cards: list[CardOut] = []
+    #: Birthdays and anniversaries (not private ones); their Google events
+    #: are left out of ``events``.
+    yearly: list[YearlyOut] = []
     #: Stickers texted in, kept in the tray's Mine tab (newest first).
     my_stickers: list[MyStickerOut] = []
     time_zone: str
@@ -647,7 +662,20 @@ def create_household_display_router(
         def editable(member_id: UUID) -> bool:
             return display_events is not None and member_id in may_edit
 
+        yearly = await reminders.yearly(household, private=True) if reminders else []
+        # Their Google events (and each year's copy, "<id>_<date>") show as the yearly look instead.
+        yearly_ids = tuple(GoogleVisitWriter.google_event_id(str(y.event_id)) for y in yearly)
+        shown_yearly = (
+            {y.event_id for y in await reminders.yearly(household)} if reminders else set()
+        )
         return DisplayOut(
+            yearly=[
+                YearlyOut(
+                    id=str(y.event_id), title=y.title, month=y.month, day=y.day, since=y.since
+                )
+                for y in yearly
+                if y.event_id in shown_yearly
+            ],
             time_zone=view.time_zone,
             members=[
                 MemberOut(
@@ -677,6 +705,7 @@ def create_household_display_router(
                 )  # fmt: skip
                 for e in view.events
                 if KEPT_OFF_SCREEN not in (e.notes or "")
+                and not (yearly_ids and e.external_id.startswith(yearly_ids))
             ],
             rings=[RingOut(member_id=str(r.member_id), block=r.block) for r in view.rings],
             chores=[

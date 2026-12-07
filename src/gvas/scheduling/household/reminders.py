@@ -24,6 +24,7 @@ from gvas.scheduling.household.records import (
     HouseholdReminderSendRecord,
     HouseholdSettingsRecord,
     HouseholdTextConsentRecord,
+    HouseholdYearlyRecord,
 )
 
 #: No texts from 21:00 until 07:00 in the household's zone; they wait for 07:00.
@@ -32,6 +33,15 @@ ONCE, DAILY, WEEKLY, MONTHLY = "once", "daily", "weekly", "monthly"
 REPEATS = (ONCE, DAILY, WEEKLY, MONTHLY)
 TITLE_MAX = 120
 LOG_MAX = 240
+
+
+@dataclass(frozen=True)
+class YearlyDate:
+    event_id: UUID
+    title: str
+    month: int
+    day: int
+    since: int | None
 
 
 class ReminderError(ValueError):
@@ -667,6 +677,49 @@ class HouseholdReminders:
                 .values(**values)
             )
         return 1 if first and recipients else 0
+
+    async def keep_yearly(
+        self,
+        business_id: UUID,
+        *,
+        event_id: UUID,
+        title: str,
+        month: int,
+        day: int,
+        since: int | None,
+        private: bool,
+    ) -> None:
+        """Notes a yearly date Oma added, so the screen shows it in its own look."""
+
+        async with self._sessions() as session, session.begin():
+            await session.merge(
+                HouseholdYearlyRecord(
+                    event_id=event_id, business_id=business_id, title=title[:80],
+                    month=month, day=day, since=since, private=private,
+                    created_at=self._clock(),
+                )
+            )  # fmt: skip
+
+    async def drop_yearly(self, business_id: UUID, event_id: UUID) -> None:
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdYearlyRecord, event_id)
+            if row is not None and row.business_id == business_id:
+                await session.delete(row)
+
+    async def yearly(self, business_id: UUID, *, private: bool = False) -> list[YearlyDate]:
+        """The yearly dates for the screen (``private``: also the kept-off ones)."""
+
+        async with self._sessions() as session:
+            query = select(HouseholdYearlyRecord).where(
+                HouseholdYearlyRecord.business_id == business_id
+            )
+            if not private:
+                query = query.where(HouseholdYearlyRecord.private.is_(False))
+            rows = await session.scalars(query.order_by(HouseholdYearlyRecord.month,
+                                                        HouseholdYearlyRecord.day))  # fmt: skip
+            return [
+                YearlyDate(UUID(str(r.event_id)), r.title, r.month, r.day, r.since) for r in rows
+            ]
 
 
 def _like(text: str) -> str:

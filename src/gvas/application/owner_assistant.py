@@ -97,6 +97,7 @@ def still_waiting_note(summary: str) -> str:
 
 NOTHING_PENDING_REPLY = "Nothing is waiting for a YES, so nothing was changed."
 UNDO_NOTE = 'Text "undo" to take it back.'
+UNDO_ALL_NOTE = 'Text "undo" to take them all back.'
 NOTHING_TO_UNDO_REPLY = "There's nothing from the last 10 minutes to undo."
 UNDO_FOR = timedelta(minutes=10)
 OTHER_THREAD_CANCELLED = "A change waiting for a YES elsewhere was dropped."
@@ -601,14 +602,20 @@ class OwnerAssistant:
             system_prompt=self._system_prompt,
         )
         staged: list[tuple[OwnerChangeTool, OwnerChangePlan]] = []
-        done: list[str] = []
+        # Small changes made at once: several may come in one text, and one
+        # "undo" takes back the whole batch.
+        done: list[tuple[OwnerChangeTool, OwnerCommand]] = []
+        batch = uuid4().hex
         more_asked: list[str] = []
+
+        def said() -> str:
+            return "\n".join(str(command.outcome) for _, command in done)
 
         async def run_tool(name: str, args: Mapping[str, Any]) -> Any:
             change = self._changes.get(name)
             if change is None:
                 return await self._tools.run(business, name, args)
-            if staged or done:
+            if staged:
                 more_asked.append(name)
                 return {"error": "Only one change at a time. Propose just the first one."}
             try:
@@ -622,11 +629,16 @@ class OwnerAssistant:
             instant = getattr(change, "instant", None)
             if instant is not None and await instant(business):
                 try:
-                    outcome = await self._apply_now(business, change, plan, text, conversation_ref)
+                    command = await self._apply_now(
+                        business, change, plan, text, conversation_ref, batch
+                    )
                 except OwnerChangeRefusedError as refusal:
                     return {"error": str(refusal)}
-                done.append(outcome)
-                return {"done": outcome, "status": "done already, no YES needed"}
+                done.append((change, command))
+                return {"done": command.outcome, "status": "done already, no YES needed"}
+            if done:
+                more_asked.append(name)
+                return {"error": "That change needs a YES: ask for it in its own text."}
             staged.append((change, plan))
             return {
                 "proposed": plan.summary,
@@ -642,13 +654,20 @@ class OwnerAssistant:
                 extra={"business_id": str(business_id), "alert": "owner_assistant_setup"},
             )
             await self._alert(business_id, request.business_name, str(error))
-            return done[0] if done else SETUP_REPLY
+            return said() if done else SETUP_REPLY
         except OwnerAssistantError:
             logger.warning("owner assistant failed", exc_info=True)
             # A change already made is still said, so it isn't asked for twice.
-            return done[0] if done else UNAVAILABLE_REPLY
+            return said() if done else UNAVAILABLE_REPLY
         if done:
-            return f"{done[0]}\n\n{ONE_CHANGE_NOTE}" if more_asked else done[0]
+            if len(done) == 1:
+                change, command = done[0]
+                reply = await self._follow_up(
+                    business, change, command, f"{command.outcome} {UNDO_NOTE}"
+                )
+            else:
+                reply = f"{said()}\n{UNDO_ALL_NOTE}"
+            return f"{reply}\n\n{ONE_CHANGE_NOTE}" if more_asked else reply
         if staged:
             change, plan = staged[0]
             proposal = await self._propose(business, change, plan, text, conversation_ref)
@@ -751,9 +770,11 @@ class OwnerAssistant:
         plan: OwnerChangePlan,
         text: str,
         conversation_ref: str,
-    ) -> str:
+        batch: str,
+    ) -> OwnerCommand:
         """A small change made without a YES (the household's setting); it is
-        kept for UNDO_FOR so "undo" can take it back."""
+        kept for UNDO_FOR so "undo" can take it back, with the rest of ``batch``
+        (the other small changes from the same text)."""
 
         outcome, undo = await change.apply_now(business, plan.arguments)  # type: ignore[attr-defined]
         now = self._now()
@@ -762,7 +783,7 @@ class OwnerAssistant:
             business_id=business.business_id,
             conversation_ref=conversation_key(conversation_ref),
             tool=change.spec.name,
-            arguments={**plan.arguments, "undo": undo},
+            arguments={**plan.arguments, "undo": undo, "batch": batch},
             summary=plan.summary,
             requested_text=text[:OWNER_COMMAND_TEXT_MAX_CHARS],
             state=OwnerCommandState.DONE,
@@ -778,37 +799,47 @@ class OwnerAssistant:
             "owner command done without YES",
             extra={"business_id": str(command.business_id), "tool": command.tool},
         )
-        return await self._follow_up(business, change, command, f"{outcome} {UNDO_NOTE}")
+        return command
 
     async def _undo(self, business: BusinessRecord, conversation_ref: str, now: datetime) -> str:
-        """Takes back the last change made without a YES in this thread."""
+        """Takes back the last change made without a YES in this thread, with
+        the others made from the same text."""
 
         async with self._unit_of_work_factory() as unit_of_work:
-            recent = await unit_of_work.owner_commands.recent(business.business_id, 10)
+            recent = await unit_of_work.owner_commands.recent(business.business_id, 40)
         thread = conversation_key(conversation_ref)
-        last = next(
-            (
-                c
-                for c in recent
-                if c.state is OwnerCommandState.DONE
-                and "undo" in c.arguments
-                and c.conversation_ref == thread
-                and now < c.expires_at
-            ),
-            None,
-        )
-        change = self._changes.get(last.tool) if last else None
-        if last is None or change is None:
+        undoable = [
+            c
+            for c in recent
+            if c.state is OwnerCommandState.DONE
+            and "undo" in c.arguments
+            and c.conversation_ref == thread
+            and now < c.expires_at
+            and c.tool in self._changes
+        ]
+        if not undoable:
             return NOTHING_TO_UNDO_REPLY
-        async with self._unit_of_work_factory() as unit_of_work:
-            await unit_of_work.owner_commands.save(
-                last.with_updates(state=OwnerCommandState.CANCELLED, expires_at=now)
-            )
-            await unit_of_work.commit()
-        try:
-            return str(await change.undo(business, last.arguments["undo"]))  # type: ignore[attr-defined]
-        except OwnerChangeRefusedError as refusal:
-            return f"I couldn't undo that: {refusal}"
+        last = undoable[0]
+        batch = last.arguments.get("batch")
+        group = [c for c in undoable if batch and c.arguments.get("batch") == batch] or [last]
+        replies: list[str] = []
+        for command in group:  # newest first
+            async with self._unit_of_work_factory() as unit_of_work:
+                await unit_of_work.owner_commands.save(
+                    command.with_updates(state=OwnerCommandState.CANCELLED, expires_at=now)
+                )
+                await unit_of_work.commit()
+            change = self._changes[command.tool]
+            try:
+                replies.append(str(await change.undo(business, command.arguments["undo"])))  # type: ignore[attr-defined]
+            except OwnerChangeRefusedError as refusal:
+                replies.append(f"I couldn't undo that: {refusal}")
+        if len(replies) == 1:
+            return replies[0]
+        failed = [r for r in replies if r.startswith("I couldn't undo")]
+        if not failed:
+            return f"Took all {len(replies)} back."
+        return f"Took {len(replies) - len(failed)} of {len(replies)} back. " + " ".join(failed)
 
     async def _confirm(self, business: BusinessRecord, command: OwnerCommand) -> str:
         now = self._now()

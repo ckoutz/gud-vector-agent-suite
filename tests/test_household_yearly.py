@@ -1,17 +1,28 @@
 from datetime import date, datetime, time, timedelta
 from types import SimpleNamespace
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
+from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.composition.household_tools import SENDER, AddYearly
 from gvas.domain.owner_assistant import OwnerChangeRefusedError
+from gvas.interfaces.http.household import create_household_display_router
+from gvas.scheduling.core.sync import ExternalEvent
+from gvas.scheduling.core.sync_job import run_sync_round
+from gvas.scheduling.household.calendar import HouseholdCalendar
+from gvas.scheduling.household.chores import HouseholdChores
+from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import KEPT_OFF_SCREEN
 from gvas.scheduling.household.reminders import HouseholdReminders
 from scheduling_fixtures import Clock
+from scheduling_fixtures import Clock as CalendarClock
+from test_household_calendar import FakeEvents as SyncEvents
+from test_household_calendar import Unused, household
 from test_household_reminders import _household
 from test_mom_bot import FakeEvents
 
@@ -83,3 +94,80 @@ async def test_a_surprise_goes_on_the_texters_own_calendar_off_the_screen(
     assert KEPT_OFF_SCREEN in added["description"]
     assert await reminders.reminders(business_id) == []
     assert len(await reminders.reminders(business_id, viewer=ids["Cam"])) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_count_said_sets_the_year_and_the_date_is_kept_for_the_screen(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    business_id, _ = await _household(factory, Clock(datetime(2026, 12, 1, 8, tzinfo=LA)))
+    reminders = HouseholdReminders(factory)
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    tool = AddYearly(reminders, FakeEvents())
+    plan = await tool.prepare(
+        business, {"what": "Kathy's birthday", "month": 8, "day": 16, "turns": 61}
+    )
+    first = date.fromisoformat(str(plan.arguments["first"]))
+    assert plan.arguments["since"] == first.year - 61
+    _, made = await tool.apply_now(business, plan.arguments)
+    [kept] = await reminders.yearly(business_id)
+    assert (kept.title, kept.month, kept.day, kept.since) == (
+        "Kathy's birthday",
+        8,
+        16,
+        first.year - 61,
+    )
+    await tool.undo(business, made)
+    assert await reminders.yearly(business_id) == []
+
+
+@pytest.mark.asyncio
+async def test_the_screen_shows_yearly_dates_in_their_own_look_not_as_events(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, CalendarClock()
+    business_id, _ = await household(factory, clock)
+    reminders = HouseholdReminders(factory, clock=clock)
+    shown, surprise = uuid4(), uuid4()
+    base = "gv" + shown.hex
+    google = SyncEvents()
+    google.by_calendar = {
+        "family": [
+            ExternalEvent(f"{base}_20261028", "Kathy's birthday", True,
+                          starts_on=date(2026, 10, 28), ends_on=date(2026, 10, 29)),
+            ExternalEvent("dentist", "Dentist", True,
+                          starts_on=date(2026, 10, 27), ends_on=date(2026, 10, 28)),
+        ],
+    }  # fmt: skip
+    await run_sync_round(factory, Unused(), Unused(), clock=clock, events=google)  # type: ignore[arg-type]
+    await reminders.keep_yearly(
+        business_id, event_id=shown, title="Kathy's birthday", month=10, day=28,
+        since=1965, private=False,
+    )  # fmt: skip
+    await reminders.keep_yearly(
+        business_id, event_id=surprise, title="Emily's birthday", month=10, day=30,
+        since=None, private=True,
+    )  # fmt: skip
+    links = HouseholdDisplayLinks(factory, clock=clock)
+    issued = await links.issue(business_id, "Kitchen iPad")
+    app = FastAPI()
+    app.include_router(
+        create_household_display_router(
+            links, HouseholdCalendar(factory, clock=clock), HouseholdChores(factory, clock=clock),
+            reminders=reminders,
+        )
+    )  # fmt: skip
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as api:
+        body = (
+            await api.get(
+                "/v1/household/display", params={"start": "2026-10-25", "end": "2026-11-01"},
+                headers={"Authorization": f"Bearer {issued.token}"},
+            )
+        ).json()  # fmt: skip
+    assert body["yearly"] == [
+        {"id": str(shown), "title": "Kathy's birthday", "month": 10, "day": 28, "since": 1965}
+    ]
+    assert [e["title"] for e in body["events"]] == ["Dentist"]
