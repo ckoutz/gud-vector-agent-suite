@@ -277,7 +277,7 @@ class MomBotReadTools:
             return [
                 {"what": entry.text, "about": entry.member, "when": _say(entry.logged_at, zone)}
                 for entry in await self._reminders.logs(
-                    household, search=str(args.get("search") or "")
+                    household, search=str(args.get("search") or ""), viewer=SENDER.get()
                 )
             ]
         return {"error": f"unknown tool {name!r}"}

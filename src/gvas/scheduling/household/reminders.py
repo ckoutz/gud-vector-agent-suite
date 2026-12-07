@@ -402,10 +402,27 @@ class HouseholdReminders:
             )  # fmt: skip
         return log_id
 
-    async def logs(self, business_id: UUID, *, search: str = "", limit: int = 10) -> list[LogEntry]:
+    async def logs(
+        self, business_id: UUID, *, search: str = "", limit: int = 10, viewer: UUID | None = None
+    ) -> list[LogEntry]:
+        """Recent logs; one made against a private reminder only for its owner."""
+
         async with self._sessions() as session:
             names = await self._names(session, business_id)
-            query = select(HouseholdLogRecord).where(HouseholdLogRecord.business_id == business_id)
+            query = (
+                select(HouseholdLogRecord)
+                .outerjoin(
+                    HouseholdReminderRecord,
+                    HouseholdReminderRecord.id == HouseholdLogRecord.reminder_id,
+                )
+                .where(
+                    HouseholdLogRecord.business_id == business_id,
+                    or_(
+                        HouseholdReminderRecord.private_to.is_(None),
+                        HouseholdReminderRecord.private_to == viewer,
+                    ),
+                )
+            )
             if search.strip():
                 query = query.where(HouseholdLogRecord.text.ilike(f"%{_like(search.strip())}%"))
             rows = await session.scalars(
