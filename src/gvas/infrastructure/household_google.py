@@ -298,11 +298,13 @@ class HouseholdEventWriter:
         # 409: this id is already there, from an earlier try of the same add.
         if response.status_code >= 400 and response.status_code != 409:
             raise HouseholdEventsUnavailableError(_TRY_LATER)
-        try:
-            await self._copy_now(business_id, calendar_id, str(body["id"]), title, start, end,
-                                 location, description)  # fmt: skip
-        except Exception:
-            logger.warning("couldn't put the new event on the screen yet", exc_info=True)
+        # A yearly series comes in from Google as single dates, each its own to edit.
+        if not recurrence:
+            try:
+                await self._copy_now(business_id, calendar_id, str(body["id"]), title, start, end,
+                                     location, description)  # fmt: skip
+            except Exception:
+                logger.warning("couldn't put the new event on the screen yet", exc_info=True)
         await self._copy_soon(business_id, calendar_id)
 
     async def _copy_now(
