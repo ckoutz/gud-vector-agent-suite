@@ -210,7 +210,9 @@ class HouseholdFlights:
                 self._afford(now)
                 signs = _signs(flight.callsign)
                 row = None
-                for ask in dict.fromkeys((flight.callsign, *signs)):
+                for n, ask in enumerate(dict.fromkeys((flight.callsign, *signs))):
+                    if n and not self._afford(now):  # each other name costs a lookup too
+                        break
                     sky = await self._fetch(None, ask)
                     row = next((r for r in sky if _bare(_sign(r)) in signs), None)
                     if row:
