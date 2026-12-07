@@ -25,8 +25,8 @@ from gvas.application.owner_assistant import (
     NOTHING_PENDING_REPLY,
     NOTHING_TO_UNDO_REPLY,
     ONE_CHANGE_NOTE,
+    OTHER_THREAD_CANCELLED,
     UNDO_NOTE,
-    cancelled_note,
     still_waiting_note,
 )
 from gvas.composition import Application, build_application
@@ -312,7 +312,7 @@ async def test_yes_from_another_thread_cancels_instead_of_applying(setup: Setup)
     await assistant.answer(setup.business_id, "note gate", conversation_ref="sms:a")
 
     assert await assistant.answer(setup.business_id, "YES", conversation_ref="sms:b") == (
-        cancelled_note('I will add the note "gate".')
+        OTHER_THREAD_CANCELLED
     )
     assert setup.tool.applied == []
     assert await setup.commands() == [(OwnerCommandState.CANCELLED, None)]

@@ -99,6 +99,7 @@ NOTHING_PENDING_REPLY = "Nothing is waiting for a YES, so nothing was changed."
 UNDO_NOTE = 'Text "undo" to take it back.'
 NOTHING_TO_UNDO_REPLY = "There's nothing from the last 10 minutes to undo."
 UNDO_FOR = timedelta(minutes=10)
+OTHER_THREAD_CANCELLED = "A change waiting for a YES elsewhere was dropped."
 _UNDO = re.compile(r"^\s*undo(?:\s+(?:that|it|this))?\s*[.!]*\s*$", re.IGNORECASE)
 NO_CHANGE_SET_UP_NOTE = (
     "(Nothing is set up for a YES, so a YES now changes nothing. "
@@ -565,7 +566,10 @@ class OwnerAssistant:
                     return ALREADY_ANSWERED_REPLY
                 cancelled = f"{ALREADY_ANSWERED_REPLY}\n\n"
             else:
-                cancelled = cancelled_note(pending.summary)
+                # Another thread (the shared screen, say) never hears what it was.
+                cancelled = (
+                    cancelled_note(pending.summary) if same_thread else OTHER_THREAD_CANCELLED
+                )
                 # A YES from another thread is not the one this change asked for.
                 if is_yes(text) or is_no(text):
                     return cancelled
