@@ -134,7 +134,7 @@ async def test_the_screen_shows_yearly_dates_in_their_own_look_not_as_events(
     google = SyncEvents()
     google.by_calendar = {
         "family": [
-            ExternalEvent(f"{base}_20261028", "Kathy's birthday", True,
+            ExternalEvent(f"{base}_20261028", "Kathy's bday", True,
                           starts_on=date(2026, 10, 28), ends_on=date(2026, 10, 29)),
             ExternalEvent("dentist", "Dentist", True,
                           starts_on=date(2026, 10, 27), ends_on=date(2026, 10, 28)),
@@ -148,6 +148,11 @@ async def test_the_screen_shows_yearly_dates_in_their_own_look_not_as_events(
     await reminders.keep_yearly(
         business_id, event_id=surprise, title="Emily's birthday", month=10, day=30,
         since=None, private=True,
+    )  # fmt: skip
+    # Deleted on Google: not shown.
+    await reminders.keep_yearly(
+        business_id, event_id=uuid4(), title="Gone", month=10, day=29, since=None,
+        private=False,
     )  # fmt: skip
     links = HouseholdDisplayLinks(factory, clock=clock)
     issued = await links.issue(business_id, "Kitchen iPad")
@@ -168,6 +173,6 @@ async def test_the_screen_shows_yearly_dates_in_their_own_look_not_as_events(
             )
         ).json()  # fmt: skip
     assert body["yearly"] == [
-        {"id": str(shown), "title": "Kathy's birthday", "month": 10, "day": 28, "since": 1965}
+        {"id": str(shown), "title": "Kathy's bday", "month": 10, "day": 28, "since": 1965}
     ]
     assert [e["title"] for e in body["events"]] == ["Dentist"]

@@ -668,13 +668,23 @@ def create_household_display_router(
         shown_yearly = (
             {y.event_id for y in await reminders.yearly(household)} if reminders else set()
         )
+        # Only those still on Google in this range, under Google's title (edited
+        # or deleted there, the screen follows).
+        on_google: dict[str, str] = {}
+        for e in view.events:
+            if yearly_ids and e.external_id.startswith(yearly_ids):
+                on_google.setdefault(e.external_id.split("_", 1)[0], e.title)
         return DisplayOut(
             yearly=[
                 YearlyOut(
-                    id=str(y.event_id), title=y.title, month=y.month, day=y.day, since=y.since
-                )
-                for y in yearly
-                if y.event_id in shown_yearly
+                    id=str(y.event_id),
+                    title=on_google[google_id],
+                    month=y.month,
+                    day=y.day,
+                    since=y.since,
+                )  # fmt: skip
+                for y, google_id in zip(yearly, yearly_ids, strict=True)
+                if y.event_id in shown_yearly and google_id in on_google
             ],
             time_zone=view.time_zone,
             members=[
