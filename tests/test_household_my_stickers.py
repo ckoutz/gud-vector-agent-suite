@@ -81,6 +81,13 @@ def test_a_tall_cut_out_touching_its_edges_still_lifts() -> None:
     child = Image.open(io.BytesIO(lifted.png))
     assert _alpha(child, (2, 2)) == 0 and _alpha(child, (child.width // 2, 2)) == 255
 
+    # A coloured subject filling most of the edge isn't taken for the background.
+    wide = Image.new("RGB", (120, 300), (0, 0, 0))
+    ImageDraw.Draw(wide).rectangle((0, 20, 119, 299), fill=(40, 110, 200))
+    out = io.BytesIO()
+    wide.save(out, format="JPEG", quality=90)
+    assert PillowPictureCleaner().cut_out(out.getvalue(), plain=True) is None
+
 
 @pytest.mark.asyncio
 async def test_a_texted_sticker_goes_up_and_into_mine_once(
