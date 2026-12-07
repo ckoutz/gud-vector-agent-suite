@@ -514,8 +514,17 @@ class DinnerSetupIO(BaseModel):
     staples: list[str] = []
 
 
+class MyStickerOut(BaseModel):
+    id: UUID
+    title: str
+    width: int
+    height: int
+
+
 class DisplayOut(BaseModel):
     cards: list[CardOut] = []
+    #: Stickers texted in, kept in the tray's Mine tab (newest first).
+    my_stickers: list[MyStickerOut] = []
     time_zone: str
     members: list[MemberOut]
     events: list[EventOut]
@@ -677,6 +686,12 @@ def create_household_display_router(
             if routines
             else [],
             cards=[CardOut.of(c) for c in await pictures.cards(household)] if pictures else [],
+            my_stickers=[
+                MyStickerOut(id=s.id, title=s.title, width=s.width, height=s.height)
+                for s in await pictures.my_stickers(household)
+            ]
+            if pictures
+            else [],
             synced_at=view.synced_at,
             stale=view.stale,
             needs_reconnect=view.needs_reconnect,
@@ -1233,6 +1248,32 @@ def create_household_display_router(
             media_type="image/jpeg",
             headers={"Cache-Control": "private, max-age=600", "X-Robots-Tag": "noindex"},
         )
+
+    @router.get(path + "/stickers/{sticker_id}")
+    async def my_sticker(
+        sticker_id: UUID, authorization: Annotated[str, Header()] = ""
+    ) -> Response:
+        household, _ = await opened(authorization)
+        try:
+            content = await _pictures().sticker_image(household, sticker_id)
+        except PictureError as error:
+            raise HTTPException(404, str(error), headers=_NO_STORE) from error
+        return Response(
+            content,
+            media_type="image/png",
+            headers={"Cache-Control": "private, max-age=600", "X-Robots-Tag": "noindex"},
+        )
+
+    @router.delete(path + "/stickers/{sticker_id}", status_code=204)
+    async def remove_my_sticker(
+        sticker_id: UUID, authorization: Annotated[str, Header()] = ""
+    ) -> Response:
+        household, _ = await opened(authorization)
+        try:
+            await _pictures().remove_sticker(household, sticker_id)
+        except PictureError as error:
+            raise HTTPException(404, str(error), headers=_NO_STORE) from error
+        return Response(status_code=204, headers=_NO_STORE)
 
     @router.post(path + "/pictures/{picture_id}/{action}", response_model=CardOut)
     async def card_action(
