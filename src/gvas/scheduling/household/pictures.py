@@ -35,7 +35,7 @@ IMAGE_NAMES = ("original", "small", "large")
 MINE_MAX = 40
 MINE_KIND = "mine:"
 # "sticker" in the text: a cut-out whose see-through part the phone sent as a plain colour.
-#: Bits two digests may differ by and still be the same sticker.
+#: Bits per 64 two digests may differ by (on average) and still be the same sticker.
 SAME_LOOK = 6
 STICKER_WORD = re.compile(r"\bstickers?\b", re.IGNORECASE)
 PICTURE_PREFIX = "[picture:"
@@ -181,8 +181,8 @@ def _same_look(a: str, b: str) -> bool:
     try:
         if len(a) != 42 or len(b) != 42:
             return a == b
-        if any((int(a[i : i + 16], 16) ^ int(b[i : i + 16], 16)).bit_count() > SAME_LOOK
-               for i in (0, 16)):  # fmt: skip
+        drift = sum((int(a[i : i + 16], 16) ^ int(b[i : i + 16], 16)).bit_count() for i in (0, 16))
+        if drift > 2 * SAME_LOOK:
             return False
         colour = [abs(int(a[i : i + 2], 16) - int(b[i : i + 2], 16)) for i in (32, 34, 36)]
         shape_a, shape_b = int(a[38:], 16), int(b[38:], 16)
