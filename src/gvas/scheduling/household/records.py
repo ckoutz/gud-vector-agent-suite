@@ -92,6 +92,10 @@ class HouseholdReminderRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: The one person it is kept to ("just for me"); None when shared.
+    private_to: Mapped[UUID | None] = mapped_column(
+        ForeignKey("scheduling_resources.id", ondelete="CASCADE")
+    )
 
 
 class HouseholdReminderSendRecord(Base):
@@ -172,6 +176,10 @@ class HouseholdChoreRecord(Base):
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     #: The day it is due (an invitation's RSVP date); None for an undated to-do.
     due_on: Mapped[date | None] = mapped_column(Date)
+    #: The one person it is kept to ("just for me"); None when shared.
+    private_to: Mapped[UUID | None] = mapped_column(
+        ForeignKey("scheduling_resources.id", ondelete="CASCADE")
+    )
 
 
 class HouseholdChoreRuleRecord(Base):

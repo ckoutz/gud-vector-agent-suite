@@ -11,7 +11,7 @@ from typing import Protocol
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, delete, select, update
+from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -95,6 +95,8 @@ class Reminder:
     repeat: str
     every: int
     last_done_at: datetime | None
+    #: The one person it is kept to; None when shared.
+    private_to: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +111,16 @@ class LogEntry:
 class Recipient:
     member: str
     phone: str
+    member_id: UUID | None = None
+
+
+#: The only people Oma may text, whatever consents are on file: Emily's
+#: texting stays Off until Cameron turns it on here himself.
+TEXTS_ONLY = frozenset({"cam"})
+
+
+def may_text(name: str) -> bool:
+    return fold_name(name) in TEXTS_ONLY
 
 
 class ReminderTexter(Protocol):
@@ -247,6 +259,7 @@ class HouseholdReminders:
         every: int = 1,
         member_id: UUID | None = None,
         zone: ZoneInfo,
+        private_to: UUID | None = None,
     ) -> UUID:
         title = " ".join(title.split())
         if not title:
@@ -276,11 +289,14 @@ class HouseholdReminders:
                     due_at=due_at.astimezone(UTC),
                     active=True,
                     created_at=now,
+                    private_to=private_to,
                 )
             )
         return reminder_id
 
-    async def reminders(self, business_id: UUID) -> list[Reminder]:
+    async def reminders(self, business_id: UUID, *, viewer: UUID | None = None) -> list[Reminder]:
+        """Active reminders: the shared ones and the ``viewer``'s private ones."""
+
         async with self._sessions() as session:
             names = await self._names(session, business_id)
             rows = await session.scalars(
@@ -288,13 +304,17 @@ class HouseholdReminders:
                 .where(
                     HouseholdReminderRecord.business_id == business_id,
                     HouseholdReminderRecord.active.is_(True),
+                    or_(
+                        HouseholdReminderRecord.private_to.is_(None),
+                        HouseholdReminderRecord.private_to == viewer,
+                    ),
                 )
                 .order_by(HouseholdReminderRecord.due_at)
             )
             return [
                 Reminder(
                     row.id, row.title, names.get(row.member_id) if row.member_id else None,
-                    row.due_at, row.repeat, row.every, row.last_done_at,
+                    row.due_at, row.repeat, row.every, row.last_done_at, row.private_to,
                 )
                 for row in rows
             ]  # fmt: skip
@@ -382,10 +402,27 @@ class HouseholdReminders:
             )  # fmt: skip
         return log_id
 
-    async def logs(self, business_id: UUID, *, search: str = "", limit: int = 10) -> list[LogEntry]:
+    async def logs(
+        self, business_id: UUID, *, search: str = "", limit: int = 10, viewer: UUID | None = None
+    ) -> list[LogEntry]:
+        """Recent logs; one made against a private reminder only for its owner."""
+
         async with self._sessions() as session:
             names = await self._names(session, business_id)
-            query = select(HouseholdLogRecord).where(HouseholdLogRecord.business_id == business_id)
+            query = (
+                select(HouseholdLogRecord)
+                .outerjoin(
+                    HouseholdReminderRecord,
+                    HouseholdReminderRecord.id == HouseholdLogRecord.reminder_id,
+                )
+                .where(
+                    HouseholdLogRecord.business_id == business_id,
+                    or_(
+                        HouseholdReminderRecord.private_to.is_(None),
+                        HouseholdReminderRecord.private_to == viewer,
+                    ),
+                )
+            )
             if search.strip():
                 query = query.where(HouseholdLogRecord.text.ilike(f"%{_like(search.strip())}%"))
             rows = await session.scalars(
@@ -490,7 +527,9 @@ class HouseholdReminders:
                 )
             )
             return [
-                Recipient(names[row.member_id], row.phone) for row in rows if row.member_id in names
+                Recipient(names[row.member_id], row.phone, row.member_id)
+                for row in rows
+                if row.member_id in names and may_text(names[row.member_id])
             ]
 
     async def asks_yes(self, business_id: UUID) -> bool:
@@ -565,6 +604,8 @@ class HouseholdReminders:
             )
             first = claimed.first() is not None
         recipients = await self.recipients(reminder.business_id) if first else []
+        if reminder.private_to is not None:
+            recipients = [r for r in recipients if r.member_id == reminder.private_to]
         async with self._sessions() as session:
             names = await self._names(session, reminder.business_id)
         about = names.get(reminder.member_id) if reminder.member_id else None

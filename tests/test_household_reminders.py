@@ -178,7 +178,11 @@ class FlakyTexter(Texter):
 @pytest.mark.asyncio
 async def test_a_failed_send_is_retried_and_each_phone_has_its_own_key(
     postgres_session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import gvas.scheduling.household.reminders as module
+
+    monkeypatch.setattr(module, "TEXTS_ONLY", frozenset({"cam", "emily"}))
     factory = postgres_session_factory
     clock = Clock(datetime(2026, 12, 1, 8, tzinfo=LA))
     business_id, ids = await _household(factory, clock)

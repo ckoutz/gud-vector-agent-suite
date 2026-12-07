@@ -17,7 +17,12 @@ from gvas.scheduling.household.records import (
     HouseholdMemberRecord,
     HouseholdTextConsentRecord,
 )
-from gvas.scheduling.household.reminders import HouseholdReminders, ReminderTexter, in_quiet_hours
+from gvas.scheduling.household.reminders import (
+    HouseholdReminders,
+    ReminderTexter,
+    in_quiet_hours,
+    may_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +40,8 @@ class Chore:
     #: Added on the counter screen (so the screen may also delete it).
     added_here: bool = False
     due_on: date | None = None
+    #: The one person it is kept to; None when shared.
+    private_to: UUID | None = None
 
 
 class HouseholdChores:
@@ -55,6 +62,7 @@ class HouseholdChores:
         member_id: UUID,
         added_by: str | None = None,
         due_on: date | None = None,
+        private_to: UUID | None = None,
     ) -> UUID:
         text = " ".join(text.split())
         if not text or len(text) > 120:
@@ -75,13 +83,16 @@ class HouseholdChores:
                 HouseholdChoreRecord(
                     id=chore_id, business_id=business_id, member_id=member_id, text=text,
                     created_at=self._clock(), added_by=added_by[:80] if added_by else None,
-                    due_on=due_on,
+                    due_on=due_on, private_to=private_to,
                 )
             )  # fmt: skip
         return chore_id
 
-    async def board(self, business_id: UUID, zone: ZoneInfo) -> list[Chore]:
-        """Open chores, plus ones crossed off since local midnight."""
+    async def board(
+        self, business_id: UUID, zone: ZoneInfo, *, viewer: UUID | None = None
+    ) -> list[Chore]:
+        """Open chores, plus ones crossed off since local midnight: the shared
+        ones, and the ``viewer``'s own private ones (none for the screen)."""
 
         midnight = self._midnight(zone)
         async with self._sessions() as session:
@@ -93,6 +104,10 @@ class HouseholdChores:
                     or_(
                         HouseholdChoreRecord.done_at.is_(None),
                         HouseholdChoreRecord.done_at >= midnight,
+                    ),
+                    or_(
+                        HouseholdChoreRecord.private_to.is_(None),
+                        HouseholdChoreRecord.private_to == viewer,
                     ),
                 )
                 .order_by(HouseholdChoreRecord.created_at, HouseholdChoreRecord.id)
@@ -212,6 +227,12 @@ class HouseholdChores:
                     .limit(1)
                 )
             if phone:
+                names = await HouseholdReminders(self._sessions, clock=self._clock).names(
+                    business_id
+                )
+                if not may_text(names.get(member_id, "")):
+                    phone = None
+            if phone:
                 zone = await HouseholdReminders(self._sessions, clock=self._clock).zone(business_id)
                 if in_quiet_hours(now, zone) or (last is not None and now - last < NOTICE_EVERY):
                     continue
@@ -235,4 +256,7 @@ class HouseholdChores:
 
 
 def _chore(row: HouseholdChoreRecord) -> Chore:
-    return Chore(row.id, row.member_id, row.text, row.done_at, row.added_by is not None, row.due_on)
+    return Chore(
+        row.id, row.member_id, row.text, row.done_at, row.added_by is not None, row.due_on,
+        row.private_to,
+    )  # fmt: skip

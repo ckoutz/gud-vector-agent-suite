@@ -5,13 +5,14 @@ calendar copy to read. Any channel that feeds owner messages can use it."""
 
 import re
 from collections.abc import Awaitable, Callable, Mapping
+from contextvars import ContextVar
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Protocol
 from urllib.parse import quote_plus
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.domain.identifiers import BusinessId, JsonValue
@@ -44,6 +45,7 @@ from gvas.scheduling.household.reminders import (
     REPEATS,
     HouseholdReminders,
     ReminderError,
+    may_text,
     quiet_send_time,
     repeat_words,
 )
@@ -242,7 +244,7 @@ class MomBotReadTools:
                 {"id": str(item.id), "what": item.title, "about": item.member,
                  "next": _say(item.due_at, zone), "repeats": repeat_words(item.repeat, item.every),
                  "last_done": _say(item.last_done_at, zone) if item.last_done_at else None}
-                for item in await self._reminders.reminders(household)
+                for item in await self._reminders.reminders(household, viewer=SENDER.get())
             ]  # fmt: skip
         if name == "chores":
             names = await self._reminders.names(household)
@@ -250,7 +252,7 @@ class MomBotReadTools:
                 {"id": str(c.id), "what": c.text, "done": c.done_at is not None,
                  "for": names.get(c.member_id) if c.member_id else None,
                  "due": c.due_on.strftime("%a %b %-d") if c.due_on else None}
-                for c in await self._chores.board(household, zone)
+                for c in await self._chores.board(household, zone, viewer=SENDER.get())
             ]  # fmt: skip
         if name == "groceries":
             return [
@@ -276,7 +278,7 @@ class MomBotReadTools:
             return [
                 {"what": entry.text, "about": entry.member, "when": _say(entry.logged_at, zone)}
                 for entry in await self._reminders.logs(
-                    household, search=str(args.get("search") or "")
+                    household, search=str(args.get("search") or ""), viewer=SENDER.get()
                 )
             ]
         return {"error": f"unknown tool {name!r}"}
@@ -343,6 +345,25 @@ class _Change:
         return household, await self._reminders.zone(household)
 
 
+#: Who sent the text being answered (a household member with a phone on file);
+#: None on the screen and the voice, which only ever see shared items.
+SENDER: ContextVar[UUID | None] = ContextVar("household_sender", default=None)
+
+_PRIVATE = {
+    "type": "boolean",
+    "description": "True only when the texter says it is just for them, private or a surprise.",
+}
+
+
+def _private_to(args: Mapping[str, Any]) -> UUID | None:
+    if not args.get("private"):
+        return None
+    sender = SENDER.get()
+    if sender is None:
+        raise OwnerChangeRefusedError("I can only keep something private for the person texting.")
+    return sender
+
+
 class _Small:
     """A small change (a shopping line, a to-do, a reminder...): made at once
     with "undo" offered, unless the household's setting asks YES first."""
@@ -371,7 +392,8 @@ class AddReminder(_Small, _Change):
         {"what": {"type": "string", "description": "What to remind about."},
          "when": _WHEN, "about": _WHO,
          "repeat": {"type": "string", "enum": list(REPEATS)},
-         "every": {"type": "integer", "description": "Repeat every N days/weeks/months; 1."}},
+         "every": {"type": "integer", "description": "Repeat every N days/weeks/months; 1."},
+         "private": _PRIVATE},
     )  # fmt: skip
 
     async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
@@ -387,10 +409,18 @@ class AddReminder(_Small, _Change):
             raise OwnerChangeRefusedError("Say what the reminder is for.")
         sends = quiet_send_time(when, zone)
         note = f" (quiet hours: sent {_say(sends, zone)})" if sends != when else ""
+        private = _private_to(args)
+        if private and not may_text((await self._reminders.names(household)).get(private, "")):
+            raise OwnerChangeRefusedError(
+                "I can't text you yet, so I can't keep a reminder just for you."
+            )
+        kept = ", just for you" if private else ""
         return OwnerChangePlan(
-            summary=f'Remind you "{what}" {_say(when, zone)}, {repeat_words(repeat, every)}{note}?',
+            summary=f'Remind you "{what}" {_say(when, zone)}, {repeat_words(repeat, every)}'
+                    f"{kept}{note}?",
             arguments={"what": what, "when": when.isoformat(), "repeat": repeat, "every": every,
-                       "member": str(member) if member else None},
+                       "member": str(member) if member else None,
+                       "private_to": str(private) if private else None},
         )  # fmt: skip
 
     async def apply_now(
@@ -404,10 +434,12 @@ class AddReminder(_Small, _Change):
                 due_at=datetime.fromisoformat(str(arguments["when"])),
                 repeat=str(arguments["repeat"]), every=int(str(arguments["every"])),
                 member_id=UUID(str(member)) if member else None, zone=zone,
+                private_to=UUID(str(private)) if (private := arguments.get("private_to")) else None,
             )  # fmt: skip
         except ReminderError as error:
             raise OwnerChangeRefusedError(str(error)) from error
-        return f'Done: I\'ll remind you "{arguments["what"]}".', str(made)
+        kept = " (just for you)" if arguments.get("private_to") else ""
+        return f'Done: I\'ll remind you "{arguments["what"]}"{kept}.', str(made)
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
         if await self._reminders.cancel(UUID(str(business.business_id)), UUID(str(made))):
@@ -547,7 +579,8 @@ class AddChore(_Small, _Change):
                    "description": "Whose sticky: a person, or Family for nobody in particular; "
                                   "never a pet."},
          "due": {"type": ["string", "null"],
-                 "description": "The day it is due (YYYY-MM-DD), or null for no date."}},
+                 "description": "The day it is due (YYYY-MM-DD), or null for no date."},
+         "private": _PRIVATE},
     )  # fmt: skip
 
     def __init__(self, reminders: HouseholdReminders, chores: HouseholdChores) -> None:
@@ -574,12 +607,15 @@ class AddChore(_Small, _Change):
         except ValueError:
             due = None
         by = f", due {due:%a %b} {due.day}" if due else ""
+        private = _private_to(args)
+        kept = ", just for you (not on the screen)" if private else ""
         return OwnerChangePlan(
-            summary=f'Add the to-do "{what}" for {args.get("about")}{by}?',
+            summary=f'Add the to-do "{what}" for {args.get("about")}{by}{kept}?',
             arguments={
                 "what": what,
                 "member": str(member),
                 "due": due.isoformat() if due else None,
+                "private_to": str(private) if private else None,
             },
         )
 
@@ -592,10 +628,12 @@ class AddChore(_Small, _Change):
             made = await self._chores.add(
                 household, str(arguments["what"]), member_id=UUID(str(arguments["member"])),
                 due_on=date.fromisoformat(str(due)) if due else None,
+                private_to=UUID(str(private)) if (private := arguments.get("private_to")) else None,
             )  # fmt: skip
         except ValueError as error:
             raise OwnerChangeRefusedError(str(error)) from error
-        return f'Added the to-do "{arguments["what"]}".', str(made)
+        kept = " (just for you, not on the screen)" if arguments.get("private_to") else ""
+        return f'Added the to-do "{arguments["what"]}"{kept}.', str(made)
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
         if await self._chores.remove(UUID(str(business.business_id)), UUID(str(made))):
@@ -1036,7 +1074,12 @@ class DoneChore(_Change):
         except ValueError:
             raise OwnerChangeRefusedError("I can't find that chore.") from None
         chore = next(
-            (c for c in await self._chores.board(household, zone) if c.id == chore_id), None
+            (
+                c
+                for c in await self._chores.board(household, zone, viewer=SENDER.get())
+                if c.id == chore_id
+            ),
+            None,
         )
         if chore is None:
             raise OwnerChangeRefusedError("I can't find that chore.")
@@ -1666,13 +1709,30 @@ class HouseholdAwareAnswering:
             approved := await self._approval(UUID(str(business_id)), text, conversation_ref)
         ):
             return approved
+        sender = await self._sender(UUID(str(business_id)), conversation_ref)
         if not history and conversation_ref:
-            history = await self._thread(UUID(str(business_id)), said, conversation_ref)
-        return plain_text(
-            await self._mom_bot.answer(
-                business_id, text, history, conversation_ref=conversation_ref
+            history = await self._thread(UUID(str(business_id)), said, conversation_ref, sender)
+        token = SENDER.set(sender)
+        try:
+            return plain_text(
+                await self._mom_bot.answer(
+                    business_id, text, history, conversation_ref=conversation_ref
+                )
             )
-        )
+        finally:
+            SENDER.reset(token)
+
+    async def _sender(self, business_id: UUID, conversation_ref: str) -> UUID | None:
+        """The member whose phone sent this text; None when not known."""
+
+        if self._approvals is None or not conversation_ref:
+            return None
+        async with self._sessions() as session:
+            conversation = await _conversation(session, business_id, conversation_ref)
+        phone = conversation.external_conversation_id.rpartition(":")[2] if conversation else ""
+        if not phone.startswith("+"):
+            return None
+        return await self._approvals.member_by_phone(business_id, phone)
 
     async def _picture(self, business_id: BusinessId, text: str, conversation_ref: str) -> str:
         """Pins the pictures the text brought; an invitation's event goes to
@@ -1741,7 +1801,7 @@ class HouseholdAwareAnswering:
         return f"Oma needs your OK for a test. {tap} It expires in 5 minutes."
 
     async def _thread(
-        self, business_id: UUID, text: str, conversation_ref: str
+        self, business_id: UUID, text: str, conversation_ref: str, sender: UUID | None = None
     ) -> tuple[tuple[str, str], ...]:
         """The thread's last few texts and replies from the past couple of hours,
         oldest first, without the message being answered."""
@@ -1797,6 +1857,10 @@ class HouseholdAwareAnswering:
                 .where(
                     HouseholdReminderRecord.business_id == business_id,
                     HouseholdReminderSendRecord.claimed_at >= since,
+                    or_(
+                        HouseholdReminderRecord.private_to.is_(None),
+                        HouseholdReminderRecord.private_to == sender,
+                    ),
                 )
                 .order_by(HouseholdReminderSendRecord.claimed_at.desc())
                 .limit(THREAD_TEXTS)
