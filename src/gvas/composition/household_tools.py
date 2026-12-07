@@ -45,6 +45,7 @@ from gvas.scheduling.household.reminders import (
     REPEATS,
     HouseholdReminders,
     ReminderError,
+    may_text,
     quiet_send_time,
     repeat_words,
 )
@@ -409,6 +410,10 @@ class AddReminder(_Small, _Change):
         sends = quiet_send_time(when, zone)
         note = f" (quiet hours: sent {_say(sends, zone)})" if sends != when else ""
         private = _private_to(args)
+        if private and not may_text((await self._reminders.names(household)).get(private, "")):
+            raise OwnerChangeRefusedError(
+                "I can't text you yet, so I can't keep a reminder just for you."
+            )
         kept = ", just for you" if private else ""
         return OwnerChangePlan(
             summary=f'Remind you "{what}" {_say(when, zone)}, {repeat_words(repeat, every)}'
