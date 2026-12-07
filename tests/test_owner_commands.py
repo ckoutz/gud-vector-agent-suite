@@ -554,6 +554,22 @@ async def test_several_small_changes_in_one_text_are_done_and_undone_together(
 
 
 @pytest.mark.asyncio
+async def test_a_refusal_beside_small_changes_done_is_said_and_one_follow_up_is_offered(
+    small: Setup,
+) -> None:
+    reply = await small.text("notes milk bad")
+    assert reply == (
+        f'Done: added the note "milk". {UNDO_NOTE}\n\nNot done: that note isn\'t allowed'
+    )
+
+    reply = await small.text("notes eggs chain")
+    assert reply == (
+        'Done: added the note "eggs".\nDone: added the note "chain".\n'
+        f'{UNDO_ALL_NOTE}\n\nI will add the note "next".\n\n{CONFIRM_PROMPT}'
+    )
+
+
+@pytest.mark.asyncio
 async def test_a_change_that_needs_yes_waits_for_its_own_text_after_small_ones(
     small: Setup,
 ) -> None:

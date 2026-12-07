@@ -607,6 +607,13 @@ class OwnerAssistant:
         done: list[tuple[OwnerChangeTool, OwnerCommand]] = []
         batch = uuid4().hex
         more_asked: list[str] = []
+        # Small changes refused beside ones done, said with them; a refusal the
+        # same tool then got past (a retry) is dropped.
+        refused: list[tuple[str, str]] = []
+
+        def refuse(name: str, refusal: OwnerChangeRefusedError) -> dict[str, str]:
+            refused.append((name, str(refusal)))
+            return {"error": str(refusal)}
 
         def said() -> str:
             return "\n".join(str(command.outcome) for _, command in done)
@@ -625,7 +632,7 @@ class OwnerAssistant:
                     "owner command refused",
                     extra={"business_id": str(business_id), "tool": name},
                 )
-                return {"error": str(refusal)}
+                return refuse(name, refusal)
             instant = getattr(change, "instant", None)
             if instant is not None and await instant(business):
                 try:
@@ -633,7 +640,8 @@ class OwnerAssistant:
                         business, change, plan, text, conversation_ref, batch
                     )
                 except OwnerChangeRefusedError as refusal:
-                    return {"error": str(refusal)}
+                    return refuse(name, refusal)
+                refused[:] = [r for r in refused if r[0] != name]
                 done.append((change, command))
                 return {"done": command.outcome, "status": "done already, no YES needed"}
             if done:
@@ -667,6 +675,13 @@ class OwnerAssistant:
                 )
             else:
                 reply = f"{said()}\n{UNDO_ALL_NOTE}"
+                # One follow-up at most (an invite's RSVP to-do), as only one can wait for YES.
+                for change, command in done:
+                    if offered := await self._follow_up(business, change, command, ""):
+                        reply += offered
+                        break
+            if refused:
+                reply += "\n\nNot done: " + " ".join(dict.fromkeys(r for _, r in refused))
             return f"{reply}\n\n{ONE_CHANGE_NOTE}" if more_asked else reply
         if staged:
             change, plan = staged[0]
