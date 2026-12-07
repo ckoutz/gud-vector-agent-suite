@@ -220,8 +220,10 @@ class HouseholdMorning:
         _, _, events = await self._today(business_id)
         soon = [e for e in events if not e.all_day and isinstance(e.start, datetime)
                 and now < e.start <= now + APPOINTMENT_BEFORE]  # fmt: skip
-        fresh = [e for e in soon
-                 if await self._claim(business_id, _appointment_key(e), today, counts=False)]  # fmt: skip
+        fresh = [
+            event for event in soon
+            if await self._claim(business_id, _appointment_key(event), today, counts=False)
+        ]  # fmt: skip
         if fresh:
             key = f"appointments:{fresh[0].id}:{now.isoformat()}"
             if await self._claim(business_id, key, today, counts=True):
