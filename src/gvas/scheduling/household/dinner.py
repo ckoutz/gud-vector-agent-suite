@@ -39,11 +39,17 @@ ROUNDS = 2
 OPEN, ASK_CHOOSE, DECIDED, LAPSED = "open", "ask_choose", "decided", "lapsed"
 PICK = -1  # "just pick for us"
 
-_NUMBER = re.compile(r"^\s*(?:#|no\.?\s*|number\s*|option\s*)?([123])\s*[.!)]?\s*$", re.I)
-_NONE = re.compile(r"^\s*(?:none|no|nope|neither|nah|none of (?:them|those|these))\b", re.I)
+# A whole reply only, so "can you pick up milk?" or "no, move it to 7" stay with Oma.
+_FILLER = r"(?:(?:ugh|ok|okay|hmm|honestly|just|please|oma)[,\s]+)*"
+_END = r"[\s.!?]*(?:(?:lol|please|thanks|thx|haha)[\s.!?]*)?$"
+_NUMBER = re.compile(rf"^\s*{_FILLER}(?:#|no\.?\s*|number\s*|option\s*)?([123]){_END}", re.I)
+_NONE = re.compile(
+    rf"^\s*{_FILLER}(?:none|no|nope|neither|nah|none of (?:them|those|these)){_END}", re.I
+)
 _PICK = re.compile(
-    r"\b(?:just pick|you pick|you choose|pick for us|choose for us|surprise us|"
-    r"dealer'?s choice|whatever you (?:want|think)|you decide)\b",
+    rf"^\s*{_FILLER}(?:just )?(?:pick for us|choose for us|you pick|you choose|you decide|"
+    rf"surprise us|dealer'?s choice|whatever you (?:want|think)|pick one|"
+    rf"(?:pick|choose) for us)(?: oma)?{_END}",
     re.I,
 )
 
@@ -51,7 +57,7 @@ _PICK = re.compile(
 def parse_vote(text: str) -> int | None:
     """1-3, 0 for none of them, ``PICK``, or None for anything else."""
 
-    if _PICK.search(text):
+    if _PICK.match(text):
         return PICK
     if number := _NUMBER.match(text):
         return int(number.group(1))
@@ -220,10 +226,14 @@ class HouseholdDinner:
         cook = names.get(cooks[today.weekday()]) if today.weekday() in cooks else None
         cook_minutes = next((p.minutes for p in people if p.name == cook), 45)
         recent, turned_down = await self._history(business_id, today)
-        ideas = await self._ideas.suggest(
-            people=people, cook=cook, minutes=cook_minutes, recent=recent,
-            turned_down=turned_down, today=today,
-        )  # fmt: skip
+        try:
+            ideas = await self._ideas.suggest(
+                people=people, cook=cook, minutes=cook_minutes, recent=recent,
+                turned_down=turned_down, today=today,
+            )  # fmt: skip
+        except Exception:
+            logger.warning("no dinner ideas this time", exc_info=True)
+            return None
         if len(ideas) < 3:
             return None
         async with self._sessions() as session, session.begin():
@@ -264,27 +274,52 @@ class HouseholdDinner:
             for name, value in values.items():
                 setattr(row, name, value)
 
-    async def _text(self, texter: ReminderTexter | None, business_id: UUID, text: str,
-                    key: str, *, flying: bool) -> None:  # fmt: skip
-        if texter is None or flying:
-            return
+    @staticmethod
+    def _notice(plan: DinnerRound) -> tuple[str, str] | None:
+        """What Cam is told about where the round stands, and its once-only key."""
+
+        if plan.state == DECIDED:
+            return f"dinner:{plan.day}:tonight", plan.said
+        if plan.state == ASK_CHOOSE:
+            return f"dinner:{plan.day}:choose", plan.said
+        if plan.state != OPEN:
+            return None
+        head = "Dinner ideas:" if plan.round == 1 else "No match, so here are three more:"
+        text = f'{head}\n{_list(plan.options)}\nReply 1, 2, 3, "none" or "just pick for us".'
+        return f"dinner:{plan.day}:{plan.round}", text
+
+    async def _announce(
+        self, business_id: UUID, texter: ReminderTexter | None, *, replied: bool = False
+    ) -> str:
+        """Tell Cam once (texted, or already in his reply); never when he's flying."""
+
+        plan = await self.tonight(business_id)
+        notice = self._notice(plan) if plan else None
+        if plan is None or notice is None:
+            return ""
+        key, text = notice
+        if replied:
+            await self._nudges.claim(business_id, key, plan.day, counts=False, text=text)
+            return text
+        if texter is None or await self._is_flying(business_id, plan.day):
+            return text
         zone = await self._reminders.zone(business_id)
-        now = self._clock().astimezone(zone)
-        if in_quiet_hours(now, zone):
-            return
-        if not await self._nudges.claim(business_id, key, now.date(), counts=True):
-            return
-        for recipient in await self._reminders.recipients(business_id):
-            await texter.send(business_id, recipient.phone, text, key=f"{key}:{recipient.phone}")
+        if in_quiet_hours(self._clock().astimezone(zone), zone):
+            return text
+        if await self._nudges.claim(business_id, key, plan.day, counts=True, text=text):
+            for recipient in await self._reminders.recipients(business_id):
+                await texter.send(
+                    business_id, recipient.phone, text, key=f"{key}:{recipient.phone}"
+                )
+        return text
 
     async def _is_flying(self, business_id: UUID, today: date) -> bool:
         return self._flying is not None and await self._flying(business_id, today)
 
     async def vote(
-        self, business_id: UUID, member_id: UUID, pick: int,
-        texter: ReminderTexter | None = None,
-    ) -> str:  # fmt: skip
-        """A vote from a text or a tap; says what happens next."""
+        self, business_id: UUID, member_id: UUID, pick: int, *, by_text: bool = False
+    ) -> str:
+        """A vote from a text (the answer is the reply) or a tap (the worker texts Cam)."""
 
         plan = await self.tonight(business_id)
         if plan is None or plan.state in (DECIDED, LAPSED):
@@ -293,63 +328,56 @@ class HouseholdDinner:
             return "Only people with food notes in Settings vote on dinner."
         if pick == PICK or (plan.state == ASK_CHOOSE and pick in (1, 2, 3)):
             choice = pick if pick in (1, 2, 3) else self._oma_pick(plan)
-            return await self._decide(business_id, plan, choice, "Oma picked", texter)
-        if plan.state == ASK_CHOOSE:
+            await self._decide(business_id, plan, choice, "Oma picked")
+        elif plan.state == ASK_CHOOSE:
             return 'Reply "just pick for us" and I\'ll choose.'
-        votes = {**plan.votes, member_id: pick}
-        await self._save(plan, votes=json.dumps({str(k): v for k, v in votes.items()}))
-        plan = await self.tonight(business_id)
-        assert plan is not None
-        said = await self._settle(business_id, plan, texter, timed_out=False)
-        name = plan.voters[member_id]
-        return said or (f"Got {name}'s vote: " + (plan.options[pick - 1].title if pick else "none"))
+        else:
+            votes = {**plan.votes, member_id: pick}
+            await self._save(plan, votes=json.dumps({str(k): v for k, v in votes.items()}))
+            plan = await self.tonight(business_id)
+            assert plan is not None
+            if not await self._settle(business_id, plan, timed_out=False):
+                name = plan.voters[member_id]
+                return f"Got {name}'s vote: " + (
+                    plan.options[pick - 1].title if pick else "none of them"
+                )
+        return await self._announce(business_id, None, replied=by_text)
 
     @staticmethod
     def _oma_pick(plan: DinnerRound) -> int:
         votes = [v for v in plan.votes.values() if v in (1, 2, 3)]
         return max(votes, key=votes.count) if votes else 1
 
-    async def _settle(
-        self, business_id: UUID, plan: DinnerRound, texter: ReminderTexter | None,
-        *, timed_out: bool,
-    ) -> str:  # fmt: skip
+    async def _settle(self, business_id: UUID, plan: DinnerRound, *, timed_out: bool) -> bool:
+        """Moves the round on when it can; False while it still waits for votes."""
+
         if plan.state != OPEN:
-            return ""
+            return False
         voted = {m: v for m, v in plan.votes.items() if m in plan.voters}
         everyone = len(voted) == len(plan.voters)
         picks = {v for v in voted.values() if v}
         if everyone and len(picks) == 1 and all(voted.values()):
-            return await self._decide(business_id, plan, picks.pop(), "Everyone picked", texter)
+            await self._decide(business_id, plan, picks.pop(), "Everyone picked")
+            return True
         if not everyone and not timed_out:
-            return ""
+            return False
         if not everyone and len(voted) == 1 and picks:
             [(member, pick)] = voted.items()
             missing = ", ".join(n for m, n in plan.voters.items() if m != member)
             why = f"{missing} didn't vote, so {plan.voters[member]}'s pick wins"
-            return await self._decide(business_id, plan, pick, why, texter)
+            await self._decide(business_id, plan, pick, why)
+            return True
         if not voted:
             await self._save(plan, state=LAPSED, decided_at=self._clock())
-            return ""
-        flying = await self._is_flying(business_id, plan.day)
-        if plan.round < ROUNDS:
+            return True
+        if plan.round < ROUNDS and await self._open(business_id, plan.day, plan.round + 1):
             await self._save(plan, state=LAPSED, decided_at=self._clock(), said="No match.")
-            fresh = await self._open(business_id, plan.day, plan.round + 1)
-            if fresh is None:
-                return ""
-            text = "No match, so here are three more:\n" + _list(fresh.options)
-            text += '\nReply 1, 2, 3, "none" or "just pick for us".'
-            await self._text(texter, business_id, text, f"dinner:{plan.day}:{fresh.round}",
-                             flying=flying)  # fmt: skip
-            return text
-        text = "Still no match. Want me to choose?"
-        await self._save(plan, state=ASK_CHOOSE, said=text)
-        await self._text(texter, business_id, text, f"dinner:{plan.day}:choose", flying=flying)
-        return text
+            return True
+        # Second round, or no fresh ideas to be had: Oma offers to choose from these.
+        await self._save(plan, state=ASK_CHOOSE, said="Still no match. Want me to choose?")
+        return True
 
-    async def _decide(
-        self, business_id: UUID, plan: DinnerRound, pick: int, why: str,
-        texter: ReminderTexter | None,
-    ) -> str:  # fmt: skip
+    async def _decide(self, business_id: UUID, plan: DinnerRound, pick: int, why: str) -> None:
         idea = plan.options[pick - 1]
         _, staples = await self.setup(business_id)
         have = {s.casefold() for s in staples} | {
@@ -362,12 +390,10 @@ class HouseholdDinner:
         if missing:
             text += " Added " + ", ".join(missing) + " to the shopping list."
         await self._save(plan, state=DECIDED, winner=pick, said=text, decided_at=self._clock())
-        flying = await self._is_flying(business_id, plan.day)
-        await self._text(texter, business_id, text, f"dinner:{plan.day}:tonight", flying=flying)
-        return text
 
     async def send_due(self, texter: ReminderTexter | None) -> None:
-        """The worker's round: open today's ideas at 3:30, settle after 45 minutes."""
+        """The worker's round: open today's ideas at 3:30, settle after 45 minutes, and
+        text Cam whatever changed since (a tap on the screen included)."""
 
         async with self._sessions() as session:
             households = set(await session.scalars(select(HouseholdDinnerPrefsRecord.business_id)))
@@ -384,15 +410,11 @@ class HouseholdDinner:
         if plan is None:
             if not SEND_AT <= now.time() < SEND_UNTIL:
                 return
-            opened = await self._open(business_id, now.date(), 1)
-            if opened is None:
+            if await self._open(business_id, now.date(), 1) is None:
                 return
-            text = "Dinner ideas:\n" + _list(opened.options)
-            text += '\nReply 1, 2, 3, "none" or "just pick for us".'
-            flying = await self._is_flying(business_id, now.date())
-            await self._text(texter, business_id, text, f"dinner:{now.date()}:1", flying=flying)
         elif plan.state == OPEN and self._clock() - plan.opened_at >= VOTE_WAIT:
-            await self._settle(business_id, plan, texter, timed_out=True)
+            await self._settle(business_id, plan, timed_out=True)
+        await self._announce(business_id, texter)
 
 
 def flying_today(
