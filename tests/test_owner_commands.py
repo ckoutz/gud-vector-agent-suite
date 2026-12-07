@@ -26,6 +26,7 @@ from gvas.application.owner_assistant import (
     NOTHING_TO_UNDO_REPLY,
     ONE_CHANGE_NOTE,
     OTHER_THREAD_CANCELLED,
+    UNDO_ALL_NOTE,
     UNDO_NOTE,
     still_waiting_note,
 )
@@ -533,11 +534,76 @@ async def test_undo_only_reaches_back_ten_minutes(small: Setup) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_small_change_still_makes_one_change_per_text(small: Setup) -> None:
-    reply = await small.text("notes milk eggs")
+async def test_several_small_changes_in_one_text_are_done_and_undone_together(
+    small: Setup,
+) -> None:
+    await small.text("note bread")
+    reply = await small.text("notes milk eggs jam")
 
-    assert reply.startswith(f'Done: added the note "milk". {UNDO_NOTE}')
-    assert len(small.tool.applied) == 1
+    assert reply == (
+        'Done: added the note "milk".\nDone: added the note "eggs".\n'
+        'Done: added the note "jam".\n' + UNDO_ALL_NOTE
+    )
+    assert len(small.tool.applied) == 4
+    assert await small.text("undo") == "Took all 3 back."
+    assert _undone(small) == ["made-jam", "made-eggs", "made-milk"]
+    # The next "undo" reaches the text before.
+    assert await small.text("undo") == "Took the note back."
+    assert _undone(small)[-1] == "made-bread"
+    assert await small.text("undo") == NOTHING_TO_UNDO_REPLY
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_beside_small_changes_done_is_said_and_one_follow_up_is_offered(
+    small: Setup,
+) -> None:
+    reply = await small.text("notes milk bad")
+    assert reply == (
+        f'Done: added the note "milk". {UNDO_NOTE}\n\nNot done: that note isn\'t allowed'
+    )
+
+    reply = await small.text("notes eggs chain")
+    assert reply == (
+        'Done: added the note "eggs".\nDone: added the note "chain".\n'
+        f'{UNDO_ALL_NOTE}\n\nI will add the note "next".\n\n{CONFIRM_PROMPT}'
+    )
+    # Undo takes the offer back too.
+    assert await small.text("undo") == "Took all 2 back."
+    assert await small.text("YES") == NOTHING_PENDING_REPLY
+
+    # A separate request waiting for YES isn't dropped by "undo".
+    await small.text("note bread")
+    asks_yes = small.tool.instant
+
+    async def never(business: BusinessRecord) -> bool:
+        return False
+
+    small.tool.instant = never  # type: ignore[method-assign]
+    await small.text("note gate")
+    small.tool.instant = asks_yes  # type: ignore[method-assign]
+    assert await small.text("undo") == "Took the note back."
+    assert (await small.text("YES")).startswith('Done: added the note "gate".')
+
+    # A refusal before a different item done is still said.
+    reply = await small.text("notes bad jam")
+    assert reply.endswith("Not done: that note isn't allowed")
+
+
+@pytest.mark.asyncio
+async def test_a_change_that_needs_yes_waits_for_its_own_text_after_small_ones(
+    small: Setup,
+) -> None:
+    async def asks(business: BusinessRecord) -> bool:
+        return small.model.results == []
+
+    small.tool.instant = asks  # type: ignore[method-assign]
+    reply = await small.text("notes milk gate")
+
+    assert reply == f'Done: added the note "milk". {UNDO_NOTE}\n\n{ONE_CHANGE_NOTE}'
+    assert small.model.results[1] == {
+        "error": "That change needs a YES: ask for it in its own text."
+    }
+    assert await small.text("YES") == NOTHING_PENDING_REPLY
 
 
 @pytest.mark.asyncio

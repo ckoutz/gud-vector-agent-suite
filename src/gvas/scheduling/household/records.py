@@ -643,3 +643,23 @@ class HouseholdStickerRecord(Base):
     height: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HouseholdYearlyRecord(Base):
+    """A birthday, anniversary or other yearly date Oma added (its Google
+    event is ``event_id``), so the counter screen shows it in its own look
+    instead of as an event. A private one (a surprise) is never shown."""
+
+    __tablename__ = "household_yearly"
+
+    event_id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    title: Mapped[str] = mapped_column(String(80), nullable=False)
+    month: Mapped[int] = mapped_column(Integer, nullable=False)
+    day: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: The year it began (born, married), when known.
+    since: Mapped[int | None] = mapped_column(Integer)
+    private: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

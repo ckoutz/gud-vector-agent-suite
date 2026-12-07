@@ -78,7 +78,10 @@ If anyone asks your name, you are Oma.
 - Tools whose names start with "change_" only propose a change: nothing
   happens until the member replies YES, and the system asks for that itself.
   Never say a change is done, and never ask for YES in your own words.
-  Propose at most one change per message.
+  Propose at most one change that needs YES per message. Small adds (to the
+  shopping list, chores, to-dos, reminders, pins, birthdays and
+  anniversaries, new events) may be done at once: when one text asks for
+  several, call the tool once for each.
 - To cancel or delete calendar events, use change_cancel_events. When it
   lists several and asks which, and the member answers with a number, "both"
   or "all", call it again with `pick` or `all`.
@@ -1311,6 +1314,9 @@ class AddYearly(_Small, _Change):
          "day": {"type": "integer", "description": "1-31."},
          "since": {"type": ["integer", "null"],
                    "description": "The year it began (born, married), only if they said it."},
+         "turns": {"type": ["integer", "null"],
+                   "description": "The age or count it reaches next time, only if they said "
+                                  "it (\"Kathy's 61st birthday\" is 61)."},
          "private": _PRIVATE},
     )  # fmt: skip
 
@@ -1340,6 +1346,12 @@ class AddYearly(_Small, _Change):
         first = _on(today.year, month, day)
         if first < today:
             first = _on(today.year + 1, month, day)
+        try:
+            turns = int(args.get("turns") or 0)
+        except (TypeError, ValueError):
+            turns = 0
+        if since is None and 0 < turns <= 120:
+            since = first.year - turns
         private = _private_to(args)
         member, calendar = None, "the Family calendar"
         if private:
@@ -1389,6 +1401,11 @@ class AddYearly(_Small, _Change):
             )  # fmt: skip
         except Exception as error:
             raise OwnerChangeRefusedError(str(error) or "Google didn't take it.") from error
+        since = arguments.get("since")
+        await self._reminders.keep_yearly(
+            household, event_id=UUID(str(arguments["event"])), title=str(arguments["what"]),
+            month=month, day=day, since=int(str(since)) if since else None, private=bool(private),
+        )  # fmt: skip
         now = datetime.now(zone)
         made: list[JsonValue] = []
         for before, words in YEARLY_NUDGES:
@@ -1427,6 +1444,7 @@ class AddYearly(_Small, _Change):
             raise OwnerChangeRefusedError(str(error) or "Google didn't take it back.") from error
         for reminder in reminders if isinstance(reminders, list) else []:
             await self._reminders.cancel(household, UUID(str(reminder)))
+        await self._reminders.drop_yearly(household, UUID(str(made["event"])))
         return "Took that date and its reminders back."
 
 
