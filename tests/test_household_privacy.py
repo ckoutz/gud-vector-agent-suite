@@ -108,3 +108,33 @@ async def test_just_for_me_by_text_keeps_it_to_the_texter(
     assert [c.text for c in await chores.board(business_id, LA)] == []
     assert [r.title for r in await reminders.reminders(business_id)] == []
     assert [r.title for r in await reminders.reminders(business_id, viewer=ids["Cam"])] == ["Gift"]
+
+
+@pytest.mark.asyncio
+async def test_private_logs_stay_with_the_owner_and_no_private_reminder_for_the_untextable(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 1, 8, tzinfo=LA))
+    business_id, ids = await _household(factory, clock)
+    reminders = HouseholdReminders(factory, clock=clock)
+    nine = datetime(2026, 12, 1, 9, tzinfo=LA)
+    gift = await reminders.add(
+        business_id, title="Gift", due_at=nine, zone=LA, private_to=ids["Cam"]
+    )
+    await reminders.log(business_id, "Bought the gift", reminder_id=gift)
+    await reminders.log(business_id, "Fed Murphy")
+    assert [e.text for e in await reminders.logs(business_id)] == ["Fed Murphy"]
+    assert {e.text for e in await reminders.logs(business_id, viewer=ids["Cam"])} == {
+        "Bought the gift",
+        "Fed Murphy",
+    }
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    token = SENDER.set(ids["Emily"])
+    try:
+        with pytest.raises(OwnerChangeRefusedError, match="can't text you"):
+            await AddReminder(reminders).prepare(
+                business, {"what": "Spa", "when": "2026-12-02T10:00", "private": True}
+            )
+    finally:
+        SENDER.reset(token)
