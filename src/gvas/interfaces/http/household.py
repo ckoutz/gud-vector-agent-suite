@@ -29,7 +29,11 @@ from gvas.scheduling.household.approvals import (
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import Chore, HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
-from gvas.scheduling.household.display_events import DisplayEventError, HouseholdDisplayEvents
+from gvas.scheduling.household.display_events import (
+    KEPT_OFF_SCREEN,
+    DisplayEventError,
+    HouseholdDisplayEvents,
+)
 from gvas.scheduling.household.flight_route import HouseholdFlightRoutes
 from gvas.scheduling.household.flights import FlightError, HouseholdFlights, searched_for
 from gvas.scheduling.household.groceries import Grocery, GroceryError, HouseholdGroceries
@@ -602,6 +606,7 @@ def create_household_display_router(
                     ref=e.external_id if editable(e.member_id) else None,
                 )  # fmt: skip
                 for e in view.events
+                if KEPT_OFF_SCREEN not in (e.notes or "")
             ],
             rings=[RingOut(member_id=str(r.member_id), block=r.block) for r in view.rings],
             chores=[

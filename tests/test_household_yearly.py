@@ -1,0 +1,85 @@
+from datetime import date, datetime, time, timedelta
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from gvas.composition.household_tools import SENDER, AddYearly
+from gvas.domain.owner_assistant import OwnerChangeRefusedError
+from gvas.scheduling.household.display_events import KEPT_OFF_SCREEN
+from gvas.scheduling.household.reminders import HouseholdReminders
+from scheduling_fixtures import Clock
+from test_household_reminders import _household
+from test_mom_bot import FakeEvents
+
+LA = ZoneInfo("America/Los_Angeles")
+
+
+@pytest.mark.asyncio
+async def test_a_birthday_is_a_yearly_family_event_with_two_reminders_and_undo(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    business_id, ids = await _household(factory, Clock(datetime(2026, 12, 1, 8, tzinfo=LA)))
+    reminders = HouseholdReminders(factory)
+    events = FakeEvents()
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    tool = AddYearly(reminders, events)
+    assert await tool.instant(business) is True
+    with pytest.raises(OwnerChangeRefusedError, match="month and day"):
+        await tool.prepare(business, {"what": "Mom's birthday", "month": 2, "day": 30})
+    plan = await tool.prepare(
+        business, {"what": "Mom's birthday", "month": 3, "day": 3, "since": 1956}
+    )
+    assert plan.summary.startswith('Add "Mom\'s birthday" every March 3 to the Family calendar')
+    said, made = await tool.apply_now(business, plan.arguments)
+    assert said == (
+        'Added "Mom\'s birthday" every March 3 to the Family calendar, '
+        "with reminders a week and a day before."
+    )
+    [added] = events.added
+    first = date.fromisoformat(str(plan.arguments["first"]))
+    assert (first.month, first.day) == (3, 3)
+    assert (added["start"], added["end"]) == (first, first + timedelta(days=1))
+    assert added["recurrence"] == "RRULE:FREQ=YEARLY"
+    assert added["member_id"] is None
+    assert added["description"] == "Since 1956."
+    nudges = sorted(await reminders.reminders(business_id), key=lambda r: r.due_at)
+    assert [(r.title, r.repeat, r.every) for r in nudges] == [
+        ("Mom's birthday is coming up on Mar 3", "monthly", 12),
+        ("Mom's birthday is almost here: Mar 3", "monthly", 12),
+    ]
+    assert nudges[0].due_at == datetime.combine(first - timedelta(days=7), time(9), LA)
+    assert await tool.undo(business, made) == "Took that date and its reminders back."
+    assert events.deleted == [{"event_id": UUID(str(plan.arguments["event"])), "member_id": None}]
+    assert await reminders.reminders(business_id) == []
+
+
+@pytest.mark.asyncio
+async def test_a_surprise_goes_on_the_texters_own_calendar_off_the_screen(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    business_id, ids = await _household(factory, Clock(datetime(2026, 12, 1, 8, tzinfo=LA)))
+    reminders = HouseholdReminders(factory)
+    events = FakeEvents()
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    tool = AddYearly(reminders, events)
+    ask = {"what": "Emily's birthday", "month": 2, "day": 29, "private": True}
+    with pytest.raises(OwnerChangeRefusedError):
+        await tool.prepare(business, ask)  # nobody known is texting
+    token = SENDER.set(ids["Cam"])
+    try:
+        plan = await tool.prepare(business, ask)
+        await tool.apply_now(business, plan.arguments)
+    finally:
+        SENDER.reset(token)
+    [added] = events.added
+    assert added["member_id"] == ids["Cam"]
+    assert added["recurrence"] == "RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1"
+    assert KEPT_OFF_SCREEN in added["description"]
+    assert await reminders.reminders(business_id) == []
+    assert len(await reminders.reminders(business_id, viewer=ids["Cam"])) == 2
