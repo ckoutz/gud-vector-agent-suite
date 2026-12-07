@@ -37,6 +37,7 @@ from gvas.scheduling.household.display_events import (
 from gvas.scheduling.household.flight_route import HouseholdFlightRoutes
 from gvas.scheduling.household.flights import FlightError, HouseholdFlights, searched_for
 from gvas.scheduling.household.groceries import Grocery, GroceryError, HouseholdGroceries
+from gvas.scheduling.household.morning import HouseholdMorning
 from gvas.scheduling.household.pictures import Card, HouseholdPictures, PictureError
 from gvas.scheduling.household.reminders import HouseholdReminders
 from gvas.scheduling.household.routines import ChoreDay, HouseholdChoreRules
@@ -482,6 +483,8 @@ class DisplayOut(BaseModel):
     groceries: list[GroceryOut] = []
     #: Cam's flight today, if one was set.
     flight: FlightOut | None = None
+    #: This morning's summary, from 7 AM until noon.
+    morning: str | None = None
 
 
 def create_household_display_router(
@@ -491,6 +494,7 @@ def create_household_display_router(
     *,
     weather: HouseholdWeather | None = None,
     routines: HouseholdChoreRules | None = None,
+    morning: HouseholdMorning | None = None,
     path: str = "/v1/household/display",
     pair_misses_per_minute: int = 10,
     adds_per_hour: int = 30,
@@ -623,6 +627,7 @@ def create_household_display_router(
                 WeatherOut.of(forecast, ZoneInfo(view.time_zone), clock()) if forecast else None
             ),
             tags=[TagOut.of(t) for t in view.tags],
+            morning=await morning.screen_summary(household) if morning else None,
             screen=await screen.values(link_id) if screen else ScreenValues(),
             layout=await screen.layout(household) if screen else BoardLayout(order=[], stickers={}),
             timers=[TimerOut.of(t) for t in await timers.running(household)] if timers else [],

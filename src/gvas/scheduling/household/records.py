@@ -551,3 +551,19 @@ class HouseholdHiddenLegRecord(Base):
     )
     leg_id: Mapped[str] = mapped_column(String(80), primary_key=True)
     hidden_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class HouseholdNudgeRecord(Base):
+    """A text Oma started herself, claimed once by ``key``; ``counts`` rows
+    are the ones held to the daily cap (an event marker doesn't count)."""
+
+    __tablename__ = "household_nudges"
+
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), primary_key=True
+    )
+    key: Mapped[str] = mapped_column(String(200), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    counts: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
