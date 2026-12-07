@@ -212,11 +212,15 @@ class HouseholdMorning:
         if in_quiet_hours(now, zone):
             return 0
         today, sent = now.date(), 0
+        textable = texter is not None and bool(await self._reminders.recipients(business_id))
         if MORNING_AT <= now.time() < MORNING_UNTIL:
             key = f"morning:{today.isoformat()}"
             text = await self.summary(business_id)
-            if await self._claim(business_id, key, today, counts=True, text=text):
-                sent += await self._send(texter, business_id, text, [key])
+            if await self._claim(business_id, key, today, counts=textable, text=text):
+                sent += await self._send(texter, business_id, text, [key]) if textable else 0
+        if not textable:
+            # Only the screen's card; claim nothing a later "yes" to texts would need.
+            return sent
         _, _, events = await self._today(business_id)
         soon = [e for e in events if not e.all_day and isinstance(e.start, datetime)
                 and now < e.start <= now + APPOINTMENT_BEFORE]  # fmt: skip
