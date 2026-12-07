@@ -12,7 +12,7 @@ from urllib.parse import quote_plus
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.domain.identifiers import BusinessId, JsonValue
@@ -1699,9 +1699,10 @@ class HouseholdAwareAnswering:
             approved := await self._approval(UUID(str(business_id)), text, conversation_ref)
         ):
             return approved
+        sender = await self._sender(UUID(str(business_id)), conversation_ref)
         if not history and conversation_ref:
-            history = await self._thread(UUID(str(business_id)), said, conversation_ref)
-        token = SENDER.set(await self._sender(UUID(str(business_id)), conversation_ref))
+            history = await self._thread(UUID(str(business_id)), said, conversation_ref, sender)
+        token = SENDER.set(sender)
         try:
             return plain_text(
                 await self._mom_bot.answer(
@@ -1790,7 +1791,7 @@ class HouseholdAwareAnswering:
         return f"Oma needs your OK for a test. {tap} It expires in 5 minutes."
 
     async def _thread(
-        self, business_id: UUID, text: str, conversation_ref: str
+        self, business_id: UUID, text: str, conversation_ref: str, sender: UUID | None = None
     ) -> tuple[tuple[str, str], ...]:
         """The thread's last few texts and replies from the past couple of hours,
         oldest first, without the message being answered."""
@@ -1846,6 +1847,10 @@ class HouseholdAwareAnswering:
                 .where(
                     HouseholdReminderRecord.business_id == business_id,
                     HouseholdReminderSendRecord.claimed_at >= since,
+                    or_(
+                        HouseholdReminderRecord.private_to.is_(None),
+                        HouseholdReminderRecord.private_to == sender,
+                    ),
                 )
                 .order_by(HouseholdReminderSendRecord.claimed_at.desc())
                 .limit(THREAD_TEXTS)
