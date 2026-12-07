@@ -18,7 +18,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.scheduling.household.groceries import HouseholdGroceries
+from gvas.scheduling.household.groceries import GroceryError, HouseholdGroceries
 from gvas.scheduling.household.morning import HouseholdMorning
 from gvas.scheduling.household.records import (
     HouseholdDinnerPrefsRecord,
@@ -400,14 +400,20 @@ class HouseholdDinner:
         }
         missing = [i for i in idea.ingredients if i.casefold() not in have]
         text = f"Tonight: {idea.title}. {why}."
-        if missing:
-            text += " Added " + ", ".join(missing) + " to the shopping list."
-        if missing and await self._save(
+        decided = await self._save(
             plan, state=DECIDED, winner=pick, said=text, decided_at=self._clock()
-        ):
+        )
+        if not decided or not missing:
+            return
+        try:
             await self._groceries.add(business_id, missing, by="Oma")
-        elif not missing:
-            await self._save(plan, state=DECIDED, winner=pick, said=text, decided_at=self._clock())
+            text += " Added " + ", ".join(missing) + " to the shopping list."
+        except GroceryError as error:
+            text += f" Couldn't add {', '.join(missing)} to the shopping list: {error}"
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdDinnerRoundRecord, plan.id)
+            if row is not None:
+                row.said = text
 
     async def send_due(self, texter: ReminderTexter | None) -> None:
         """The worker's round: open today's ideas at 3:30, settle after 45 minutes, and
