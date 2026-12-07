@@ -414,7 +414,7 @@ class HouseholdFlightRoutes:
         # International legs are filed under the tail (N629QS), domestic as EJA629.
         for n, ident in enumerate(searched_for(flight.callsign)):
             if n and not await self._count(now):
-                break
+                return stored  # out of lookups mid-search: keep what was saved
             if leg := pick(await self._lookup.flights(ident), now):
                 break
         if leg is None:
