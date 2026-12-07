@@ -497,7 +497,9 @@ Return JSON only.
 - card: when the picture shows a card, invitation, flyer, letter or document
   held in a hand or lying on something, the box of its edges as fractions of
   the upright picture (x, y from the top left; w, h). All 0 for photos, or if
-  the paper fills the picture or you can't see all its edges.
+  the paper fills the picture (a saved or screenshotted card whose own printed
+  border runs to the edges; never box a panel or frame printed on the card)
+  or you can't see all its edges.
 - cover: always empty. Nothing on any picture is ever covered.
 - unsure: always false.
 - summary: one short line for a text-only card, like "Dentist: cleaning
