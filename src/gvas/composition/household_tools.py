@@ -343,7 +343,28 @@ class _Change:
         return household, await self._reminders.zone(household)
 
 
-class AddReminder(_Change):
+class _Small:
+    """A small change (a shopping line, a to-do, a reminder...): made at once
+    with "undo" offered, unless the household's setting asks YES first."""
+
+    _reminders: HouseholdReminders
+
+    async def instant(self, business: BusinessRecord) -> bool:
+        return not await self._reminders.asks_yes(UUID(str(business.business_id)))
+
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
+        raise NotImplementedError
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        raise NotImplementedError
+
+    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+        return (await self.apply_now(business, arguments))[0]
+
+
+class AddReminder(_Small, _Change):
     spec = OwnerAssistantTool(
         "change_add_reminder",
         "Propose a reminder Mom Bot texts at a time, once or repeating.",
@@ -372,11 +393,13 @@ class AddReminder(_Change):
                        "member": str(member) if member else None},
         )  # fmt: skip
 
-    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
         household, zone = await self.household(business)
         member = arguments.get("member")
         try:
-            await self._reminders.add(
+            made = await self._reminders.add(
                 household, title=str(arguments["what"]),
                 due_at=datetime.fromisoformat(str(arguments["when"])),
                 repeat=str(arguments["repeat"]), every=int(str(arguments["every"])),
@@ -384,7 +407,12 @@ class AddReminder(_Change):
             )  # fmt: skip
         except ReminderError as error:
             raise OwnerChangeRefusedError(str(error)) from error
-        return f'Done: I\'ll remind you "{arguments["what"]}".'
+        return f'Done: I\'ll remind you "{arguments["what"]}".', str(made)
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        if await self._reminders.cancel(UUID(str(business.business_id)), UUID(str(made))):
+            return "Took that reminder back."
+        return "That reminder is gone already."
 
 
 class LogDone(_Change):
@@ -510,7 +538,7 @@ class MoveReminder(_Change):
         return f'Moved the reminder "{arguments["what"]}".'
 
 
-class AddChore(_Change):
+class AddChore(_Small, _Change):
     spec = OwnerAssistantTool(
         "change_add_chore",
         "Propose a chore for a person's sticky on the counter screen.",
@@ -555,17 +583,19 @@ class AddChore(_Change):
             },
         )
 
-    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
         household, _ = await self.household(business)
         try:
             due = arguments.get("due")
-            await self._chores.add(
+            made = await self._chores.add(
                 household, str(arguments["what"]), member_id=UUID(str(arguments["member"])),
                 due_on=date.fromisoformat(str(due)) if due else None,
             )  # fmt: skip
         except ValueError as error:
             raise OwnerChangeRefusedError(str(error)) from error
-        return f'Added the to-do "{arguments["what"]}".'
+        return f'Added the to-do "{arguments["what"]}".', str(made)
 
 
 def _length(seconds: int) -> str:
@@ -576,8 +606,13 @@ def _length(seconds: int) -> str:
     parts += [f"{secs} second{'s' * (secs != 1)}"] * bool(secs)
     return " ".join(parts)
 
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        if await self._chores.remove(UUID(str(business.business_id)), UUID(str(made))):
+            return "Took that to-do back."
+        return "That to-do is gone already."
 
-class AddGroceries(_Change):
+
+class AddGroceries(_Small, _Change):
     spec = OwnerAssistantTool(
         "change_add_groceries",
         "Propose adding lines to the shared shopping list (or grocery list) on the counter screen.",
@@ -604,7 +639,9 @@ class AddGroceries(_Change):
             arguments={"items": list[JsonValue](new)},
         )
 
-    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
         household, _ = await self.household(business)
         items = arguments.get("items")
         try:
@@ -613,14 +650,22 @@ class AddGroceries(_Change):
             )
         except GroceryError as error:
             raise OwnerChangeRefusedError(str(error)) from error
-        return (
+        said = (
             f"Added to the shopping list: {', '.join(g.text for g in added)}."
             if added
-            else ("Those were already on the shopping list.")
+            else "Those were already on the shopping list."
         )
+        return said, [str(g.id) for g in added]
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        ids = [UUID(str(i)) for i in (made if isinstance(made, list) else [])]
+        gone = await self._groceries.remove(UUID(str(business.business_id)), ids)
+        if gone:
+            return f"Took {', '.join(gone)} off the shopping list."
+        return "Those are off the shopping list already."
 
 
-class AddSticker(_Change):
+class AddSticker(_Small, _Change):
     spec = OwnerAssistantTool(
         "change_add_sticker",
         "Propose putting an emoji sticker on the Pinboard (\"sticker 🎄\").",
@@ -641,14 +686,21 @@ class AddSticker(_Change):
             summary=f"Put a {emoji} sticker on the Pinboard?", arguments={"emoji": emoji}
         )
 
-    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
         household, _ = await self.household(business)
         emoji = str(arguments.get("emoji") or "")
         try:
-            await self._screen.add_sticker(household, emoji)
+            made = await self._screen.add_sticker(household, emoji)
         except ScreenError as error:
             raise OwnerChangeRefusedError(str(error)) from error
-        return f"Put a {emoji} sticker on the Pinboard."
+        return f"Put a {emoji} sticker on the Pinboard.", made
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        if await self._screen.remove_sticker(UUID(str(business.business_id)), str(made)):
+            return "Took that sticker down."
+        return "That sticker is down already."
 
 
 class CheckGroceries(_Change):
@@ -1021,6 +1073,10 @@ class HouseholdEventPort(Protocol):
         reason."""
         ...
 
+    async def delete(self, business_id: UUID, *, event_id: UUID, member_id: UUID | None) -> None:
+        """Takes back an event ``add`` made (an undo)."""
+        ...
+
 
 class AddEvent:
     """Adds a texted-in event to the named person's Google calendar (the
@@ -1055,7 +1111,9 @@ class AddEvent:
         calendar_of: Callable[[UUID, str | None], Awaitable[tuple[UUID | None, str]]] | None = None,
         *,
         todo: "AddChore | None" = None,
+        asks_yes: Callable[[UUID], Awaitable[bool]] | None = None,
     ) -> None:
+        self._asks_yes = asks_yes
         self._events = events
         self._zone_of = zone_of
         self._calendar_of = calendar_of
@@ -1168,6 +1226,30 @@ def _span(start: object, end: object, zone: ZoneInfo) -> tuple[datetime | date, 
         raise OwnerChangeRefusedError("The event has to end after it starts.")
     return begins, ends
 
+    async def instant(self, business: BusinessRecord) -> bool:
+        return self._asks_yes is not None and not await self._asks_yes(
+            UUID(str(business.business_id))
+        )
+
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
+        done = await self.apply(business, arguments)
+        return done, {"event": arguments["event"], "member": arguments.get("member")}
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        if self._events is None or not isinstance(made, dict):
+            raise OwnerChangeRefusedError("Adding events to Google isn't set up yet.")
+        member = made.get("member")
+        try:
+            await self._events.delete(
+                UUID(str(business.business_id)), event_id=UUID(str(made["event"])),
+                member_id=UUID(str(member)) if member else None,
+            )  # fmt: skip
+        except Exception as error:
+            raise OwnerChangeRefusedError(str(error) or "Google didn't take it back.") from error
+        return "Took that event off the calendar."
+
 
 class _CardChange(_Change):
     """Take down, pin or unpin a picture card on the cork board (after YES)."""
@@ -1236,13 +1318,25 @@ class TakeDownCard(_CardChange):
     )
 
 
-class PinCard(_CardChange):
+class PinCard(_Small, _CardChange):
     action = "pin"
     spec = OwnerAssistantTool(
         "change_pin_card",
         "Propose pinning (keeping) a picture card so it never moves to the shelf.",
         _WHICH,
     )
+
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
+        return await _CardChange.apply(self, business, arguments), arguments["card"]
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        try:
+            await self._pictures.unpin(UUID(str(business.business_id)), UUID(str(made)))
+        except PictureError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+        return "Unpinned it again."
 
 
 class UnpinCard(_CardChange):
@@ -1502,8 +1596,12 @@ def mom_bot_change_tools(
         CancelReminder(reminders),
         MoveReminder(reminders),
         AddEvent(
-            events, reminders.zone, reminders.event_calendar, todo=AddChore(reminders, chores)
-        ),
+            events,
+            reminders.zone,
+            reminders.event_calendar,
+            todo=AddChore(reminders, chores),
+            asks_yes=reminders.asks_yes,
+        ),  # fmt: skip
         CancelEvents(HouseholdCalendar(sessions, clock=now), display_events, editable, now=now),
         *(
             tool(reminders, pictures)

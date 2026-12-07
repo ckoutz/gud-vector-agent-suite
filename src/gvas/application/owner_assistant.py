@@ -643,8 +643,7 @@ class OwnerAssistant:
             logger.warning("owner assistant failed", exc_info=True)
             return UNAVAILABLE_REPLY
         if done:
-            reply = f"{done[0]} {UNDO_NOTE}"
-            return f"{reply}\n\n{ONE_CHANGE_NOTE}" if more_asked else reply
+            return f"{done[0]}\n\n{ONE_CHANGE_NOTE}" if more_asked else done[0]
         if staged:
             change, plan = staged[0]
             proposal = await self._propose(business, change, plan, text, conversation_ref)
@@ -766,7 +765,7 @@ class OwnerAssistant:
             "owner command done without YES",
             extra={"business_id": str(command.business_id), "tool": command.tool},
         )
-        return str(outcome)
+        return await self._follow_up(business, change, command, f"{outcome} {UNDO_NOTE}")
 
     async def _undo(self, business: BusinessRecord, conversation_ref: str, now: datetime) -> str:
         """Takes back the last change made without a YES in this thread."""

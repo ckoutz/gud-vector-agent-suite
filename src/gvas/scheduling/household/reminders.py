@@ -22,6 +22,7 @@ from gvas.scheduling.household.records import (
     HouseholdMemberRecord,
     HouseholdReminderRecord,
     HouseholdReminderSendRecord,
+    HouseholdSettingsRecord,
     HouseholdTextConsentRecord,
 )
 
@@ -491,6 +492,22 @@ class HouseholdReminders:
             return [
                 Recipient(names[row.member_id], row.phone) for row in rows if row.member_id in names
             ]
+
+    async def asks_yes(self, business_id: UUID) -> bool:
+        """Whether Oma asks YES before small changes; Off unless turned on."""
+
+        async with self._sessions() as session:
+            row = await session.get(HouseholdSettingsRecord, business_id)
+        return bool(row and row.ask_yes)
+
+    async def set_ask_yes(self, business_id: UUID, *, on: bool) -> None:
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdSettingsRecord, business_id, with_for_update=True)
+            if row is None:
+                row = HouseholdSettingsRecord(business_id=business_id, place="")
+                session.add(row)
+            row.ask_yes = on
+            row.updated_at = self._clock()
 
     async def zone(self, business_id: UUID) -> ZoneInfo:
         """The household's zone: its first member's, else Los Angeles."""

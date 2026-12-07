@@ -480,6 +480,27 @@ class HouseholdScreen:
             row.updated_at = self._clock()
         return key
 
+    async def remove_sticker(self, business_id: UUID, key: str) -> bool:
+        """Takes one sticker off the Pinboard (an undo); False if it's gone already."""
+
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdBoardLayoutRecord, business_id, with_for_update=True)
+            if row is None:
+                return False
+            try:
+                layout = BoardLayout.model_validate(json.loads(row.boxes))
+            except (ValueError, ValidationError):
+                return False
+            stickers = dict(layout.stickers or {})
+            if stickers.pop(key, None) is None:
+                return False
+            boxes = {k: v for k, v in layout.boxes.items() if k != key}
+            row.boxes = layout.model_copy(
+                update={"boxes": boxes, "stickers": stickers}
+            ).model_dump_json()
+            row.updated_at = self._clock()
+        return True
+
     async def changes(self, business_id: UUID, limit: int = 50) -> list[tuple[datetime, str, str]]:
         async with self._sessions() as session:
             rows = await session.scalars(
