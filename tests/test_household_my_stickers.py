@@ -67,6 +67,21 @@ def test_cut_out_keeps_transparency_and_lifts_a_plain_background() -> None:
     assert again is not None and again.digest == lifted.digest
 
 
+def test_a_tall_cut_out_touching_its_edges_still_lifts() -> None:
+    """A child cropped tight: hair, elbows and shoes reach the picture's edges."""
+
+    picture = Image.new("RGB", (120, 300), (0, 0, 0))
+    draw = ImageDraw.Draw(picture)
+    draw.rectangle((20, 0, 100, 299), fill=(230, 220, 200))
+    draw.rectangle((0, 120, 119, 140), fill=(200, 160, 140))
+    out = io.BytesIO()
+    picture.save(out, format="JPEG", quality=90)
+    lifted = PillowPictureCleaner().cut_out(out.getvalue(), plain=True)
+    assert lifted is not None
+    child = Image.open(io.BytesIO(lifted.png))
+    assert _alpha(child, (2, 2)) == 0 and _alpha(child, (child.width // 2, 2)) == 255
+
+
 @pytest.mark.asyncio
 async def test_a_texted_sticker_goes_up_and_into_mine_once(
     postgres_session_factory: async_sessionmaker[AsyncSession],

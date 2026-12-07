@@ -476,7 +476,7 @@ def _plain_background(picture: Image.Image) -> Image.Image | None:
     colours = [cast(tuple[int, int, int], picture.getpixel(xy)) for xy in edge]
     plain = tuple(sorted(c[i] for c in colours)[len(colours) // 2] for i in range(3))
     near = sum(max(abs(a - b) for a, b in zip(c, plain, strict=True)) <= 24 for c in colours)
-    if near < 0.9 * len(colours):
+    if near < 0.6 * len(colours):
         return None
     # The largest channel difference, so a navy or dark red subject on black stays.
     far = ImageChops.difference(picture, Image.new("RGB", picture.size, plain))
