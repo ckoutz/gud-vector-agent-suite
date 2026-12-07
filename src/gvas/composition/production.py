@@ -188,6 +188,7 @@ from gvas.scheduling.household.flights import KEEP as FLIGHT_KEEP
 from gvas.scheduling.household.flights import LOOKUP_CREDITS, HouseholdFlights
 from gvas.scheduling.household.groceries import HouseholdGroceries
 from gvas.scheduling.household.pictures import HouseholdPictures
+from gvas.scheduling.household.reminders import HouseholdReminders
 from gvas.scheduling.household.routines import HouseholdChoreRules
 from gvas.scheduling.household.screen import HouseholdScreen
 from gvas.scheduling.household.timers import HouseholdTimers
@@ -919,6 +920,7 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
             ),
             pictures=household_pictures(resolved, client, session_factory),
             screen=HouseholdScreen(session_factory),
+            reminders=HouseholdReminders(session_factory),
             timers=HouseholdTimers(session_factory),
             groceries=HouseholdGroceries(session_factory),
             flights=HouseholdFlights(

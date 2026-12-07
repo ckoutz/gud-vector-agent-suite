@@ -23,7 +23,9 @@ from gvas.application.owner_assistant import (
     CONFIRM_PROMPT,
     NO_CHANGE_SET_UP_NOTE,
     NOTHING_PENDING_REPLY,
+    NOTHING_TO_UNDO_REPLY,
     ONE_CHANGE_NOTE,
+    UNDO_NOTE,
     cancelled_note,
     still_waiting_note,
 )
@@ -470,3 +472,77 @@ async def test_a_model_asking_for_yes_without_a_proposal_gets_a_note(setup: Setu
     assert await setup.text("what did ana say?") == f'Ana wrote "YES, Tuesday works."{note}'
     assert await setup.text("is sam booked?") == "Yes, Sam's visit is Tue at 8:00 AM, booked."
     assert await setup.commands() == []
+
+
+class SmallNoteTool(NoteTool):
+    """A small change: done at once (no YES), and "undo" takes it back."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.undone: list[JsonValue] = []
+
+    async def instant(self, business: BusinessRecord) -> bool:
+        return True
+
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
+        return await self.apply(business, arguments), f"made-{arguments['text']}"
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        self.undone.append(made)
+        return "Took the note back."
+
+
+def _undone(setup: Setup) -> list[JsonValue]:
+    assert isinstance(setup.tool, SmallNoteTool)
+    return setup.tool.undone
+
+
+@pytest.fixture
+async def small(session_factory: async_sessionmaker[AsyncSession]) -> Setup:
+    built = Setup(session_factory)
+    built.tool = SmallNoteTool()
+    built.application = build(
+        session_factory, built.owner_replies, built.model, built.tool, built.clock
+    )
+    await seed_business(session_factory, built.business_id)
+    return built
+
+
+@pytest.mark.asyncio
+async def test_a_small_change_is_done_at_once_and_says_how_to_undo(small: Setup) -> None:
+    reply = await small.text("note milk")
+
+    assert reply == f'Done: added the note "milk". {UNDO_NOTE}'
+    assert small.tool.applied == [(small.business_id, {"text": "milk"})]
+    assert await small.text("YES") == NOTHING_PENDING_REPLY
+    assert await small.text("Undo") == "Took the note back."
+    assert _undone(small) == ["made-milk"]
+    # Only the last one, and only once.
+    assert await small.text("undo") == NOTHING_TO_UNDO_REPLY
+
+
+@pytest.mark.asyncio
+async def test_undo_only_reaches_back_ten_minutes(small: Setup) -> None:
+    await small.text("note milk")
+    small.clock.advance(timedelta(minutes=11))
+
+    assert await small.text("undo that") == NOTHING_TO_UNDO_REPLY
+    assert _undone(small) == []
+
+
+@pytest.mark.asyncio
+async def test_a_small_change_still_makes_one_change_per_text(small: Setup) -> None:
+    reply = await small.text("notes milk eggs")
+
+    assert reply.startswith(f'Done: added the note "milk". {UNDO_NOTE}')
+    assert len(small.tool.applied) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_refused_small_change_does_nothing(small: Setup) -> None:
+    await small.text("note bad")
+
+    assert small.tool.applied == []
+    assert await small.text("undo") == NOTHING_TO_UNDO_REPLY

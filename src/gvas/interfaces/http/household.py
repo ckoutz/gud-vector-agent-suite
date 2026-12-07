@@ -34,6 +34,7 @@ from gvas.scheduling.household.flight_route import HouseholdFlightRoutes
 from gvas.scheduling.household.flights import FlightError, HouseholdFlights, searched_for
 from gvas.scheduling.household.groceries import Grocery, GroceryError, HouseholdGroceries
 from gvas.scheduling.household.pictures import Card, HouseholdPictures, PictureError
+from gvas.scheduling.household.reminders import HouseholdReminders
 from gvas.scheduling.household.routines import ChoreDay, HouseholdChoreRules
 from gvas.scheduling.household.screen import (
     PALETTE,
@@ -139,6 +140,12 @@ class SettingsOut(BaseModel):
     members: list[MemberOut]
     palette: dict[str, str]
     changes: list[ChangeOut]
+    #: Whether Oma asks YES before small changes by text (Off: she just does them).
+    ask_yes: bool = False
+
+
+class AskYesIn(BaseModel):
+    on: bool
 
 
 class RingOut(BaseModel):
@@ -492,6 +499,7 @@ def create_household_display_router(
     flights: HouseholdFlights | None = None,
     flight_routes: HouseholdFlightRoutes | None = None,
     voice: HouseholdVoice | None = None,
+    reminders: HouseholdReminders | None = None,
     changes_per_hour: int = 120,
     editable_members: frozenset[str] = frozenset(),
     monotonic: Callable[[], float] = time.monotonic,
@@ -1231,6 +1239,7 @@ def create_household_display_router(
                 ChangeOut(at=at, by=by, what=what)
                 for at, by, what in await screen.changes(household, 20)
             ],  # fmt: skip
+            ask_yes=await reminders.asks_yes(household) if reminders else False,
         )
 
     def refused(error: ScreenError) -> HTTPException:
@@ -1251,6 +1260,18 @@ def create_household_display_router(
         response.headers.update(_NO_STORE)
         household, label, link_id = await opened_screen(authorization)
         await settings_allowed(household).save_values(household, link_id, body, by=label)
+        return await settings_out(household, link_id)
+
+    @router.put(path + "/settings/ask-yes", response_model=SettingsOut)
+    async def save_ask_yes(
+        body: AskYesIn, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> SettingsOut:
+        response.headers.update(_NO_STORE)
+        household, _, link_id = await opened_screen(authorization)
+        settings_allowed(household)
+        if reminders is None:
+            raise HTTPException(404, "Settings aren't on yet.", headers=_NO_STORE)
+        await reminders.set_ask_yes(household, on=body.on)
         return await settings_out(household, link_id)
 
     @router.put(path + "/board/layout", response_model=BoardLayout)

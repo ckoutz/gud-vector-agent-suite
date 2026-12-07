@@ -124,6 +124,23 @@ class HouseholdGroceries:
                 row.done_at = None
             return _of(row)
 
+    async def remove(self, business_id: UUID, item_ids: Sequence[UUID]) -> list[str]:
+        """Takes lines off the list (an undo); the texts of those taken off."""
+
+        async with self._sessions() as session, session.begin():
+            rows = await session.scalars(
+                select(HouseholdGroceryItemRecord).where(
+                    HouseholdGroceryItemRecord.business_id == business_id,
+                    HouseholdGroceryItemRecord.id.in_(list(item_ids)),
+                    HouseholdGroceryItemRecord.cleared_at.is_(None),
+                )
+            )
+            gone = []
+            for row in rows:
+                row.cleared_at = self._clock()
+                gone.append(row.text)
+        return gone
+
     async def clear_checked(self, business_id: UUID) -> int:
         async with self._sessions() as session, session.begin():
             rows = await session.scalars(

@@ -65,10 +65,14 @@ GUS_NUMBER, MOM_NUMBER = "+19255946915", "+18775411550"
 
 class FakeEvents:
     def __init__(self) -> None:
+        self.deleted: list[dict[str, Any]] = []
         self.added: list[dict[str, Any]] = []
 
     async def add(self, business_id: UUID, **event: Any) -> None:
         self.added.append({"business_id": business_id, **event})
+
+    async def delete(self, business_id: UUID, **event: Any) -> None:
+        self.deleted.append(event)
 
 
 def _household() -> Any:
@@ -558,3 +562,38 @@ def test_a_bare_yes_answers_a_question_only() -> None:
 def test_names_fold_case_spaces_and_punctuation() -> None:
     assert fold_name(" Em. ") == fold_name("em") == "em"
     assert fold_name("Cam-Cam") == fold_name("cam cam")
+
+
+@pytest.mark.asyncio
+async def test_with_yes_off_an_added_event_is_made_at_once_and_undo_deletes_it() -> None:
+    events, business = FakeEvents(), _household()
+
+    async def pacific(_: UUID) -> ZoneInfo:
+        return LA
+
+    async def no_yes(_: UUID) -> bool:
+        return False
+
+    assert await AddEvent(events, pacific).instant(business) is False  # no setting: asks YES
+    tool = AddEvent(events, pacific, asks_yes=no_yes)
+    assert await tool.instant(business) is True
+    plan = await tool.prepare(business, {"title": "Vet", "start": "2026-12-05T15:00"})
+    said, made = await tool.apply_now(business, plan.arguments)
+    assert said == 'Added "Vet" to the Family calendar.'
+    assert await tool.undo(business, made) == "Took that event off the calendar."
+    assert events.deleted == [{"event_id": UUID(str(plan.arguments["event"])), "member_id": None}]
+
+
+def test_every_small_change_has_its_own_undo() -> None:
+    from gvas.composition.household_tools import (
+        AddChore,
+        AddGroceries,
+        AddReminder,
+        AddSticker,
+        PinCard,
+        _Small,
+    )
+
+    for tool in (AddReminder, AddChore, AddGroceries, AddSticker, PinCard, AddEvent):
+        assert tool.undo is not _Small.undo, tool
+        assert tool.apply_now is not _Small.apply_now, tool
