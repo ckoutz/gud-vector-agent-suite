@@ -125,3 +125,32 @@ async def test_oma_adds_and_checks_off_groceries_after_yes(
         (False, "oat milk"),
         (True, "milk"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_small_changes_are_made_at_once_with_undo_unless_yes_is_turned_on(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    start = datetime(2026, 12, 1, 17, tzinfo=LA)
+    business_id, _ = await _household(factory, Clock(start))
+    reminders = HouseholdReminders(factory, clock=Clock(start))
+    groceries = HouseholdGroceries(factory, clock=Clock(start))
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    add = AddGroceries(reminders, groceries)
+
+    # Off until someone turns it on in Settings.
+    assert await reminders.asks_yes(business_id) is False
+    assert await add.instant(business) is True
+    plan = await add.prepare(business, {"items": ["milk", "eggs"]})
+    said, made = await add.apply_now(business, plan.arguments)
+    assert said == "Added to the shopping list: milk, eggs."
+    await groceries.add(business_id, ["bread"], by="Kitchen")
+    assert await add.undo(business, made) == "Took milk, eggs off the shopping list."
+    assert [g.text for g in await groceries.items(business_id)] == ["bread"]
+    assert await add.undo(business, made) == "Those are off the shopping list already."
+
+    await reminders.set_ask_yes(business_id, on=True)
+    assert await add.instant(business) is False
+    await reminders.set_ask_yes(business_id, on=False)
+    assert await add.instant(business) is True
