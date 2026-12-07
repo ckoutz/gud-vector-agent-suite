@@ -766,7 +766,7 @@ class OwnerAssistant:
             "owner command done without YES",
             extra={"business_id": str(command.business_id), "tool": command.tool},
         )
-        return outcome
+        return str(outcome)
 
     async def _undo(self, business: BusinessRecord, conversation_ref: str, now: datetime) -> str:
         """Takes back the last change made without a YES in this thread."""
