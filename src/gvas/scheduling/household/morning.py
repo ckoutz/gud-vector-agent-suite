@@ -38,6 +38,12 @@ def _at(value: date | datetime, zone: ZoneInfo) -> str:
     return local.strftime("%I:%M %p").lstrip("0").replace(":00 ", " ")
 
 
+def _appointment_key(event: DisplayEvent) -> str:
+    # A calendar copy gets new row ids; Google's own id (or the title) stays put.
+    ref = event.external_id or event.title
+    return f"appointment:{ref[:120]}:{event.start.isoformat()}"
+
+
 class HouseholdMorning:
     def __init__(
         self,
@@ -199,15 +205,14 @@ class HouseholdMorning:
         soon = [e for e in events if not e.all_day and isinstance(e.start, datetime)
                 and now < e.start <= now + APPOINTMENT_BEFORE]  # fmt: skip
         fresh = [e for e in soon
-                 if await self._claim(business_id, f"appointment:{e.id}:{e.start.isoformat()}",
-                                      today, counts=False)]  # fmt: skip
+                 if await self._claim(business_id, _appointment_key(e), today, counts=False)]  # fmt: skip
         if fresh:
             key = f"appointments:{fresh[0].id}:{now.isoformat()}"
             if await self._claim(business_id, key, today, counts=True):
                 text = "In about an hour: " + "; ".join(
                     f"{e.title} at {_at(e.start, zone)}" for e in fresh
                 )
-                keys = [key] + [f"appointment:{e.id}:{e.start.isoformat()}" for e in fresh]
+                keys = [key] + [_appointment_key(e) for e in fresh]
                 sent += await self._send(texter, business_id, text, keys)
         if CHORES_AT <= now.time() < CHORES_UNTIL:
             open_due = await self._due(business_id, zone, today)
