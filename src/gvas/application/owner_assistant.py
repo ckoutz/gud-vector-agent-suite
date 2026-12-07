@@ -638,10 +638,11 @@ class OwnerAssistant:
                 extra={"business_id": str(business_id), "alert": "owner_assistant_setup"},
             )
             await self._alert(business_id, request.business_name, str(error))
-            return SETUP_REPLY
+            return done[0] if done else SETUP_REPLY
         except OwnerAssistantError:
             logger.warning("owner assistant failed", exc_info=True)
-            return UNAVAILABLE_REPLY
+            # A change already made is still said, so it isn't asked for twice.
+            return done[0] if done else UNAVAILABLE_REPLY
         if done:
             return f"{done[0]}\n\n{ONE_CHANGE_NOTE}" if more_asked else done[0]
         if staged:
