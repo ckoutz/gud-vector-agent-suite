@@ -839,11 +839,13 @@ class OwnerAssistant:
         last = undoable[0]
         batch = last.arguments.get("batch")
         group = [c for c in undoable if batch and c.arguments.get("batch") == batch] or [last]
-        # A follow-up they offered (an invite's RSVP to-do) goes with them.
+        # A follow-up they offered (an invite's RSVP to-do; asked by no text of
+        # its own) goes with them; a separate request waiting for YES stays.
         offered = await self._pending(business.business_id, now)
         if (
             offered is not None
             and offered.conversation_ref == thread
+            and not offered.requested_text
             and offered.created_at >= group[-1].created_at
         ):
             await self._close(offered, OwnerCommandState.CANCELLED, now)

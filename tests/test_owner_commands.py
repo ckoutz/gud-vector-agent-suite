@@ -571,6 +571,19 @@ async def test_a_refusal_beside_small_changes_done_is_said_and_one_follow_up_is_
     assert await small.text("undo") == "Took all 2 back."
     assert await small.text("YES") == NOTHING_PENDING_REPLY
 
+    # A separate request waiting for YES isn't dropped by "undo".
+    await small.text("note bread")
+    asks_yes = small.tool.instant
+
+    async def never(business: BusinessRecord) -> bool:
+        return False
+
+    small.tool.instant = never  # type: ignore[method-assign]
+    await small.text("note gate")
+    small.tool.instant = asks_yes  # type: ignore[method-assign]
+    assert await small.text("undo") == "Took the note back."
+    assert (await small.text("YES")).startswith('Done: added the note "gate".')
+
     # A refusal before a different item done is still said.
     reply = await small.text("notes bad jam")
     assert reply.endswith("Not done: that note isn't allowed")
