@@ -1850,6 +1850,12 @@ class HouseholdAwareAnswering:
         self._clock = clock
         self._calendar = HouseholdCalendar(sessions)
 
+    async def _waiting_for_yes(self, business_id: BusinessId) -> bool:
+        """A YES belongs to Oma's own question (a reminder, a change) before dinner's."""
+
+        waiting = getattr(self._owner, "waiting_for_yes", None)
+        return bool(waiting and await waiting(business_id))
+
     async def answer(
         self,
         business_id: BusinessId,
@@ -1875,10 +1881,15 @@ class HouseholdAwareAnswering:
             vote = (
                 parse_vote(text) if plan is not None and plan.state in (OPEN, ASK_CHOOSE) else None
             )
-            if plan is not None and plan.state == ASK_CHOOSE and is_yes(text):
+            if (
+                plan is not None
+                and plan.state == ASK_CHOOSE
+                and is_yes(text)
+                and not await self._waiting_for_yes(business_id)
+            ):
                 vote = PICK
             if vote is not None and plan is not None and sender in plan.voters:
-                return await self._dinner.vote(UUID(str(business_id)), sender, vote)
+                return await self._dinner.vote(UUID(str(business_id)), sender, vote, by_text=True)
         if not history and conversation_ref:
             history = await self._thread(UUID(str(business_id)), said, conversation_ref, sender)
         token = SENDER.set(sender)

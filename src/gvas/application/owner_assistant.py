@@ -672,6 +672,9 @@ class OwnerAssistant:
             reply = reply[: limit - 1].rstrip() + "…"
         return reply + note
 
+    async def waiting_for_yes(self, business_id: BusinessId) -> bool:
+        return await self._pending(business_id, self._now()) is not None
+
     async def _pending(self, business_id: BusinessId, now: datetime) -> OwnerCommand | None:
         """The live proposal, if any; one past its time is closed as expired."""
 
