@@ -41,14 +41,14 @@ PICK = -1  # "just pick for us"
 
 # A whole reply only, so "can you pick up milk?" or "no, move it to 7" stay with Oma.
 _FILLER = r"(?:(?:ugh|ok|okay|hmm|honestly|just|please|oma)[,\s]+)*"
-_END = r"[\s.!?]*(?:(?:lol|please|thanks|thx|haha)[\s.!?]*)?$"
+_END = r"[\s.!?)]*(?:(?:lol|please|thanks|thx|haha)[\s.!?)]*)?$"
 _NUMBER = re.compile(rf"^\s*{_FILLER}(?:#|no\.?\s*|number\s*|option\s*)?([123]){_END}", re.I)
 _NONE = re.compile(
     rf"^\s*{_FILLER}(?:none|no|nope|neither|nah|none of (?:them|those|these)){_END}", re.I
 )
 _PICK = re.compile(
     rf"^\s*{_FILLER}(?:just )?(?:pick for us|choose for us|you pick|you choose|you decide|"
-    rf"surprise us|dealer'?s choice|whatever you (?:want|think)|pick one|"
+    rf"surprise us|dealer'?s choice|whatever you (?:want|think)|pick one|pick|choose|"
     rf"(?:pick|choose) for us)(?: oma)?{_END}",
     re.I,
 )

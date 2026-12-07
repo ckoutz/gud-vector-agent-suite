@@ -39,6 +39,8 @@ def test_votes_read_from_texts_with_typos() -> None:
     ]  # fmt: skip
     assert parse_vote("ugh just pick for us") == PICK
     assert parse_vote("you choose lol") == PICK
+    assert parse_vote("just pick") == PICK
+    assert parse_vote("2)") == 2
     for other in ("2 kids at practice tonight", "Can you pick up milk?", "No, move it to 7 PM"):
         assert parse_vote(other) is None
 
