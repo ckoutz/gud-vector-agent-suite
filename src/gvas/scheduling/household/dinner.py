@@ -205,7 +205,10 @@ class HouseholdDinner:
                 select(HouseholdDinnerRoundRecord)
                 .where(HouseholdDinnerRoundRecord.business_id == business_id,
                        HouseholdDinnerRoundRecord.day == today)
-                .order_by(HouseholdDinnerRoundRecord.round.desc())
+                .order_by(
+                    (HouseholdDinnerRoundRecord.state == DECIDED).desc(),
+                    HouseholdDinnerRoundRecord.round.desc(),
+                )
                 .limit(1)
             )  # fmt: skip
         if row is None:
@@ -266,13 +269,16 @@ class HouseholdDinner:
                 (recent if row.winner == n else turned_down).append(idea.title)
         return recent, turned_down
 
-    async def _save(self, plan: DinnerRound, **values: object) -> None:
+    async def _save(self, plan: DinnerRound, **values: object) -> bool:
+        """Only while the round is still as read; False when another reply moved it on."""
+
         async with self._sessions() as session, session.begin():
             row = await session.get(HouseholdDinnerRoundRecord, plan.id, with_for_update=True)
-            if row is None:
-                return
+            if row is None or row.state != plan.state:
+                return False
             for name, value in values.items():
                 setattr(row, name, value)
+            return True
 
     @staticmethod
     def _notice(plan: DinnerRound) -> tuple[str, str] | None:
@@ -370,8 +376,15 @@ class HouseholdDinner:
         if not voted:
             await self._save(plan, state=LAPSED, decided_at=self._clock())
             return True
-        if plan.round < ROUNDS and await self._open(business_id, plan.day, plan.round + 1):
-            await self._save(plan, state=LAPSED, decided_at=self._clock(), said="No match.")
+        if plan.round < ROUNDS and (
+            fresh := await self._open(business_id, plan.day, plan.round + 1)
+        ):
+            if not await self._save(plan, state=LAPSED, decided_at=self._clock(), said="No match."):
+                # Decided meanwhile ("just pick for us" while the ideas were coming).
+                async with self._sessions() as session, session.begin():
+                    row = await session.get(HouseholdDinnerRoundRecord, fresh.id)
+                    if row is not None:
+                        await session.delete(row)
             return True
         # Second round, or no fresh ideas to be had: Oma offers to choose from these.
         await self._save(plan, state=ASK_CHOOSE, said="Still no match. Want me to choose?")
@@ -384,12 +397,15 @@ class HouseholdDinner:
             g.text.casefold() for g in await self._groceries.items(business_id)
         }
         missing = [i for i in idea.ingredients if i.casefold() not in have]
-        if missing:
-            await self._groceries.add(business_id, missing, by="Oma")
         text = f"Tonight: {idea.title}. {why}."
         if missing:
             text += " Added " + ", ".join(missing) + " to the shopping list."
-        await self._save(plan, state=DECIDED, winner=pick, said=text, decided_at=self._clock())
+        if missing and await self._save(
+            plan, state=DECIDED, winner=pick, said=text, decided_at=self._clock()
+        ):
+            await self._groceries.add(business_id, missing, by="Oma")
+        elif not missing:
+            await self._save(plan, state=DECIDED, winner=pick, said=text, decided_at=self._clock())
 
     async def send_due(self, texter: ReminderTexter | None) -> None:
         """The worker's round: open today's ideas at 3:30, settle after 45 minutes, and
