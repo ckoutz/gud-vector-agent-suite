@@ -608,11 +608,13 @@ class OwnerAssistant:
         batch = uuid4().hex
         more_asked: list[str] = []
         # Small changes refused beside ones done, said with them; a refusal the
-        # same tool then got past (a retry) is dropped.
-        refused: list[tuple[str, str]] = []
+        # same tool then got past for the same item (a retry) is dropped.
+        refused: list[tuple[str, Mapping[str, Any], str]] = []
 
-        def refuse(name: str, refusal: OwnerChangeRefusedError) -> dict[str, str]:
-            refused.append((name, str(refusal)))
+        def refuse(
+            name: str, args: Mapping[str, Any], refusal: OwnerChangeRefusedError
+        ) -> dict[str, str]:
+            refused.append((name, args, str(refusal)))
             return {"error": str(refusal)}
 
         def said() -> str:
@@ -632,7 +634,7 @@ class OwnerAssistant:
                     "owner command refused",
                     extra={"business_id": str(business_id), "tool": name},
                 )
-                return refuse(name, refusal)
+                return refuse(name, args, refusal)
             instant = getattr(change, "instant", None)
             if instant is not None and await instant(business):
                 try:
@@ -640,8 +642,8 @@ class OwnerAssistant:
                         business, change, plan, text, conversation_ref, batch
                     )
                 except OwnerChangeRefusedError as refusal:
-                    return refuse(name, refusal)
-                refused[:] = [r for r in refused if r[0] != name]
+                    return refuse(name, args, refusal)
+                refused[:] = [r for r in refused if not (r[0] == name and _same_item(r[1], args))]
                 done.append((change, command))
                 return {"done": command.outcome, "status": "done already, no YES needed"}
             if done:
@@ -681,7 +683,7 @@ class OwnerAssistant:
                         reply += offered
                         break
             if refused:
-                reply += "\n\nNot done: " + " ".join(dict.fromkeys(r for _, r in refused))
+                reply += "\n\nNot done: " + " ".join(dict.fromkeys(r for _, _, r in refused))
             return f"{reply}\n\n{ONE_CHANGE_NOTE}" if more_asked else reply
         if staged:
             change, plan = staged[0]
@@ -837,6 +839,14 @@ class OwnerAssistant:
         last = undoable[0]
         batch = last.arguments.get("batch")
         group = [c for c in undoable if batch and c.arguments.get("batch") == batch] or [last]
+        # A follow-up they offered (an invite's RSVP to-do) goes with them.
+        offered = await self._pending(business.business_id, now)
+        if (
+            offered is not None
+            and offered.conversation_ref == thread
+            and offered.created_at >= group[-1].created_at
+        ):
+            await self._close(offered, OwnerCommandState.CANCELLED, now)
         replies: list[str] = []
         for command in group:  # newest first
             async with self._unit_of_work_factory() as unit_of_work:
@@ -922,6 +932,16 @@ class OwnerAssistant:
             business, next_change, offered[1], "", command.conversation_ref, keyed=True
         )
         return f"{done}\n\n{proposal}"
+
+
+def _same_item(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    """Two calls name the same thing (a word arg of three letters or more matches)."""
+
+    return any(
+        isinstance(v, str) and len(v.strip()) >= 3 and isinstance(b.get(k), str)
+        and v.strip().casefold() == str(b[k]).strip().casefold()
+        for k, v in a.items()
+    )  # fmt: skip
 
 
 def _just_asked(history: tuple[tuple[str, str], ...]) -> bool:

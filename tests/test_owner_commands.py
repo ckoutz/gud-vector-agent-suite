@@ -567,6 +567,13 @@ async def test_a_refusal_beside_small_changes_done_is_said_and_one_follow_up_is_
         'Done: added the note "eggs".\nDone: added the note "chain".\n'
         f'{UNDO_ALL_NOTE}\n\nI will add the note "next".\n\n{CONFIRM_PROMPT}'
     )
+    # Undo takes the offer back too.
+    assert await small.text("undo") == "Took all 2 back."
+    assert await small.text("YES") == NOTHING_PENDING_REPLY
+
+    # A refusal before a different item done is still said.
+    reply = await small.text("notes bad jam")
+    assert reply.endswith("Not done: that note isn't allowed")
 
 
 @pytest.mark.asyncio
