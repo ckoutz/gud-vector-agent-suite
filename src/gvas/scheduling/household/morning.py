@@ -18,7 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from gvas.scheduling.household.calendar import DisplayEvent, HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display_events import KEPT_OFF_SCREEN
-from gvas.scheduling.household.records import HouseholdNudgeRecord, HouseholdTextConsentRecord
+from gvas.scheduling.household.records import (
+    HouseholdDisplayLinkRecord,
+    HouseholdNudgeRecord,
+    HouseholdTextConsentRecord,
+)
 from gvas.scheduling.household.reminders import HouseholdReminders, ReminderTexter, in_quiet_hours
 from gvas.scheduling.household.weather import HouseholdWeather
 
@@ -172,12 +176,18 @@ class HouseholdMorning:
 
     async def _households(self) -> list[UUID]:
         async with self._sessions() as session:
-            found = await session.scalars(
-                select(HouseholdTextConsentRecord.business_id)
-                .where(HouseholdTextConsentRecord.revoked_at.is_(None))
-                .distinct()
+            texted = await session.scalars(
+                select(HouseholdTextConsentRecord.business_id).where(
+                    HouseholdTextConsentRecord.revoked_at.is_(None)
+                )
             )
-            return list(found)
+            # A paired screen gets its morning card even with nobody to text.
+            screens = await session.scalars(
+                select(HouseholdDisplayLinkRecord.business_id).where(
+                    HouseholdDisplayLinkRecord.revoked_at.is_(None)
+                )
+            )
+            return sorted(set(texted) | set(screens))
 
     async def send_due(self, texter: ReminderTexter | None) -> int:
         """One round for every household: whatever is due now goes out once."""
