@@ -1291,7 +1291,8 @@ def _on(year: int, month: int, day: int) -> date:
 
 
 #: (days before, words) for a yearly date's reminders, sent at 9 AM.
-YEARLY_NUDGES = ((7, "is in a week"), (1, "is tomorrow"))
+# Worded without "tomorrow": across a leap day the repeat can land a day off.
+YEARLY_NUDGES = ((7, "is coming up on"), (1, "is almost here:"))
 
 
 class AddYearly(_Small, _Change):
@@ -1397,7 +1398,7 @@ class AddYearly(_Small, _Change):
             made.append(
                 str(
                     await self._reminders.add(
-                        household, title=f"{arguments['what']} {words} ({on:%b} {on.day})",
+                        household, title=f"{arguments['what']} {words} {on:%b} {on.day}",
                         due_at=due, repeat=MONTHLY, every=12, zone=zone,
                         private_to=UUID(str(private)) if private else None,
                     )

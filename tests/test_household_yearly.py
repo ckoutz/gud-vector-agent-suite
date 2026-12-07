@@ -49,8 +49,8 @@ async def test_a_birthday_is_a_yearly_family_event_with_two_reminders_and_undo(
     assert added["description"] == "Since 1956."
     nudges = sorted(await reminders.reminders(business_id), key=lambda r: r.due_at)
     assert [(r.title, r.repeat, r.every) for r in nudges] == [
-        ("Mom's birthday is in a week (Mar 3)", "monthly", 12),
-        ("Mom's birthday is tomorrow (Mar 3)", "monthly", 12),
+        ("Mom's birthday is coming up on Mar 3", "monthly", 12),
+        ("Mom's birthday is almost here: Mar 3", "monthly", 12),
     ]
     assert nudges[0].due_at == datetime.combine(first - timedelta(days=7), time(9), LA)
     assert await tool.undo(business, made) == "Took that date and its reminders back."
