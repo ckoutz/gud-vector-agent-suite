@@ -391,6 +391,19 @@ async def test_the_screen_puts_on_shows_and_takes_down_day_stickers(
         assert gift_out["looks"]["2027-03-01"] == {
             "turn": 30, "size": 0.5, "x": 0.25, "y": 1.0, "nx": -0.2, "ny": 0.1,
         }  # fmt: skip
+        # A move alone on every day: each keeps its own turn and size.
+        spot_only = {"day": "2027-04-01", "nx": 0.05, "ny": -0.1, "every": True}
+        assert (await api.put(look, json=spot_only, headers=key(kitchen))).status_code == 204
+        assert (await api.put(look, json={**spot_only, "every": False},
+                              headers=key(kitchen))).status_code == 422  # fmt: skip
+        out = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
+        gift_out = [d for d in out.json()["day_stickers"] if d["kind"] == "gift"][0]
+        assert gift_out["looks"]["2027-03-01"] == {
+            "turn": 30, "size": 0.5, "x": 0.25, "y": 1.0, "nx": 0.05, "ny": -0.1,
+        }  # fmt: skip
+        assert gift_out["every_look"] == {
+            "turn": 10, "size": 0.5, "x": None, "y": None, "nx": 0.05, "ny": -0.1,
+        }  # fmt: skip
 
         # A birthday's own sticker: changed, then back to the cake.
         emily = uuid4()

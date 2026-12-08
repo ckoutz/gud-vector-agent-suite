@@ -106,6 +106,8 @@ def monthly_label(day: int) -> str:
 
 LOOK_TURN = 180
 LOOK_SIZES = (0.3, 1.0)
+#: A day's look before anyone changes it (the site's usual turn and size).
+LOOK_USUAL = {"turn": 0, "size": 0.9}
 #: How far Month and Week may nudge a sticker from its corner (share of its biggest there).
 LOOK_NUDGE = 0.5
 #: The key in ``looks`` for a repeating sticker's look on all its days.
@@ -403,8 +405,8 @@ class HouseholdDayStickers:
         sticker_id: UUID,
         on: date,
         *,
-        turn: int,
-        size: float,
+        turn: int | None = None,
+        size: float | None = None,
         x: float | None = None,
         y: float | None = None,
         nx: float | None = None,
@@ -413,13 +415,15 @@ class HouseholdDayStickers:
     ) -> bool:
         """How the sticker sits on ``on`` (turned, sized and placed, that day
         only); False if it's gone already. With ``every``, a repeating one takes
-        what's given on all its days (what isn't given stays as each day has it)."""
+        what's given on all its days (what isn't given stays as each day has it);
+        only then may ``turn`` and ``size`` be left out (a move alone)."""
 
         spots = [v for v in (x, y) if v is not None]
         nudges = [v for v in (nx, ny) if v is not None]
         if (
-            not -LOOK_TURN <= turn <= LOOK_TURN
-            or not LOOK_SIZES[0] <= size <= LOOK_SIZES[1]
+            (not every and (turn is None or size is None))
+            or (turn is not None and not -LOOK_TURN <= turn <= LOOK_TURN)
+            or (size is not None and not LOOK_SIZES[0] <= size <= LOOK_SIZES[1])
             or any(not 0 <= v <= 1 for v in spots)
             or any(not -LOOK_NUDGE <= v <= LOOK_NUDGE for v in nudges)
         ):
@@ -430,15 +434,17 @@ class HouseholdDayStickers:
                 return False
             if not _of(row).on(on):
                 raise DayStickerError(f"That sticker isn't on {day_label(on)}.")
-            given: dict[str, float] = {"turn": turn, "size": round(size, 3)}
-            given |= {
-                k: round(v, 3) for k, v in (("x", x), ("y", y), ("nx", nx), ("ny", ny))
+            given: dict[str, float] = {
+                k: round(v, 3)
+                for k, v in (
+                    ("turn", turn), ("size", size), ("x", x), ("y", y), ("nx", nx), ("ny", ny)
+                )
                 if v is not None
             }  # fmt: skip
             looks = dict(row.looks or {})
             if every and (row.repeat == "month" or row.year is None):
                 row.looks = {k: {**v, **given} for k, v in looks.items()} | {
-                    EVERY: {**looks.get(EVERY, {}), **given}
+                    EVERY: {**looks.get(EVERY, LOOK_USUAL), **given}
                 }
                 return True
             # That day only: what isn't given stays as it shows there now.
