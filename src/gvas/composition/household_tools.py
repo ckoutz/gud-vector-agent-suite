@@ -924,8 +924,11 @@ class AddDaySticker(_Small, _Change):
         made = made.get("made") if isinstance(made, dict) else made
         gone = await self._days.remove(household, UUID(str(made)))
         if isinstance(replaced, list):
-            await self._days.put_back(household, [r for r in replaced if isinstance(r, dict)])
-            return "Took that sticker off the day and put the earlier one back."
+            if await self._days.put_back(household, [r for r in replaced if isinstance(r, dict)]):
+                return "Took that sticker off the day and put the earlier one back."
+            return (
+                "Took that sticker off the day. The earlier one stays off: the day has another now."
+            )
         if gone:
             return "Took that sticker off the day."
         return "That sticker is off the day already."

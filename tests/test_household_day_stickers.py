@@ -162,6 +162,21 @@ async def test_texting_put_the_tree_on_dec_24_and_undo(
     )
     on_18 = [d for d in await days.stickers(business_id) if d.on(date(2031, 8, 18))]
     assert [(d.id, d.kind) for d in on_18] == [(heart, "heart")]
+    # Undo after the day got another sticker leaves that one alone.
+    plan = await tool.prepare(business, {**asked, "replace": True})
+    _, made = await tool.apply_now(business, plan.arguments)
+    star = next(d.id for d in await days.stickers(business_id) if d.kind == "star")
+    assert await days.remove(business_id, star)
+    gift = await days.add(business_id, date(2031, 8, 18), "gift")
+    assert await tool.undo(business, made) == (
+        "Took that sticker off the day. The earlier one stays off: the day has another now."
+    )
+    on_18 = [d for d in await days.stickers(business_id) if d.on(date(2031, 8, 18))]
+    assert [d.id for d in on_18] == [gift]
+    # An every-year swap leaves earlier years' stickers be.
+    past = await days.add(business_id, date(2026, 12, 20), "tree")
+    await days.replace(business_id, date(2027, 12, 20), "star", every_year=True)
+    assert past in {d.id for d in await days.stickers(business_id)}
 
 
 @pytest.mark.asyncio
