@@ -854,7 +854,8 @@ class AddDaySticker(_Small, _Change):
             if not 1 <= month <= 12:
                 raise OwnerChangeRefusedError("Say the month it starts, like January.")
         else:
-            y, month = today.year, today.month
+            # "starting 2027": from its January.
+            y, month = (year, 1) if year > today.year else (today.year, today.month)
         on = date(y, month, min(day, calendar.monthrange(y, month)[1]))
         while on < today:
             y, month = (y + 1, 1) if month == 12 else (y, month + 1)

@@ -343,6 +343,11 @@ async def test_texting_the_bunny_on_the_first_of_every_month(
     )
     assert plan.summary.startswith("Put the Bunny sticker on the 1st of every month, from ")
     assert date.fromisoformat(str(plan.arguments["on"])) >= datetime.now(LA).date()
+    later = datetime.now(LA).year + 2
+    plan = await tool.prepare(
+        business, {"sticker": "bunny", "month": None, "year": later, "day": 1, "every_month": True}
+    )
+    assert plan.arguments["on"] == f"{later}-01-01"
     plan = await tool.prepare(business, {"sticker": "bunny", "day": 31, "every_month": True})
     assert plan.summary.startswith("Put the Bunny sticker on the 31st of every month (the last")
     reply, _ = await tool.apply_now(business, plan.arguments)
