@@ -462,9 +462,9 @@ PLAIN_NEAR = 18
 #: Along the edges: how near the background colour counts, the share of the edge
 #: a colour other than black or white must cover, and how little it may vary
 #: (a subject in one colour along an edge, like a blue shirt, never covers it all).
-EDGE_NEAR = 24
-EDGE_SHARE = 0.9
-EDGE_SPREAD = 12
+RING_NEAR = 24
+RING_SHARE = 0.9
+RING_SPREAD = 12
 
 
 def _opened(image: bytes) -> Image.Image:
@@ -496,15 +496,15 @@ def _edge_backgrounds(colours: list[tuple[int, int, int]]) -> list[tuple[int, in
     None when the edge is the subject or too busy to tell."""
 
     plain = _median(colours)
-    near = [c for c in colours if _apart(c, plain) <= EDGE_NEAR]
+    near = [c for c in colours if _apart(c, plain) <= RING_NEAR]
     if max(plain) <= 40 or min(plain) >= 215:
         return [plain] if len(near) >= 0.6 * len(colours) else None
-    if len(near) >= EDGE_SHARE * len(colours) and all(
-        pstdev(c[i] for c in near) <= EDGE_SPREAD for i in range(3)
+    if len(near) >= RING_SHARE * len(colours) and all(
+        pstdev(c[i] for c in near) <= RING_SPREAD for i in range(3)
     ):
         return [plain]
     greys = [c for c in colours if max(c) - min(c) <= 16]
-    if len(greys) < EDGE_SHARE * len(colours):
+    if len(greys) < RING_SHARE * len(colours):
         return None
     shade = sorted(sum(c) for c in greys)
     middle = (shade[0] + shade[-1]) / 2
@@ -513,7 +513,7 @@ def _edge_backgrounds(colours: list[tuple[int, int, int]]) -> list[tuple[int, in
         return None
     tiles = [_median(g) for g in pair]
     if any(
-        sum(_apart(c, t) <= EDGE_NEAR for c in g) < EDGE_SHARE * len(g)
+        sum(_apart(c, t) <= RING_NEAR for c in g) < RING_SHARE * len(g)
         for g, t in zip(pair, tiles, strict=True)
     ):
         return None
