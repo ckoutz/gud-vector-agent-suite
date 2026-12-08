@@ -43,6 +43,19 @@ class DayStickerError(ValueError):
 
 
 @dataclass(frozen=True)
+class DayLook:
+    """How a sticker sits on one day in the Day view's sticker zone: turned
+    (degrees), sized (share of the biggest that fits) and placed (``x``/``y``,
+    0-1 across the room left in the zone; None: its usual spot)."""
+
+    day: date
+    turn: int
+    size: float
+    x: float | None = None
+    y: float | None = None
+
+
+@dataclass(frozen=True)
 class DaySticker:
     id: UUID
     #: None: every year on that month and day.
@@ -54,8 +67,8 @@ class DaySticker:
     repeat: str | None = None
     #: Days a repeating sticker was taken off just for that day.
     skips: tuple[date, ...] = ()
-    #: How it sits on a day it shows on: (day, turn in degrees, size 0.3-1).
-    looks: tuple[tuple[date, int, float], ...] = ()
+    #: How it sits on the days it was turned, sized or moved.
+    looks: tuple[DayLook, ...] = ()
 
     def on(self, when: date) -> bool:
         """Whether it shows on ``when``."""
@@ -89,9 +102,12 @@ LOOK_SIZES = (0.3, 1.0)
 
 def _of(r: HouseholdDayStickerRecord) -> DaySticker:
     looks = tuple(
-        (date.fromisoformat(day), int(look["turn"]), float(look["size"]))
+        DayLook(
+            date.fromisoformat(day), int(look["turn"]), float(look["size"]),
+            look.get("x"), look.get("y"),
+        )
         for day, look in sorted((r.looks or {}).items())
-    )
+    )  # fmt: skip
     return DaySticker(r.id, r.year, r.month, r.day, r.kind, r.repeat, tuple(r.skips or ()), looks)
 
 
@@ -240,13 +256,26 @@ class HouseholdDayStickers:
             return True
 
     async def set_look(
-        self, business_id: UUID, sticker_id: UUID, on: date, *, turn: int, size: float
+        self,
+        business_id: UUID,
+        sticker_id: UUID,
+        on: date,
+        *,
+        turn: int,
+        size: float,
+        x: float | None = None,
+        y: float | None = None,
     ) -> bool:
-        """How the sticker sits on ``on`` (turned and sized, that day only);
-        False if it's gone already."""
+        """How the sticker sits on ``on`` (turned, sized and placed, that day
+        only); False if it's gone already."""
 
-        if not -LOOK_TURN <= turn <= LOOK_TURN or not LOOK_SIZES[0] <= size <= LOOK_SIZES[1]:
-            raise DayStickerError("Turn it at most halfway round, and keep it in the strip.")
+        spots = [v for v in (x, y) if v is not None]
+        if (
+            not -LOOK_TURN <= turn <= LOOK_TURN
+            or not LOOK_SIZES[0] <= size <= LOOK_SIZES[1]
+            or any(not 0 <= v <= 1 for v in spots)
+        ):
+            raise DayStickerError("Turn it at most halfway round, and keep it in its space.")
         async with self._sessions() as session, session.begin():
             row = await session.get(HouseholdDayStickerRecord, sticker_id, with_for_update=True)
             if row is None or row.business_id != business_id:
@@ -255,7 +284,12 @@ class HouseholdDayStickers:
                 raise DayStickerError(f"That sticker isn't on {day_label(on)}.")
             row.looks = {
                 **(row.looks or {}),
-                on.isoformat(): {"turn": turn, "size": round(size, 3)},
+                on.isoformat(): {
+                    "turn": turn,
+                    "size": round(size, 3),
+                    **({"x": round(x, 3)} if x is not None else {}),
+                    **({"y": round(y, 3)} if y is not None else {}),
+                },  # fmt: skip
             }
             return True
 

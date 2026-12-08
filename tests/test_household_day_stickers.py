@@ -282,7 +282,15 @@ async def test_the_screen_puts_on_shows_and_takes_down_day_stickers(
                               headers=key(kitchen))).status_code == 404  # fmt: skip
         looked = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
         assert [d["looks"] for d in looked.json()["day_stickers"] if d["kind"] == "gift"] == [
-            {"2027-03-01": {"turn": 20, "size": 0.6}}
+            {"2027-03-01": {"turn": 20, "size": 0.6, "x": None, "y": None}}
+        ]
+        moved = {**turned, "x": 0.25, "y": 1}
+        assert (await api.put(look, json=moved, headers=key(kitchen))).status_code == 204
+        assert (await api.put(look, json={**moved, "x": 1.2},
+                              headers=key(kitchen))).status_code == 422  # fmt: skip
+        placed = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
+        assert [d["looks"] for d in placed.json()["day_stickers"] if d["kind"] == "gift"] == [
+            {"2027-03-01": {"turn": -25, "size": 0.9, "x": 0.25, "y": 1.0}}
         ]
         assert [d["looks"] for d in looked.json()["day_stickers"] if d["kind"] == "🎄"] == [{}]
 

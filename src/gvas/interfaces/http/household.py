@@ -543,6 +543,9 @@ class YearlyOut(BaseModel):
 class DayLookOut(BaseModel):
     turn: int
     size: float
+    #: 0-1 across the room left in the Day view's sticker zone; None: its usual spot.
+    x: float | None = None
+    y: float | None = None
 
 
 class DayStickerOut(BaseModel):
@@ -559,8 +562,8 @@ class DayStickerOut(BaseModel):
     repeat: Literal["month", "year"] | None = None
     #: Days a repeating one was taken off just for that day.
     skips: list[date] = []
-    #: How it sits on a day: turned (degrees) and sized (share of the Day
-    #: view's header strip), by date.
+    #: How it sits on a day: turned (degrees), sized (share of the biggest that
+    #: fits the Day view's sticker zone) and placed, by date.
     looks: dict[date, DayLookOut] = {}
 
 
@@ -568,6 +571,8 @@ class DayLookIn(BaseModel):
     day: date
     turn: int = Field(ge=-180, le=180)
     size: float = Field(ge=0.3, le=1.0)
+    x: float | None = Field(default=None, ge=0, le=1)
+    y: float | None = Field(default=None, ge=0, le=1)
 
 
 def _day_sticker_out(d: DaySticker) -> DayStickerOut:
@@ -575,7 +580,9 @@ def _day_sticker_out(d: DaySticker) -> DayStickerOut:
     return DayStickerOut(
         id=str(d.id), year=d.year, month=d.month, day=d.day, kind=d.kind, repeat=repeat,
         skips=list(d.skips),
-        looks={day: DayLookOut(turn=turn, size=size) for day, turn, size in d.looks},
+        looks={
+            k.day: DayLookOut(turn=k.turn, size=k.size, x=k.x, y=k.y) for k in d.looks
+        },
     )  # fmt: skip
 
 
@@ -1652,8 +1659,9 @@ def create_household_display_router(
         household, _, _ = await opened_screen(authorization)
         try:
             kept = await day_stickers_on(household).set_look(
-                household, sticker_id, body.day, turn=body.turn, size=body.size
-            )
+                household, sticker_id, body.day, turn=body.turn, size=body.size,
+                x=body.x, y=body.y,
+            )  # fmt: skip
         except DayStickerError as error:
             raise HTTPException(422, str(error), headers=_NO_STORE) from error
         if not kept:
