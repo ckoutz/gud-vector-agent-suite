@@ -452,6 +452,10 @@ def _jpeg(picture: Image.Image, size: tuple[int, int]) -> tuple[bytes, int, int]
 
 #: A sticker's longest side once cut out.
 STICKER_SIDE = 600
+# The board's copy of a sticker: its long side, and the room left on every side
+# (a share of each side) for the outline and shadow drawn on it.
+BOARD_STICKER_SIDE = 480
+BOARD_STICKER_MARGIN = 0.18
 #: How far (brightness) from the plain background a pixel may be and still be background.
 PLAIN_NEAR = 18
 
@@ -494,6 +498,33 @@ def _plain_background(picture: Image.Image) -> Image.Image | None:
 
 
 class PillowPictureCleaner:
+    def board_sticker(self, png: bytes) -> bytes:
+        subject = _opened(png).convert("RGBA")
+        subject.thumbnail((BOARD_STICKER_SIDE, BOARD_STICKER_SIDE), Image.Resampling.LANCZOS)
+        w, h = subject.size
+        side = max(w, h)
+        mx, my = round(w * BOARD_STICKER_MARGIN), round(h * BOARD_STICKER_MARGIN)
+        size = (w + 2 * mx, h + 2 * my)
+        alpha = Image.new("L", size, 0)
+        alpha.paste(subject.getchannel("A"), (mx, my))
+        # Sized to the sticker, so they look the same at any size on the board.
+        ring = max(2, round(side * 0.012)) * 2 + 1
+        outline = alpha.filter(ImageFilter.MaxFilter(ring)).filter(ImageFilter.GaussianBlur(0.8))
+        shadow = Image.new("L", size, 0)
+        shadow.paste(outline, (0, round(side * 0.03)))
+        shadow = shadow.filter(ImageFilter.GaussianBlur(side * 0.02)).point(lambda v: v * 35 // 100)
+        board = Image.new("RGBA", size, (0, 0, 0, 0))
+        board.paste((0, 0, 0, 255), (0, 0), shadow)
+        white = Image.new("RGBA", size, "white")
+        white.putalpha(outline)
+        board = Image.alpha_composite(board, white)
+        placed = Image.new("RGBA", size, (0, 0, 0, 0))
+        placed.paste(subject, (mx, my))
+        board = Image.alpha_composite(board, placed)
+        out = io.BytesIO()
+        board.save(out, "WEBP", quality=82, method=4)
+        return out.getvalue()
+
     def cut_out(self, image: bytes, *, plain: bool) -> CutOut | None:
         picture = _opened(image).convert("RGBA")
         alpha = picture.getchannel("A")

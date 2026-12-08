@@ -163,6 +163,11 @@ class PictureCleaner(Protocol):
         phone's cut-out that lost its transparency on the way). None otherwise."""
         ...
 
+    def board_sticker(self, png: bytes) -> bytes:
+        """A sticker's small copy for the board, its white outline and soft shadow
+        already drawn on (a WebP with BOARD_STICKER_MARGIN of room on every side)."""
+        ...
+
 
 @dataclass(frozen=True)
 class Card:
@@ -1006,14 +1011,26 @@ class HouseholdPictures:
             )
             return [MySticker(UUID(str(r.id)), r.title, r.width, r.height) for r in rows]
 
-    async def sticker_image(self, business_id: UUID, sticker_id: UUID) -> bytes:
-        """A texted-in sticker's PNG, also once removed from Mine (copies on the board stay)."""
+    async def sticker_image(self, business_id: UUID, sticker_id: UUID, size: str = "full") -> bytes:
+        """A texted-in sticker's PNG, also once removed from Mine (copies on the board
+        stay); ``board`` is its small copy with outline and shadow, made the first time."""
 
+        if size not in ("full", "board"):
+            raise PictureError("No such sticker.")
         async with self._sessions() as session:
             row = await session.get(HouseholdStickerRecord, sticker_id)
         if row is None or row.business_id != business_id:
             raise PictureError("No such sticker.")
-        return await self._store.get(business_id, sticker_id, "sticker")
+        if size == "full":
+            return await self._store.get(business_id, sticker_id, "sticker")
+        try:
+            return await self._store.get(business_id, sticker_id, "board")
+        except PictureError:
+            pass
+        png = await self._store.get(business_id, sticker_id, "sticker")
+        small = self._cleaner.board_sticker(png)
+        await self._store.put(business_id, sticker_id, "board", small, "image/webp")
+        return small
 
     async def remove_sticker(self, business_id: UUID, sticker_id: UUID) -> None:
         """Takes a sticker out of Mine; any copy on the board stays up."""

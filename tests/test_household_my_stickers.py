@@ -116,6 +116,17 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
     assert await store.get(business_id, mine.id, "original") == sent
     png = Image.open(io.BytesIO(await pictures.sticker_image(business_id, mine.id)))
     assert png.format == "PNG" and png.mode == "RGBA"
+    # The board's copy: small, outline and shadow drawn on, made once and kept.
+    small = await pictures.sticker_image(business_id, mine.id, "board")
+    board = Image.open(io.BytesIO(small))
+    assert board.format == "WEBP" and board.mode == "RGBA"
+    assert max(board.size) <= round(480 * 1.36) + 1
+    assert abs(board.width / board.height - png.width / png.height) < 0.03
+    assert _alpha(board, (0, 0)) == 0
+    assert await store.get(business_id, mine.id, "board") == small
+    assert await pictures.sticker_image(business_id, mine.id, "board") == small
+    with pytest.raises(PictureError):
+        await pictures.sticker_image(business_id, mine.id, "huge")
     layout = await screen.layout(business_id)
     assert [s.kind for s in (layout.stickers or {}).values()] == ["mine:" + mine.id.hex]
 

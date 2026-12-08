@@ -1291,16 +1291,18 @@ def create_household_display_router(
 
     @router.get(path + "/stickers/{sticker_id}")
     async def my_sticker(
-        sticker_id: UUID, authorization: Annotated[str, Header()] = ""
+        sticker_id: UUID,
+        size: Annotated[str, Query(pattern="^(full|board)$")] = "full",
+        authorization: Annotated[str, Header()] = "",
     ) -> Response:
         household, _ = await opened(authorization)
         try:
-            content = await _pictures().sticker_image(household, sticker_id)
+            content = await _pictures().sticker_image(household, sticker_id, size)
         except PictureError as error:
             raise HTTPException(404, str(error), headers=_NO_STORE) from error
         return Response(
             content,
-            media_type="image/png",
+            media_type="image/webp" if size == "board" else "image/png",
             headers={"Cache-Control": "private, max-age=600", "X-Robots-Tag": "noindex"},
         )
 
