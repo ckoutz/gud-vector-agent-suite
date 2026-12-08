@@ -71,6 +71,8 @@ class DaySticker:
     skips: tuple[date, ...] = ()
     #: How it sits on the days it was turned, sized or moved.
     looks: tuple[DayLook, ...] = ()
+    #: A repeating one's turn and size on every day without its own look.
+    every_look: tuple[int, float] | None = None
 
     def on(self, when: date) -> bool:
         """Whether it shows on ``when``."""
@@ -100,6 +102,8 @@ def monthly_label(day: int) -> str:
 
 LOOK_TURN = 180
 LOOK_SIZES = (0.3, 1.0)
+#: The key in ``looks`` for a repeating sticker's turn and size on all its days.
+EVERY = "every"
 
 
 def _of(r: HouseholdDayStickerRecord) -> DaySticker:
@@ -109,8 +113,13 @@ def _of(r: HouseholdDayStickerRecord) -> DaySticker:
             look.get("x"), look.get("y"),
         )
         for day, look in sorted((r.looks or {}).items())
+        if day != EVERY
     )  # fmt: skip
-    return DaySticker(r.id, r.year, r.month, r.day, r.kind, r.repeat, tuple(r.skips or ()), looks)
+    every = (r.looks or {}).get(EVERY)
+    return DaySticker(
+        r.id, r.year, r.month, r.day, r.kind, r.repeat, tuple(r.skips or ()), looks,
+        (int(every["turn"]), float(every["size"])) if every else None,
+    )  # fmt: skip
 
 
 def emoji_of(text: str) -> str | None:
@@ -392,9 +401,11 @@ class HouseholdDayStickers:
         size: float,
         x: float | None = None,
         y: float | None = None,
+        every: bool = False,
     ) -> bool:
         """How the sticker sits on ``on`` (turned, sized and placed, that day
-        only); False if it's gone already."""
+        only); False if it's gone already. With ``every``, a repeating one takes
+        the turn and size on all its days (each keeps where it sits)."""
 
         spots = [v for v in (x, y) if v is not None]
         if (
@@ -409,8 +420,18 @@ class HouseholdDayStickers:
                 return False
             if not _of(row).on(on):
                 raise DayStickerError(f"That sticker isn't on {day_label(on)}.")
+            looks = dict(row.looks or {})
+            if every and (row.repeat == "month" or row.year is None):
+                looks = {
+                    k: v if k == EVERY else {**v, "turn": turn, "size": round(size, 3)}
+                    for k, v in looks.items()
+                }  # fmt: skip
+                looks[EVERY] = {"turn": turn, "size": round(size, 3)}
+                if x is None and y is None:
+                    row.looks = looks
+                    return True
             row.looks = {
-                **(row.looks or {}),
+                **looks,
                 on.isoformat(): {
                     "turn": turn,
                     "size": round(size, 3),

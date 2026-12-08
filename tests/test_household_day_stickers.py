@@ -247,7 +247,7 @@ async def test_the_screen_puts_on_shows_and_takes_down_day_stickers(
         assert put.status_code == 201 and put.headers["cache-control"] == "no-store"
         assert put.json() == {
             "id": put.json()["id"], "year": 2027, "month": 12, "day": 24, "kind": "tree",
-            "repeat": None, "skips": [], "looks": {},
+            "repeat": None, "skips": [], "looks": {}, "every_look": None,
         }  # fmt: skip
         every = await api.post(
             path, json={"day": "2027-12-25", "kind": "🎄", "every_year": True},
@@ -322,6 +322,20 @@ async def test_the_screen_puts_on_shows_and_takes_down_day_stickers(
             {"2027-03-01": {"turn": -25, "size": 0.9, "x": 0.25, "y": 1.0}}
         ]
         assert [d["looks"] for d in looked.json()["day_stickers"] if d["kind"] == "🎄"] == [{}]
+
+        # Every month: all its days take the turn and size, each keeps its spot.
+        all_of = {"day": "2027-04-01", "turn": 10, "size": 0.5, "every": True}
+        assert (await api.put(look, json=all_of, headers=key(kitchen))).status_code == 204
+        all_days = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
+        gift_out = [d for d in all_days.json()["day_stickers"] if d["kind"] == "gift"][0]
+        assert gift_out["every_look"] == {"turn": 10, "size": 0.5, "x": None, "y": None}
+        assert gift_out["looks"] == {"2027-03-01": {"turn": 10, "size": 0.5, "x": 0.25, "y": 1.0}}
+        assert (await api.put(look, json={**all_of, "every": False, "turn": 0},
+                              headers=key(kitchen))).status_code == 204  # fmt: skip
+        one = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
+        gift_out = [d for d in one.json()["day_stickers"] if d["kind"] == "gift"][0]
+        assert gift_out["every_look"] == {"turn": 10, "size": 0.5, "x": None, "y": None}
+        assert gift_out["looks"]["2027-04-01"] == {"turn": 0, "size": 0.5, "x": None, "y": None}
 
         # A birthday's own sticker: changed, then back to the cake.
         emily = uuid4()

@@ -565,6 +565,8 @@ class DayStickerOut(BaseModel):
     #: How it sits on a day: turned (degrees), sized (share of the biggest that
     #: fits the Day view's sticker zone) and placed, by date.
     looks: dict[date, DayLookOut] = {}
+    #: A repeating one's turn and size on every day not in ``looks``.
+    every_look: DayLookOut | None = None
 
 
 class DayLookIn(BaseModel):
@@ -573,6 +575,8 @@ class DayLookIn(BaseModel):
     size: float = Field(ge=0.3, le=1.0)
     x: float | None = Field(default=None, ge=0, le=1)
     y: float | None = Field(default=None, ge=0, le=1)
+    #: A repeating one: the turn and size on all its days.
+    every: bool = False
 
 
 def _day_sticker_out(d: DaySticker) -> DayStickerOut:
@@ -583,6 +587,7 @@ def _day_sticker_out(d: DaySticker) -> DayStickerOut:
         looks={
             k.day: DayLookOut(turn=k.turn, size=k.size, x=k.x, y=k.y) for k in d.looks
         },
+        every_look=DayLookOut(turn=d.every_look[0], size=d.every_look[1]) if d.every_look else None,
     )  # fmt: skip
 
 
@@ -1654,13 +1659,14 @@ def create_household_display_router(
     async def day_sticker_look(
         sticker_id: UUID, body: DayLookIn, authorization: Annotated[str, Header()] = ""
     ) -> Response:
-        """Turns and sizes a sticker on one of its days (that day only)."""
+        """Turns and sizes a sticker on one of its days (that day only, or with
+        ``every`` all a repeating one's days)."""
 
         household, _, _ = await opened_screen(authorization)
         try:
             kept = await day_stickers_on(household).set_look(
                 household, sticker_id, body.day, turn=body.turn, size=body.size,
-                x=body.x, y=body.y,
+                x=body.x, y=body.y, every=body.every,
             )  # fmt: skip
         except DayStickerError as error:
             raise HTTPException(422, str(error), headers=_NO_STORE) from error
