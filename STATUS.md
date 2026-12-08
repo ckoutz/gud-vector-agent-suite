@@ -1,10 +1,10 @@
 # Güd Vector — Project Status Dashboard
 
-**Last updated 2026-12-08 14:05 UTC**
+**Last updated 2026-12-08 20:05 UTC**
 
 ## Where we are
 
-Since the last refresh (2026-12-07 20:05 UTC), GVAS merged #162–#167 (sticker work and day stickers on calendar days). gudvector-site merged the matching #123–#126. GVAS main is `ba8ae89` (#167), and GitHub records successful Railway `production` and `demo` deployments of it. Site main is `638af41` (#126), and Vercel production deployed it. The backend `/healthz` returns 200. Both site domains serve the quote portal and reach GVAS, and gudvector.com returns 200. Telnyx toll-free is **Verified**. The Stripe sandbox webhook is enabled with 7 events. **GVAS #97 still has merge conflicts** (`dirty`, 265 commits behind main). Site #60–#63 contain no commits that aren't already on main. Site PR previews still fail with "Deployment rate limited". The Devin git proxy still returns HTTP 403, so PR data and this commit went through the GitHub API.
+Since the last refresh (2026-12-08 14:05 UTC), GVAS merged #168–#170 (day stickers: every month, per-day turn/size, position in the Day view's sticker zone). gudvector-site merged #127–#130: the matching sticker UI (#127, #129, #130) and an add-form fix that keeps a typed event (#128). GVAS main is `0416163` (#170), and GitHub records successful Railway `production` and `demo` deployments of it. Site main is `7122a25` (#130), and Vercel production deployed it. The backend `/healthz` returns 200. Both site domains serve the quote portal and reach GVAS, and gudvector.com returns 200. Telnyx toll-free is **Verified**. The Stripe sandbox webhook is enabled with 7 events. **GVAS #97 still has merge conflicts** (`dirty`, 268 commits behind main). Site #60–#63 contain no commits that aren't already on main. Site PR previews still fail with "Deployment rate limited". The Devin git proxy still returns HTTP 403, so this commit went through the GitHub API.
 
 ## Demo pipeline
 
@@ -14,7 +14,7 @@ Statuses come from public GET probes, provider APIs and GitHub deployment record
 | --- | --- | --- |
 | Contact form | LIVE | Both site homepages return 200. The form is wired to Resend. |
 | Calendly | LIVE / BLOCKED | Lookup, availability and booking are deployed. `POST /calendly/events` returns 404 because the webhook is not mounted. |
-| Quote drafting | LIVE | The Slack and Telnyx owner flows are deployed (`ba8ae89`). |
+| Quote drafting | LIVE | The Slack and Telnyx owner flows are deployed (`0416163`). |
 | Owner approval | LIVE / PR OPEN | Slack/SMS commands, signed e-mail links and dashboard approve/decline are live. Natural yeses are in #97, which has merge conflicts. |
 | Email/SMS delivery | LIVE | Resend is wired. Telnyx toll-free is **Verified**. Customer SMS needs recorded consent. |
 | /q/\<token\> portal | LIVE | `/q/nonexistent-token` returns 200 "couldn't find" on gudvector-site.vercel.app and gudvector.com. |
@@ -26,11 +26,11 @@ Statuses come from public GET probes, provider APIs and GitHub deployment record
 
 | Repo | PR | Title | Base | Mergeable | CI | Age | Merge order |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| gud-vector-agent-suite | [#97](https://github.com/ckoutz/gud-vector-agent-suite/pull/97) | Owner texts: natural yeses confirm; a short unclear reply keeps the change waiting | `main` | **Conflicts** (`dirty`). 5 ahead / 265 behind main. | 5 checks passed (last run 2026-10-22) | 47d 10h | **1.** Rebase on main, resolve conflicts and re-run CI, or close. |
-| gudvector-site | [#60](https://github.com/ckoutz/gudvector-site/pull/60) | Counter screen: + Event (add only) with confirm step and 5-minute Undo | `devin/1796452698-ipad-todos` (stacked; that branch merged as #59) | Mergeable | 3 Vercel previews failed (rate limited) | 3d 7h | **Close.** Head is 0 ahead / 128 behind main. |
-| gudvector-site | [#61](https://github.com/ckoutz/gudvector-site/pull/61) | Cork board: picture cards (crooked polaroids, enlarge with Pin/Unpin and Take down, shelf) | `devin/1796453209-ipad-events` (stacked on #60) | Mergeable | 3 Vercel previews failed (rate limited) | 3d 7h | **Close.** Head is 0 ahead / 119 behind main. |
-| gudvector-site | [#62](https://github.com/ckoutz/gudvector-site/pull/62) | Display: the assistant is called Oma (box title, Home Screen app name) | `devin/1796453976-board-pictures` (stacked on #61) | Mergeable | gudvector-sitev2 preview OK; 2 previews rate limited | 3d 6h | **Close.** Head is 0 ahead / 118 behind main. |
-| gudvector-site | [#63](https://github.com/ckoutz/gudvector-site/pull/63) | Side column: Due soon for dated to-dos; Family stickies, no to-dos on pets | `devin/1796457972-oma-name` (stacked on #62) | Mergeable | gudvector-sitev2 preview OK; 2 previews rate limited | 3d 5h | **Close.** Head is 0 ahead / 112 behind main. |
+| gud-vector-agent-suite | [#97](https://github.com/ckoutz/gud-vector-agent-suite/pull/97) | Owner texts: natural yeses confirm; a short unclear reply keeps the change waiting | `main` | **Conflicts** (`dirty`). 5 ahead / 268 behind main. | 5 checks passed (last run 2026-10-22) | 47d 16h | **1.** Rebase on main, resolve conflicts and re-run CI, or close. |
+| gudvector-site | [#60](https://github.com/ckoutz/gudvector-site/pull/60) | Counter screen: + Event (add only) with confirm step and 5-minute Undo | `devin/1796452698-ipad-todos` (stacked; that branch merged as #59) | Mergeable | 3 Vercel previews failed (rate limited) | 3d 13h | **Close.** Head is 0 ahead / 132 behind main. |
+| gudvector-site | [#61](https://github.com/ckoutz/gudvector-site/pull/61) | Cork board: picture cards (crooked polaroids, enlarge with Pin/Unpin and Take down, shelf) | `devin/1796453209-ipad-events` (stacked on #60) | Mergeable | 3 Vercel previews failed (rate limited) | 3d 13h | **Close.** Head is 0 ahead / 123 behind main. |
+| gudvector-site | [#62](https://github.com/ckoutz/gudvector-site/pull/62) | Display: the assistant is called Oma (box title, Home Screen app name) | `devin/1796453976-board-pictures` (stacked on #61) | Mergeable | gudvector-sitev2 preview OK; 2 previews rate limited | 3d 12h | **Close.** Head is 0 ahead / 122 behind main. |
+| gudvector-site | [#63](https://github.com/ckoutz/gudvector-site/pull/63) | Side column: Due soon for dated to-dos; Family stickies, no to-dos on pets | `devin/1796457972-oma-name` (stacked on #62) | Mergeable | gudvector-sitev2 preview OK; 2 previews rate limited | 3d 11h | **Close.** Head is 0 ahead / 116 behind main. |
 
 The site stack runs #60 → #61 → #62 → #63. None of the four heads has commits that main lacks, so closing them loses nothing.
 
@@ -38,13 +38,13 @@ The site stack runs #60 → #61 → #62 → #63. None of the four heads has comm
 
 | Target | Result |
 | --- | --- |
-| GVAS main | `ba8ae89` (#167), 2026-12-08 08:03 UTC. |
-| GVAS Railway production | The latest GitHub deployment record is `ba8ae89`, `success` at 08:03 UTC. The record doesn't name the Railway service, so check that the **web** service redeployed; web doesn't auto-deploy. |
-| Larkspur demo (Railway) | The latest record is `ba8ae89`, `success` at 08:03 UTC. `web-demo-5831.up.railway.app` does not respond (connection failed). |
-| GVAS HTTP probes | `/health` returns **404** (434 ms) and the fallback `/` returns **404** (383 ms). The app's `/healthz` returns **200** (371 ms). |
-| gudvector-site main and Vercel production | Main is `638af41` (#126), 08:06 UTC. `Production` deployed the same commit with `success`. |
-| gudvector-site.vercel.app | `/` returns **200** (619 ms). `/q/nonexistent-token` returns **200** "couldn't find" (1493 ms), so the site is wired to GVAS. `/portal` returns **200**. |
-| gudvector.com | **Up.** Resolves to `216.198.79.1` (Vercel). `/` returns **200** (619 ms) and `/q/nonexistent-token` returns **200** "couldn't find" (367 ms). `www` returns **308**. |
+| GVAS main | `0416163` (#170), 2026-12-08 18:26 UTC. |
+| GVAS Railway production | The latest GitHub deployment record is `0416163`, `success` at 18:26 UTC. The record doesn't name the Railway service, so check that the **web** service redeployed; web doesn't auto-deploy. |
+| Larkspur demo (Railway) | The latest record is `0416163`, `success` at 18:26 UTC. `web-demo-5831.up.railway.app` does not respond (connection failed). |
+| GVAS HTTP probes | `/health` returns **404** (371 ms) and the fallback `/` returns **404** (319 ms). The app's `/healthz` returns **200** `{"status":"ok"}` (330 ms). |
+| gudvector-site main and Vercel production | Main is `7122a25` (#130), 18:40 UTC. `Production` deployed the same commit with `success`. |
+| gudvector-site.vercel.app | `/` returns **200** (583 ms). `/q/nonexistent-token` returns **200** "couldn't find" (508 ms), so the site is wired to GVAS. `/portal` returns **200**. |
+| gudvector.com | **Up.** Resolves to `216.198.79.1` (Vercel). `/` returns **200** (276 ms) and `/q/nonexistent-token` returns **200** "couldn't find" (363 ms). `www` returns **308**. |
 | Vercel previews | Site PR previews fail with "Deployment rate limited — retry in 24 hours". Production deploys are not affected. |
 
 ## Integrations
@@ -63,8 +63,8 @@ The site stack runs #60 → #61 → #62 → #63. None of the four heads has comm
 
 - [ ] Rebase GVAS #97 on main and resolve its merge conflicts, then re-run CI, or close it.
 - [ ] Close site #60–#63. Their contents are already on main.
-- [ ] Check in Railway that the **web** service runs `ba8ae89`. Web doesn't auto-deploy on push; the worker does.
-- [x] Larkspur demo deploy: GitHub records `ba8ae89` as `success`.
+- [ ] Check in Railway that the **web** service runs `0416163`. Web doesn't auto-deploy on push; the worker does.
+- [x] Larkspur demo deploy: GitHub records `0416163` as `success`.
 - [x] Namecheap WHOIS verification is done. gudvector.com resolves and serves the site from Vercel.
 - [ ] Swap site_url/CORS/Telnyx URLs in the GVAS business config from gudvector-site.vercel.app to gudvector.com. Public checks can't confirm this.
 - [x] Telnyx toll-free verification is **Verified**. Customer SMS still needs recorded consent.
@@ -79,7 +79,7 @@ The site stack runs #60 → #61 → #62 → #63. None of the four heads has comm
 
 ## Roadmap
 
-The [roadmap on main](https://github.com/ckoutz/gud-vector-agent-suite/blob/main/docs/roadmap.md) is unchanged since 2026-10-12 (`2348d85`) and is out of date. It doesn't list #78–#167.
+The [roadmap on main](https://github.com/ckoutz/gud-vector-agent-suite/blob/main/docs/roadmap.md) is unchanged since 2026-10-12 (`2348d85`) and is out of date. It doesn't list #78–#170.
 
 - **Done.** Text and voice field notes, evidence review, DOCX publishing and email, and worker logging. R2 storage and plan custody, cost ceilings and Calendly lookup. Slack/Telnyx quotes, hosted quotes and Stripe Checkout. The customer portal, recurring quotes, AI booking and per-business intake. Owner notifications, the owner dashboard and SMS consent. Reschedule/cancel with signed decision links, and owner notification e-mails.
 - **In progress.** The September audit follow-ups. All four are recorded as landed (#23, #25, #26, #28).
@@ -92,9 +92,10 @@ The [roadmap on main](https://github.com/ckoutz/gud-vector-agent-suite/blob/main
 
 ## Recent changes (merged, 2026-12-01 → 2026-12-08)
 
-**gud-vector-agent-suite (69).** #99–#167, merged 2026-12-05 00:08 → 2026-12-08 08:03 UTC.
+**gud-vector-agent-suite (72).** #99–#170, merged 2026-12-05 00:08 → 2026-12-08 18:26 UTC.
 
-- **Newest (since last refresh).** #162 "that's a sticker" after a picture turns it into one (undo puts the photo back). #163 tight cut-outs reaching the picture's edges still lift. #164 only the exact same picture is a duplicate; a re-text never puts one back up. #165 small board copy with outline and shadow drawn on. #166 pictures on one flat colour or a fake checkerboard lift with "sticker". #167 day stickers on calendar days; a birthday's or anniversary's own sticker.
+- **Newest (since last refresh).** #168 day stickers every month (last day in shorter months), and a repeating one can come off just one day. #169 day stickers turned and sized on one day, saved by Oma. #170 a day's look also keeps where it sits in the Day view's sticker zone.
+- **2026-12-08 (earlier).** #162 "that's a sticker" after a picture turns it into one. #163 tight cut-outs still lift. #164 only the exact same picture is a duplicate. #165 small board copy with outline and shadow. #166 flat-colour/checkerboard pictures lift with "sticker". #167 day stickers on calendar days; birthday/anniversary stickers.
 - **2026-12-07.** #150/#152 flight/tail lookup. #151, #158 picture handling. #153 small changes by text with undo. #154 "just for me" privacy. #155 birthdays and anniversaries. #156 morning summary and nudges. #157 dinner ideas. #159 morning text setting. #160 texted-in cut-outs as free stickers. #161 several small adds in one text with one undo.
 - **Scheduling engine.** V1a–V1e: #99, #102, #103, #104, #105.
 - **Household counter calendar.** #100, #101, #107, #108, #111, #113, #114/#115, #119, #123, #125, #126, #127, #129, #130, #135, #137, #147, #148, #149.
@@ -102,9 +103,10 @@ The [roadmap on main](https://github.com/ckoutz/gud-vector-agent-suite/blob/main
 - **Flights.** #136, #139, #140, #142, #143, #145.
 - **Pictures.** #116, #118, #122, #124, #138, #141, #144, #146.
 
-**gudvector-site (74).** #49–#126 (except #60–#63), merged 2026-12-05 01:03 → 2026-12-08 08:06 UTC.
+**gudvector-site (78).** #49–#130 (except #60–#63), merged 2026-12-05 01:03 → 2026-12-08 18:40 UTC.
 
-- **Newest (since last refresh).** #123 a taken-down sticker stays down after a refresh. #124 Pinboard kept loaded while another view shows; small sticker copies with outline and shadow. #125 an unmoved picture comes in front of moved ones; Settings explains the time under it. #126 stickers on calendar days (Month corner, Week header, Add sticker, Take down with Yes).
+- **Newest (since last refresh).** #127 Every month day stickers, and taking a repeating one off just this day or every time. #128 a typed event is never wiped by a tap outside the add form; a failed save keeps it with a plain message. #129 Day by person: a small + in the header strip's corner; big stickers that turn and resize per day, shown turned in Week and Month. #130 stickers sit in the empty top-right sticker zone (moved, turned, sized within it); the header keeps its height.
+- **2026-12-08 (earlier).** #123 a taken-down sticker stays down after a refresh. #124 Pinboard kept loaded; small sticker copies with outline and shadow. #125 an unmoved picture comes in front of moved ones. #126 stickers on calendar days.
 - **2026-12-07.** #115 plane panel "flight or tail". #116 "Ask Yes before small changes". #117 morning summary card. #118 "Dinner?" card. #119 Pinboard without a white mat. #120 morning text switch. #121 free-standing stickers and a Mine tab. #122 birthdays and anniversaries in a rose look.
 - **`/display` counter screen.** #49–#59, #64–#77.
 - **Settings.** #78, #79, #80, #84, #90.
