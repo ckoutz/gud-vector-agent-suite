@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from gvas.application.owner_assistant import NOTHING_CHANGED_REPLY, _unconfirmed
 from gvas.infrastructure.household_pictures import PillowPictureCleaner
 from gvas.scheduling.household.pictures import MINE_MAX, PictureError, PictureReading
+from gvas.scheduling.household.records import HouseholdStickerRecord
 from gvas.scheduling.household.screen import HouseholdScreen
 from scheduling_fixtures import Clock
 from test_household_pictures import _jpeg, _service
@@ -128,6 +129,16 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
         "Tap it in Stickers, then Mine, to put it up."
     )
     assert [s.id for s in await pictures.my_stickers(business_id)] == [mine.id]
+    assert len((await screen.layout(business_id)).stickers or {}) == 1
+    # A sticker kept before exact matching is still found by its kept original.
+    async with postgres_session_factory() as session, session.begin():
+        legacy = await session.get(HouseholdStickerRecord, mine.id)
+        assert legacy is not None
+        legacy.digest = "0" * 42
+    reader.next.append(PictureReading("photo", "Dog"))
+    [legacy_copy] = await pictures.intake(business_id, [(sent, "image/jpeg")])
+    done = await pictures.process(business_id, [legacy_copy], "sticker")
+    assert done.reply.startswith("The Dog sticker is already in Mine")
     assert len((await screen.layout(business_id)).stickers or {}) == 1
     # Taken down, then texted again: it stays down.
     [up_key] = (await screen.layout(business_id)).stickers or {}

@@ -9,6 +9,7 @@ brought back for UNDO_FOR; after that the original and the cleaned copies are
 deleted from storage.
 """
 
+import hashlib
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -797,6 +798,7 @@ class HouseholdPictures:
                     )
                 )
             )
+        rows = await self._exact_digests(business_id, rows)
         kept = next((r for r in rows if r.digest == cut.digest), None)
         mine = sum(r.removed_at is None for r in rows)
         again = kept is not None and kept.removed_at is None
@@ -852,6 +854,34 @@ class HouseholdPictures:
         return StuckUp(
             f"Put the {name} up on the board. Saved it in Mine too.", sticker_id, key, True
         )
+
+    async def _exact_digests(
+        self, business_id: UUID, rows: list[HouseholdStickerRecord]
+    ) -> list[HouseholdStickerRecord]:
+        """Mine stickers kept before exact digests get theirs, from the kept original
+        (one that can't be lifted again, or a copy of another, gets a digest of its own)."""
+
+        old = [r for r in rows if len(r.digest) != 64]
+        if not old:
+            return rows
+        taken = {r.digest for r in rows if len(r.digest) == 64}
+        async with self._sessions() as session, session.begin():
+            for row in sorted(old, key=lambda r: r.created_at):
+                digest = None
+                try:
+                    original = await self._store.get(business_id, UUID(str(row.id)), "original")
+                    cut = self._cleaner.cut_out(original, plain=True)
+                    digest = cut.digest if cut else None
+                except PictureError:
+                    pass
+                if digest is None or digest in taken:
+                    digest = hashlib.sha256(b"own:" + UUID(str(row.id)).bytes).hexdigest()
+                taken.add(digest)
+                fresh = await session.get(HouseholdStickerRecord, row.id)
+                if fresh is not None:
+                    fresh.digest = digest
+                row.digest = digest
+        return rows
 
     async def sticker_candidate(self, business_id: UUID, words: str = "") -> Card:
         """The picture a "that's a sticker" text means: the card its words
