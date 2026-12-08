@@ -16,9 +16,10 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     false,
+    text,
     true,
 )
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from gvas.infrastructure.models import Base
@@ -693,5 +694,10 @@ class HouseholdDayStickerRecord(Base):
         JSON().with_variant(ARRAY(Date), "postgresql"),
         nullable=False,
         server_default="{}",
+    )
+    #: How it sits on a day: {"2027-01-01": {"turn": 12, "size": 0.8}}, the
+    #: turn in degrees and the size a share of the Day view's header strip.
+    looks: Mapped[dict[str, dict[str, float]]] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"), nullable=False, server_default=text("'{}'")
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

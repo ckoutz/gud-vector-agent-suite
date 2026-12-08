@@ -54,6 +54,8 @@ class DaySticker:
     repeat: str | None = None
     #: Days a repeating sticker was taken off just for that day.
     skips: tuple[date, ...] = ()
+    #: How it sits on a day it shows on: (day, turn in degrees, size 0.3-1).
+    looks: tuple[tuple[date, int, float], ...] = ()
 
     def on(self, when: date) -> bool:
         """Whether it shows on ``when``."""
@@ -81,8 +83,16 @@ def monthly_label(day: int) -> str:
     return f"the {ordinal(day)} of every month{last}"
 
 
+LOOK_TURN = 180
+LOOK_SIZES = (0.3, 1.0)
+
+
 def _of(r: HouseholdDayStickerRecord) -> DaySticker:
-    return DaySticker(r.id, r.year, r.month, r.day, r.kind, r.repeat, tuple(r.skips or ()))
+    looks = tuple(
+        (date.fromisoformat(day), int(look["turn"]), float(look["size"]))
+        for day, look in sorted((r.looks or {}).items())
+    )
+    return DaySticker(r.id, r.year, r.month, r.day, r.kind, r.repeat, tuple(r.skips or ()), looks)
 
 
 def emoji_of(text: str) -> str | None:
@@ -209,7 +219,7 @@ class HouseholdDayStickers:
             session.add(
                 HouseholdDayStickerRecord(
                     id=new.id, business_id=business_id, year=new.year, month=new.month,
-                    day=new.day, kind=kind, repeat=new.repeat, skips=[],
+                    day=new.day, kind=kind, repeat=new.repeat, skips=[], looks={},
                     created_at=self._clock(),
                 )
             )  # fmt: skip
@@ -227,6 +237,26 @@ class HouseholdDayStickers:
                 await session.delete(row)
             elif on not in (row.skips or []):
                 row.skips = [*(row.skips or []), on]
+            return True
+
+    async def set_look(
+        self, business_id: UUID, sticker_id: UUID, on: date, *, turn: int, size: float
+    ) -> bool:
+        """How the sticker sits on ``on`` (turned and sized, that day only);
+        False if it's gone already."""
+
+        if not -LOOK_TURN <= turn <= LOOK_TURN or not LOOK_SIZES[0] <= size <= LOOK_SIZES[1]:
+            raise DayStickerError("Turn it at most halfway round, and keep it in the strip.")
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdDayStickerRecord, sticker_id, with_for_update=True)
+            if row is None or row.business_id != business_id:
+                return False
+            if not _of(row).on(on):
+                raise DayStickerError(f"That sticker isn't on {day_label(on)}.")
+            row.looks = {
+                **(row.looks or {}),
+                on.isoformat(): {"turn": turn, "size": round(size, 3)},
+            }
             return True
 
     async def remove(self, business_id: UUID, sticker_id: UUID) -> bool:

@@ -218,7 +218,7 @@ async def test_the_screen_puts_on_shows_and_takes_down_day_stickers(
         assert put.status_code == 201 and put.headers["cache-control"] == "no-store"
         assert put.json() == {
             "id": put.json()["id"], "year": 2027, "month": 12, "day": 24, "kind": "tree",
-            "repeat": None, "skips": [],
+            "repeat": None, "skips": [], "looks": {},
         }  # fmt: skip
         every = await api.post(
             path, json={"day": "2027-12-24", "kind": "🎄", "every_year": True},
@@ -261,6 +261,30 @@ async def test_the_screen_puts_on_shows_and_takes_down_day_stickers(
         assert [d["skips"] for d in kept.json()["day_stickers"] if d["kind"] == "gift"] == [
             ["2027-02-01"]
         ]
+
+        # Turned and sized on one day of a repeating one, that day only.
+        gift = bunny.json()["id"]
+        look = f"{path}/{gift}/look"
+        turned = {"day": "2027-03-01", "turn": -25, "size": 0.9}
+        assert (await api.put(look, json=turned, headers=key(theirs))).status_code == 404
+        assert (await api.put(look, json=turned, headers=key(kitchen))).status_code == 204
+        assert (await api.put(look, json={**turned, "turn": 20, "size": 0.6},
+                              headers=key(kitchen))).status_code == 204  # fmt: skip
+        assert (await api.put(look, json={**turned, "day": "2027-02-01"},
+                              headers=key(kitchen))).status_code == 422  # fmt: skip
+        assert (await api.put(look, json={**turned, "day": "2027-03-02"},
+                              headers=key(kitchen))).status_code == 422  # fmt: skip
+        assert (await api.put(look, json={**turned, "size": 1.5},
+                              headers=key(kitchen))).status_code == 422  # fmt: skip
+        assert (await api.put(look, json={**turned, "turn": 200},
+                              headers=key(kitchen))).status_code == 422  # fmt: skip
+        assert (await api.put(f"{path}/{tree}/look", json=turned,
+                              headers=key(kitchen))).status_code == 404  # fmt: skip
+        looked = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
+        assert [d["looks"] for d in looked.json()["day_stickers"] if d["kind"] == "gift"] == [
+            {"2027-03-01": {"turn": 20, "size": 0.6}}
+        ]
+        assert [d["looks"] for d in looked.json()["day_stickers"] if d["kind"] == "🎄"] == [{}]
 
         # A birthday's own sticker: changed, then back to the cake.
         emily = uuid4()

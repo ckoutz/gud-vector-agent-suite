@@ -540,6 +540,11 @@ class YearlyOut(BaseModel):
     sticker: str | None = None
 
 
+class DayLookOut(BaseModel):
+    turn: int
+    size: float
+
+
 class DayStickerOut(BaseModel):
     """A sticker on a calendar day (Oma's own, never in Google)."""
 
@@ -554,6 +559,15 @@ class DayStickerOut(BaseModel):
     repeat: Literal["month", "year"] | None = None
     #: Days a repeating one was taken off just for that day.
     skips: list[date] = []
+    #: How it sits on a day: turned (degrees) and sized (share of the Day
+    #: view's header strip), by date.
+    looks: dict[date, DayLookOut] = {}
+
+
+class DayLookIn(BaseModel):
+    day: date
+    turn: int = Field(ge=-180, le=180)
+    size: float = Field(ge=0.3, le=1.0)
 
 
 def _day_sticker_out(d: DaySticker) -> DayStickerOut:
@@ -561,6 +575,7 @@ def _day_sticker_out(d: DaySticker) -> DayStickerOut:
     return DayStickerOut(
         id=str(d.id), year=d.year, month=d.month, day=d.day, kind=d.kind, repeat=repeat,
         skips=list(d.skips),
+        looks={day: DayLookOut(turn=turn, size=size) for day, turn, size in d.looks},
     )  # fmt: skip
 
 
@@ -1626,6 +1641,23 @@ def create_household_display_router(
             await days.remove(household, sticker_id)
         else:
             await days.skip(household, sticker_id, only)
+        return Response(status_code=204, headers=_NO_STORE)
+
+    @router.put(path + "/day-stickers/{sticker_id}/look", status_code=204)
+    async def day_sticker_look(
+        sticker_id: UUID, body: DayLookIn, authorization: Annotated[str, Header()] = ""
+    ) -> Response:
+        """Turns and sizes a sticker on one of its days (that day only)."""
+
+        household, _, _ = await opened_screen(authorization)
+        try:
+            kept = await day_stickers_on(household).set_look(
+                household, sticker_id, body.day, turn=body.turn, size=body.size
+            )
+        except DayStickerError as error:
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        if not kept:
+            raise HTTPException(404, "That sticker is gone.", headers=_NO_STORE)
         return Response(status_code=204, headers=_NO_STORE)
 
     @router.put(path + "/yearly/{event_id}/sticker", status_code=204)
