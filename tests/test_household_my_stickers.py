@@ -139,6 +139,19 @@ def test_with_sticker_a_flat_coloured_background_lifts_and_insides_stay() -> Non
         # Cut to the house: the corner mark is dropped.
         assert max(house.size) <= 205
 
+    # A white and grey grid, and one softened by a resize, lift whole.
+    for checker, soften in (((255, 255, 255), False), ((204, 204, 204), True)):
+        sent = _house_on((153, 153, 153) if soften else (204, 204, 204), checker=checker)
+        if soften:
+            big = Image.open(io.BytesIO(sent)).resize((640, 640), Image.Resampling.BILINEAR)
+            small = big.resize((317, 317), Image.Resampling.LANCZOS)
+            out = io.BytesIO()
+            small.save(out, format="JPEG", quality=90)
+            sent = out.getvalue()
+        lifted = cleaner.cut_out(sent, plain=True)
+        assert lifted is not None, checker
+        assert max(Image.open(io.BytesIO(lifted.png)).size) <= 205, checker
+
     # A busy edge (a real photo) is never lifted, however it's asked.
     busy = Image.effect_noise((320, 320), 90).convert("RGB")
     out = io.BytesIO()

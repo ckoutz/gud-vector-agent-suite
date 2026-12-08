@@ -8,6 +8,7 @@ import asyncio
 import base64
 import hashlib
 import io
+import itertools
 import json
 from collections.abc import Sequence
 from datetime import date, time
@@ -489,20 +490,10 @@ def _apart(c: tuple[int, int, int], d: tuple[int, int, int]) -> int:
     return max(abs(a - b) for a, b in zip(c, d, strict=True))
 
 
-def _edge_backgrounds(colours: list[tuple[int, int, int]]) -> list[tuple[int, int, int]] | None:
-    """The background colour(s) along a picture's edges: black or white on most
-    of the edge (a phone's flattened cut-out); any one flat colour on nearly all
-    of it (charcoal, grey, tan); or two greys taking turns (a fake checkerboard).
-    None when the edge is the subject or too busy to tell."""
+def _checkerboard(sides: list[list[tuple[int, int, int]]]) -> list[tuple[int, int, int]] | None:
+    """Two greys taking turns all along the edges (a fake see-through grid)."""
 
-    plain = _median(colours)
-    near = [c for c in colours if _apart(c, plain) <= RING_NEAR]
-    if max(plain) <= 40 or min(plain) >= 215:
-        return [plain] if len(near) >= 0.6 * len(colours) else None
-    if len(near) >= RING_SHARE * len(colours) and all(
-        pstdev(c[i] for c in near) <= RING_SPREAD for i in range(3)
-    ):
-        return [plain]
+    colours = [c for side in sides for c in side]
     greys = [c for c in colours if max(c) - min(c) <= 16]
     if len(greys) < RING_SHARE * len(colours):
         return None
@@ -512,12 +503,41 @@ def _edge_backgrounds(colours: list[tuple[int, int, int]]) -> list[tuple[int, in
     if min(len(g) for g in pair) < 0.2 * len(colours):
         return None
     tiles = [_median(g) for g in pair]
-    if any(
-        sum(_apart(c, t) <= RING_NEAR for c in g) < RING_SHARE * len(g)
+    if _apart(tiles[0], tiles[1]) <= PLAIN_NEAR or any(
+        sum(_apart(c, t) <= RING_NEAR for c in g) < 0.75 * len(g)
         for g, t in zip(pair, tiles, strict=True)
     ):
         return None
-    return tiles
+    # Tiles alternate many times; a grey subject touching a dark edge doesn't.
+    turns = sum(
+        (sum(a) < middle) != (sum(b) < middle)
+        for side in sides
+        for a, b in itertools.pairwise(side)
+    )
+    return tiles if turns >= 8 else None
+
+
+def _edge_backgrounds(
+    sides: list[list[tuple[int, int, int]]],
+) -> list[tuple[int, int, int]] | None:
+    """The background colour(s) along a picture's edges: two greys taking turns (a
+    fake checkerboard); black or white on most of the edge (a phone's flattened
+    cut-out); or any one flat colour on nearly all of it (charcoal, grey, tan).
+    None when the edge is the subject or too busy to tell."""
+
+    tiles = _checkerboard(sides)
+    if tiles is not None:
+        return tiles
+    colours = [c for side in sides for c in side]
+    plain = _median(colours)
+    near = [c for c in colours if _apart(c, plain) <= RING_NEAR]
+    if max(plain) <= 40 or min(plain) >= 215:
+        return [plain] if len(near) >= 0.6 * len(colours) else None
+    if len(near) >= RING_SHARE * len(colours) and all(
+        pstdev(c[i] for c in near) <= RING_SPREAD for i in range(3)
+    ):
+        return [plain]
+    return None
 
 
 def _plain_background(picture: Image.Image) -> Image.Image | None:
@@ -526,22 +546,38 @@ def _plain_background(picture: Image.Image) -> Image.Image | None:
     255 there. Only what joins the edges goes, so dark eyes or windows stay."""
 
     w, h = picture.size
-    edge = [(x, y) for x in range(0, w, 4) for y in (0, h - 1)]
-    edge += [(x, y) for y in range(0, h, 4) for x in (0, w - 1)]
-    colours = [cast(tuple[int, int, int], picture.getpixel(xy)) for xy in edge]
-    backgrounds = _edge_backgrounds(colours)
+    sides = [[(x, y) for x in range(0, w, 4)] for y in (0, h - 1)]
+    sides += [[(x, y) for y in range(0, h, 4)] for x in (0, w - 1)]
+    edge = [xy for side in sides for xy in side]
+    backgrounds = _edge_backgrounds(
+        [[cast(tuple[int, int, int], picture.getpixel(xy)) for xy in side] for side in sides]
+    )
     if backgrounds is None:
         return None
     plain = backgrounds[0]
     wide = len(backgrounds) > 1 or 40 < max(plain) and min(plain) < 215
-    # The largest channel difference, so a navy or dark red subject on black stays.
-    far: Image.Image | None = None
-    for colour in backgrounds:
-        r, g, b = ImageChops.difference(picture, Image.new("RGB", picture.size, colour)).split()
-        apart = ImageChops.lighter(ImageChops.lighter(r, g), b)
-        far = apart if far is None else ImageChops.darker(far, apart)
-    assert far is not None
-    flat = far.point(lambda v: 255 if v <= PLAIN_NEAR else 0)
+    r, g, b = picture.split()
+    if len(backgrounds) == 2:
+        # Either tile or a blend of the two where a resize softened their seams:
+        # grey, and between the two shades.
+        lo, hi = (tuple(f(t[i] for t in backgrounds) for i in range(3)) for f in (min, max))
+        bands = [
+            band.point(lambda v, a=a, z=z: 255 if a - PLAIN_NEAR <= v <= z + PLAIN_NEAR else 0)
+            for band, a, z in zip((r, g, b), lo, hi, strict=True)
+        ]
+        tint = ImageChops.difference(
+            ImageChops.lighter(ImageChops.lighter(r, g), b),
+            ImageChops.darker(ImageChops.darker(r, g), b),
+        ).point(lambda v: 255 if v <= PLAIN_NEAR else 0)
+        flat = ImageChops.darker(
+            ImageChops.darker(bands[0], bands[1]), ImageChops.darker(bands[2], tint)
+        )
+    else:
+        # The largest channel difference, so a navy or dark red subject on black stays.
+        d = ImageChops.difference(picture, Image.new("RGB", picture.size, plain))
+        dr, dg, db = d.split()
+        far = ImageChops.lighter(ImageChops.lighter(dr, dg), db)
+        flat = far.point(lambda v: 255 if v <= PLAIN_NEAR else 0)
     for xy in edge:
         if flat.getpixel(xy) == 255:
             ImageDraw.floodfill(flat, xy, 128)
