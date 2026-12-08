@@ -8,11 +8,13 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from typing import cast
 from uuid import UUID, uuid4
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from gvas.domain.identifiers import JsonValue
 from gvas.scheduling.household.records import (
     HouseholdDayStickerRecord,
     HouseholdStickerRecord,
@@ -32,7 +34,7 @@ BUILT_IN: dict[str, str] = {
     "cake": "Birthday cake",
 }  # fmt: skip
 #: Stickers a day holds.
-DAY_MAX = 2
+DAY_MAX = 1
 MINE = "mine:"
 _MINE_KIND = re.compile(r"mine:[0-9a-f]{32}")
 _FILLER = {"the", "a", "an", "my", "our", "mine", "sticker", "stickers", "one", "of"}
@@ -153,6 +155,15 @@ def _meets(new: DaySticker, have: list[DaySticker], start: date) -> list[date]:
     return sorted(days)
 
 
+def _kept(r: HouseholdDayStickerRecord) -> dict[str, JsonValue]:
+    """A one-date sticker as ``put_back`` puts it on again."""
+
+    return {
+        "id": str(r.id), "year": r.year, "month": r.month, "day": r.day, "kind": r.kind,
+        "looks": cast(JsonValue, dict(r.looks or {})),
+    }  # fmt: skip
+
+
 class HouseholdDayStickers:
     def __init__(
         self,
@@ -200,8 +211,44 @@ class HouseholdDayStickers:
         ``DAY_MAX``. ``month_day``: every month's day when it isn't ``on``'s
         (the 31st, starting in a shorter month)."""
 
+        made, _ = await self._put(
+            business_id, on, kind, every_year=every_year, every_month=every_month,
+            month_day=month_day, replace=False,
+        )  # fmt: skip
+        return made
+
+    async def replace(
+        self,
+        business_id: UUID,
+        on: date,
+        kind: str,
+        *,
+        every_year: bool = False,
+        every_month: bool = False,
+        month_day: int | None = None,
+    ) -> tuple[UUID, list[dict[str, JsonValue]]]:
+        """Like ``add``, but a sticker already on one of its days comes off that
+        day (a repeating one just that day); returns what came off, for
+        ``put_back``."""
+
+        return await self._put(
+            business_id, on, kind, every_year=every_year, every_month=every_month,
+            month_day=month_day, replace=True,
+        )  # fmt: skip
+
+    async def _put(
+        self,
+        business_id: UUID,
+        on: date,
+        kind: str,
+        *,
+        every_year: bool,
+        every_month: bool,
+        month_day: int | None,
+        replace: bool,
+    ) -> tuple[UUID, list[dict[str, JsonValue]]]:
         async with self._sessions() as session, session.begin():
-            # One add at a time per household, so two at once can't make a third.
+            # One add at a time per household, so two at once can't overfill a day.
             await session.execute(
                 select(
                     func.pg_advisory_xact_lock(
@@ -210,14 +257,15 @@ class HouseholdDayStickers:
                 )
             )
             kind = await self._kind(session, business_id, kind)
-            have = [
-                _of(r)
+            rows = {
+                r.id: r
                 for r in await session.scalars(
                     select(HouseholdDayStickerRecord).where(
                         HouseholdDayStickerRecord.business_id == business_id
                     )
                 )
-            ]
+            }
+            have = [_of(r) for r in rows.values()]
             new = DaySticker(
                 uuid4(),
                 None if every_year and not every_month else on.year,
@@ -226,12 +274,31 @@ class HouseholdDayStickers:
                 kind,
                 "month" if every_month else None,
             )
+            replaced: list[dict[str, JsonValue]] = []
             for when in _meets(new, have, on):
-                if sum(1 for h in have if h.on(when)) >= DAY_MAX:
+                there = [h for h in have if h.on(when)]
+                if len(there) < DAY_MAX:
+                    continue
+                if replace and when < on:
+                    # An every-year one also meets past years; those stay as they are.
+                    continue
+                if not replace:
+                    was = await self._name(session, business_id, there[0].kind)
+                    now = await self._name(session, business_id, kind)
                     raise DayStickerError(
-                        f"{day_label(when)} already has {DAY_MAX} stickers, the most a day "
-                        "holds. Take one down first."
+                        f"{day_label(when)} already has the {was} sticker. Take it down "
+                        f"first, or say replace it with {now}."
                     )
+                for h in there:
+                    row = rows[h.id]
+                    if h.repeat != "month" and h.year is not None:
+                        replaced.append(_kept(row))
+                        await session.delete(row)
+                        have.remove(h)
+                    else:
+                        replaced.append({"id": str(h.id), "skipped": when.isoformat()})
+                        row.skips = [*(row.skips or []), when]
+                        have[have.index(h)] = _of(row)
             session.add(
                 HouseholdDayStickerRecord(
                     id=new.id, business_id=business_id, year=new.year, month=new.month,
@@ -239,7 +306,67 @@ class HouseholdDayStickers:
                     created_at=self._clock(),
                 )
             )  # fmt: skip
-        return new.id
+        return new.id, replaced
+
+    async def put_back(self, business_id: UUID, replaced: list[dict[str, JsonValue]]) -> bool:
+        """Undoes what ``replace`` took off: a one-date sticker goes back on, a
+        repeating one is back on the day it was taken off. One whose day has
+        another sticker by now stays off (False)."""
+
+        all_back = True
+        async with self._sessions() as session, session.begin():
+            await session.execute(
+                select(
+                    func.pg_advisory_xact_lock(
+                        func.hashtextextended(f"day-stickers:{business_id}", 0)
+                    )
+                )
+            )
+            have = [
+                _of(r)
+                for r in await session.scalars(
+                    select(HouseholdDayStickerRecord).where(
+                        HouseholdDayStickerRecord.business_id == business_id
+                    )
+                )
+            ]
+            for was in replaced:
+                sticker_id = UUID(str(was["id"]))
+                if "skipped" in was:
+                    day = date.fromisoformat(str(was["skipped"]))
+                elif was["year"] is not None:
+                    day = date(int(str(was["year"])), int(str(was["month"])), int(str(was["day"])))
+                else:
+                    continue
+                if sum(1 for h in have if h.id != sticker_id and h.on(day)) >= DAY_MAX:
+                    all_back = False
+                    continue
+                row = await session.get(HouseholdDayStickerRecord, sticker_id)
+                if "skipped" in was:
+                    if row is not None and row.business_id == business_id:
+                        row.skips = [d for d in (row.skips or []) if d != day]
+                        have = [_of(row) if h.id == row.id else h for h in have]
+                elif row is None:
+                    row = HouseholdDayStickerRecord(
+                        id=sticker_id, business_id=business_id, year=day.year,
+                        month=day.month, day=day.day, kind=str(was["kind"]), repeat=None,
+                        skips=[], looks=was.get("looks") or {}, created_at=self._clock(),
+                    )  # fmt: skip
+                    session.add(row)
+                    have.append(_of(row))
+        return all_back
+
+    async def _name(self, session: AsyncSession, business_id: UUID, kind: str) -> str:
+        """What a sticker is called in a reply ("tree", "Paper rose")."""
+
+        if kind in BUILT_IN:
+            return BUILT_IN[kind].lower()
+        if _MINE_KIND.fullmatch(kind):
+            row = await session.get(HouseholdStickerRecord, UUID(kind[len(MINE) :]))
+            if row is not None and row.business_id == business_id:
+                return re.sub(r"\s+sticker$", "", row.title.strip(), flags=re.I)
+            return "saved"
+        return kind
 
     async def skip(self, business_id: UUID, sticker_id: UUID, on: date) -> bool:
         """Takes a repeating sticker off just ``on`` (a one-date one comes off);
