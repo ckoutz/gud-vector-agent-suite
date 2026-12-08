@@ -118,12 +118,8 @@ class HouseholdDayStickers:
             ).all()
             yearly = sum(1 for r in rows if r.year is None)
             once = Counter(r.year for r in rows if r.year is not None)
-            # Every year meets each later year's own stickers too.
-            busiest = (
-                max((n for y, n in once.items() if y >= on.year), default=0)
-                if every_year
-                else once[on.year]
-            )
+            # Every year shows on every year's date, so it meets each year's own stickers.
+            busiest = max(once.values(), default=0) if every_year else once[on.year]
             if yearly + busiest >= DAY_MAX:
                 raise DayStickerError(
                     f"{day_label(on)} already has {DAY_MAX} stickers, the most a day holds. "
