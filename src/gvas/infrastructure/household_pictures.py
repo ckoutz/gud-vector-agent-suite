@@ -6,6 +6,7 @@ a picture's content, its storage key or the carrier's link to it.
 
 import asyncio
 import base64
+import hashlib
 import io
 import json
 from collections.abc import Sequence
@@ -511,22 +512,11 @@ class PillowPictureCleaner:
             return None
         picture = picture.crop(box)
         picture.thumbnail((STICKER_SIDE, STICKER_SIDE), Image.Resampling.LANCZOS)
-        # Difference hashes of its look on grey, across and down: re-saving barely changes them.
-        grey = Image.new("RGBA", picture.size, (128, 128, 128, 255))
-        grey.alpha_composite(picture)
-        flat = grey.convert("L")
-        across = list(flat.resize((9, 8), Image.Resampling.BILINEAR).getdata())
-        down = list(flat.resize((8, 9), Image.Resampling.BILINEAR).getdata())
-        bits = 0
-        for i in range(72):
-            if i % 9 != 8:
-                bits = bits << 1 | (across[i] < across[i + 1])
-        for i in range(64):
-            bits = bits << 1 | (down[i] < down[i + 8])
-        # Then its average colour and its shape (width per 1000 of height).
-        r, g, b, _ = picture.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))  # type: ignore[misc]
-        shape = min(round(1000 * picture.width / picture.height), 0xFFFF)
-        digest = f"{bits:032x}{r:02x}{g:02x}{b:02x}{shape:04x}"
+        # Its exact pixels: only the same picture (resent, or re-saved without a change
+        # to a pixel) is the same sticker; anything edited, however slightly, is its own.
+        digest = hashlib.sha256(
+            f"{picture.width}x{picture.height}:".encode() + picture.tobytes()
+        ).hexdigest()
         out = io.BytesIO()
         picture.save(out, format="PNG", optimize=True)
         return CutOut(out.getvalue(), picture.width, picture.height, digest)

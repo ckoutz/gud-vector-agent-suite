@@ -14,7 +14,7 @@ from typing import Annotated
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Header, HTTPException, Path, Query, Request, Response
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -590,6 +590,7 @@ def create_household_display_router(
     voice: HouseholdVoice | None = None,
     reminders: HouseholdReminders | None = None,
     changes_per_hour: int = 120,
+    layout_saves_per_hour: int = 1200,
     editable_members: frozenset[str] = frozenset(),
     monotonic: Callable[[], float] = time.monotonic,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -1423,6 +1424,21 @@ def create_household_display_router(
         changes.append((household, now))
         return screen
 
+    layout_saves: deque[tuple[UUID, float]] = deque()
+
+    def layout_allowed(household: UUID) -> HouseholdScreen:
+        """Every move, turn and take-down saves the board, so it has its own
+        allowance: a busy hour of tidying must never use up Settings' (or be refused)."""
+        if screen is None:
+            raise HTTPException(404, "Settings aren't on yet.", headers=_NO_STORE)
+        now = monotonic()
+        while layout_saves and now - layout_saves[0][1] > 3600:
+            layout_saves.popleft()
+        if sum(1 for owner, _ in layout_saves if owner == household) >= layout_saves_per_hour:
+            raise HTTPException(429, "Too many changes; try again later.", headers=_NO_STORE)
+        layout_saves.append((household, now))
+        return screen
+
     async def settings_out(household: UUID, link_id: UUID) -> SettingsOut:
         if screen is None:
             raise HTTPException(404, "Settings aren't on yet.", headers=_NO_STORE)
@@ -1501,9 +1517,24 @@ def create_household_display_router(
         response.headers.update(_NO_STORE)
         household, _, _ = await opened_screen(authorization)
         try:
-            return await settings_allowed(household).save_layout(household, body)
+            return await layout_allowed(household).save_layout(household, body)
         except ScreenError as error:
             raise refused(error) from error
+
+    @router.delete(path + "/board/stickers/{key}", status_code=204)
+    async def take_down_sticker(
+        key: Annotated[str, Path(pattern=r"^k-[A-Za-z0-9-]{1,40}$")],
+        authorization: Annotated[str, Header()] = "",
+    ) -> Response:
+        """One sticker off the Pinboard, the rest of the board untouched (a take-down
+        the screen couldn't save with the whole board); already down is fine. It
+        doesn't count toward the board's allowance, so a refused save can still be
+        taken down this way."""
+        household, _, _ = await opened_screen(authorization)
+        if screen is None:
+            raise HTTPException(404, "Settings aren't on yet.", headers=_NO_STORE)
+        await screen.remove_sticker(household, key)
+        return Response(status_code=204, headers=_NO_STORE)
 
     @router.post(path + "/settings/tags", response_model=SettingsOut, status_code=201)
     async def add_tag(

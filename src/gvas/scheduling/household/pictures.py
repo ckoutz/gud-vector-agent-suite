@@ -9,6 +9,7 @@ brought back for UNDO_FOR; after that the original and the cleaned copies are
 deleted from storage.
 """
 
+import hashlib
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -37,8 +38,6 @@ IMAGE_NAMES = ("original", "small", "large")
 MINE_MAX = 40
 MINE_KIND = "mine:"
 # "sticker" in the text: a cut-out whose see-through part the phone sent as a plain colour.
-#: Bits per 64 two digests may differ by (on average) and still be the same sticker.
-SAME_LOOK = 6
 STICKER_WORD = re.compile(r"\bstickers?\b", re.IGNORECASE)
 #: "That's a sticker" this soon after a picture means that picture.
 STICKER_AFTER = timedelta(minutes=10)
@@ -122,6 +121,8 @@ class StuckUp:
     key: str | None
     #: It wasn't in Mine before (new, or back after a remove).
     added: bool
+    #: It was in Mine already, so it wasn't put up again.
+    kept_already: bool = False
 
 
 @dataclass(frozen=True)
@@ -189,22 +190,6 @@ class Processed:
     event_request: str | None = None
     # A plain request to put the newest card on another card's back (with YES).
     pair_request: str | None = None
-
-
-def _same_look(a: str, b: str) -> bool:
-    """Whether two stickers' digests are the same picture, re-saved or not."""
-
-    try:
-        if len(a) != 42 or len(b) != 42:
-            return a == b
-        drift = sum((int(a[i : i + 16], 16) ^ int(b[i : i + 16], 16)).bit_count() for i in (0, 16))
-        if drift > 2 * SAME_LOOK:
-            return False
-        colour = [abs(int(a[i : i + 2], 16) - int(b[i : i + 2], 16)) for i in (32, 34, 36)]
-        shape_a, shape_b = int(a[38:], 16), int(b[38:], 16)
-        return max(colour) <= 16 and abs(shape_a - shape_b) <= 0.05 * max(shape_a, shape_b, 1)
-    except ValueError:
-        return a == b
 
 
 def _card(row: HouseholdPictureRecord, back: UUID | None = None) -> Card:
@@ -813,15 +798,22 @@ class HouseholdPictures:
                     )
                 )
             )
-        kept = min(
-            (r for r in rows if _same_look(r.digest, cut.digest)),
-            key=lambda r: (r.removed_at is not None, r.created_at),
-            default=None,
-        )
+        rows = await self._exact_digests(business_id, rows)
+        kept = next((r for r in rows if r.digest == cut.digest), None)
         mine = sum(r.removed_at is None for r in rows)
         again = kept is not None and kept.removed_at is None
         if kept is not None and kept.title:
             name = kept.title
+        if again and kept is not None:
+            # Only a tap in Mine (or asking) puts a sticker up again; one taken down stays down.
+            return StuckUp(
+                f"The {name} is already in Mine, so I didn't put up another. "
+                "Tap it in Stickers, then Mine, to put it up.",
+                UUID(str(kept.id)),
+                None,
+                False,
+                kept_already=True,
+            )
         if not again and mine >= MINE_MAX:
             return StuckUp(
                 f"Mine already holds {MINE_MAX} stickers, so I didn't keep the {name}; "
@@ -853,15 +845,43 @@ class HouseholdPictures:
                     fresh = await session.get(HouseholdStickerRecord, sticker_id)
                     if fresh is not None:
                         fresh.removed_at = None
-        kept_note = "It's already in Mine." if again else "Saved it in Mine too."
         try:
             key = await HouseholdScreen(self._sessions, clock=self._clock).add_sticker(
                 business_id, MINE_KIND + sticker_id.hex
             )
         except ScreenError as error:
-            said = "It's already in Mine." if again else f"Saved the {name} in Mine."
-            return StuckUp(f"{error} {said}", sticker_id, None, not again)
-        return StuckUp(f"Put the {name} up on the board. {kept_note}", sticker_id, key, not again)
+            return StuckUp(f"{error} Saved the {name} in Mine.", sticker_id, None, True)
+        return StuckUp(
+            f"Put the {name} up on the board. Saved it in Mine too.", sticker_id, key, True
+        )
+
+    async def _exact_digests(
+        self, business_id: UUID, rows: list[HouseholdStickerRecord]
+    ) -> list[HouseholdStickerRecord]:
+        """Mine stickers kept before exact digests get theirs, from the kept original
+        (one that can't be lifted again, or a copy of another, gets a digest of its own)."""
+
+        old = [r for r in rows if len(r.digest) != 64]
+        if not old:
+            return rows
+        taken = {r.digest for r in rows if len(r.digest) == 64}
+        async with self._sessions() as session, session.begin():
+            for row in sorted(old, key=lambda r: r.created_at):
+                digest = None
+                try:
+                    original = await self._store.get(business_id, UUID(str(row.id)), "original")
+                    cut = self._cleaner.cut_out(original, plain=True)
+                    digest = cut.digest if cut else None
+                except PictureError:
+                    pass
+                if digest is None or digest in taken:
+                    digest = hashlib.sha256(b"own:" + UUID(str(row.id)).bytes).hexdigest()
+                taken.add(digest)
+                fresh = await session.get(HouseholdStickerRecord, row.id)
+                if fresh is not None:
+                    fresh.digest = digest
+                row.digest = digest
+        return rows
 
     async def sticker_candidate(self, business_id: UUID, words: str = "") -> Card:
         """The picture a "that's a sticker" text means: the card its words
@@ -923,7 +943,7 @@ class HouseholdPictures:
                 "subject, then Copy or Share it."
             )
         up = await self._stick_up(business_id, original, row.media_type, cut, row.title)
-        if up.sticker_id is None:
+        if up.sticker_id is None or up.kept_already:
             raise PictureError(up.reply)
         made: dict[str, JsonLike] = {
             "picture": str(picture_id),
