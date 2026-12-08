@@ -546,6 +546,9 @@ class DayLookOut(BaseModel):
     #: 0-1 across the room left in the Day view's sticker zone; None: its usual spot.
     x: float | None = None
     y: float | None = None
+    #: Month and Week: nudged from the box's corner (shares of its biggest there).
+    nx: float | None = None
+    ny: float | None = None
 
 
 class DayStickerOut(BaseModel):
@@ -565,7 +568,7 @@ class DayStickerOut(BaseModel):
     #: How it sits on a day: turned (degrees), sized (share of the biggest that
     #: fits the Day view's sticker zone) and placed, by date.
     looks: dict[date, DayLookOut] = {}
-    #: A repeating one's turn and size on every day not in ``looks``.
+    #: A repeating one's look on every day not in ``looks``.
     every_look: DayLookOut | None = None
 
 
@@ -575,7 +578,9 @@ class DayLookIn(BaseModel):
     size: float = Field(ge=0.3, le=1.0)
     x: float | None = Field(default=None, ge=0, le=1)
     y: float | None = Field(default=None, ge=0, le=1)
-    #: A repeating one: the turn and size on all its days.
+    nx: float | None = Field(default=None, ge=-0.5, le=0.5)
+    ny: float | None = Field(default=None, ge=-0.5, le=0.5)
+    #: A repeating one: what's given goes on all its days.
     every: bool = False
 
 
@@ -585,9 +590,10 @@ def _day_sticker_out(d: DaySticker) -> DayStickerOut:
         id=str(d.id), year=d.year, month=d.month, day=d.day, kind=d.kind, repeat=repeat,
         skips=list(d.skips),
         looks={
-            k.day: DayLookOut(turn=k.turn, size=k.size, x=k.x, y=k.y) for k in d.looks
+            k.day: DayLookOut(turn=k.turn, size=k.size, x=k.x, y=k.y, nx=k.nx, ny=k.ny)
+            for k in d.looks
         },
-        every_look=DayLookOut(turn=d.every_look[0], size=d.every_look[1]) if d.every_look else None,
+        every_look=DayLookOut.model_validate(d.every_look) if d.every_look else None,
     )  # fmt: skip
 
 
@@ -1666,7 +1672,7 @@ def create_household_display_router(
         try:
             kept = await day_stickers_on(household).set_look(
                 household, sticker_id, body.day, turn=body.turn, size=body.size,
-                x=body.x, y=body.y, every=body.every,
+                x=body.x, y=body.y, nx=body.nx, ny=body.ny, every=body.every,
             )  # fmt: skip
         except DayStickerError as error:
             raise HTTPException(422, str(error), headers=_NO_STORE) from error

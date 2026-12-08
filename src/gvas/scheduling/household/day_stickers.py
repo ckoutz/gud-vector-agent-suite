@@ -48,13 +48,16 @@ class DayStickerError(ValueError):
 class DayLook:
     """How a sticker sits on one day in the Day view's sticker zone: turned
     (degrees), sized (share of the biggest that fits) and placed (``x``/``y``,
-    0-1 across the room left in the zone; None: its usual spot)."""
+    0-1 across the room left in the zone; None: its usual spot). In Month and
+    Week, nudged from its corner by ``nx``/``ny`` (shares of the biggest it gets there)."""
 
     day: date
     turn: int
     size: float
     x: float | None = None
     y: float | None = None
+    nx: float | None = None
+    ny: float | None = None
 
 
 @dataclass(frozen=True)
@@ -71,8 +74,9 @@ class DaySticker:
     skips: tuple[date, ...] = ()
     #: How it sits on the days it was turned, sized or moved.
     looks: tuple[DayLook, ...] = ()
-    #: A repeating one's turn and size on every day without its own look.
-    every_look: tuple[int, float] | None = None
+    #: A repeating one's look (turn, size, and any of x, y, nx, ny) on every day
+    #: without its own.
+    every_look: dict[str, float] | None = None
 
     def on(self, when: date) -> bool:
         """Whether it shows on ``when``."""
@@ -102,7 +106,9 @@ def monthly_label(day: int) -> str:
 
 LOOK_TURN = 180
 LOOK_SIZES = (0.3, 1.0)
-#: The key in ``looks`` for a repeating sticker's turn and size on all its days.
+#: How far Month and Week may nudge a sticker from its corner (share of its biggest there).
+LOOK_NUDGE = 0.5
+#: The key in ``looks`` for a repeating sticker's look on all its days.
 EVERY = "every"
 
 
@@ -110,7 +116,7 @@ def _of(r: HouseholdDayStickerRecord) -> DaySticker:
     looks = tuple(
         DayLook(
             date.fromisoformat(day), int(look["turn"]), float(look["size"]),
-            look.get("x"), look.get("y"),
+            look.get("x"), look.get("y"), look.get("nx"), look.get("ny"),
         )
         for day, look in sorted((r.looks or {}).items())
         if day != EVERY
@@ -118,7 +124,7 @@ def _of(r: HouseholdDayStickerRecord) -> DaySticker:
     every = (r.looks or {}).get(EVERY)
     return DaySticker(
         r.id, r.year, r.month, r.day, r.kind, r.repeat, tuple(r.skips or ()), looks,
-        (int(every["turn"]), float(every["size"])) if every else None,
+        dict(every) if every else None,
     )  # fmt: skip
 
 
@@ -401,17 +407,21 @@ class HouseholdDayStickers:
         size: float,
         x: float | None = None,
         y: float | None = None,
+        nx: float | None = None,
+        ny: float | None = None,
         every: bool = False,
     ) -> bool:
         """How the sticker sits on ``on`` (turned, sized and placed, that day
         only); False if it's gone already. With ``every``, a repeating one takes
-        the turn and size on all its days (each keeps where it sits)."""
+        what's given on all its days (what isn't given stays as each day has it)."""
 
         spots = [v for v in (x, y) if v is not None]
+        nudges = [v for v in (nx, ny) if v is not None]
         if (
             not -LOOK_TURN <= turn <= LOOK_TURN
             or not LOOK_SIZES[0] <= size <= LOOK_SIZES[1]
             or any(not 0 <= v <= 1 for v in spots)
+            or any(not -LOOK_NUDGE <= v <= LOOK_NUDGE for v in nudges)
         ):
             raise DayStickerError("Turn it at most halfway round, and keep it in its space.")
         async with self._sessions() as session, session.begin():
@@ -420,25 +430,18 @@ class HouseholdDayStickers:
                 return False
             if not _of(row).on(on):
                 raise DayStickerError(f"That sticker isn't on {day_label(on)}.")
+            given: dict[str, float] = {"turn": turn, "size": round(size, 3)}
+            given |= {
+                k: round(v, 3) for k, v in (("x", x), ("y", y), ("nx", nx), ("ny", ny))
+                if v is not None
+            }  # fmt: skip
             looks = dict(row.looks or {})
             if every and (row.repeat == "month" or row.year is None):
-                looks = {
-                    k: v if k == EVERY else {**v, "turn": turn, "size": round(size, 3)}
-                    for k, v in looks.items()
-                }  # fmt: skip
-                looks[EVERY] = {"turn": turn, "size": round(size, 3)}
-                if x is None and y is None:
-                    row.looks = looks
-                    return True
-            row.looks = {
-                **looks,
-                on.isoformat(): {
-                    "turn": turn,
-                    "size": round(size, 3),
-                    **({"x": round(x, 3)} if x is not None else {}),
-                    **({"y": round(y, 3)} if y is not None else {}),
-                },  # fmt: skip
-            }
+                row.looks = {k: {**v, **given} for k, v in looks.items()} | {
+                    EVERY: {**looks.get(EVERY, {}), **given}
+                }
+                return True
+            row.looks = {**looks, on.isoformat(): given}
             return True
 
     async def remove(self, business_id: UUID, sticker_id: UUID) -> bool:
