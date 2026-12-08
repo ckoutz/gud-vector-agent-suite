@@ -441,7 +441,9 @@ class HouseholdDayStickers:
                     EVERY: {**looks.get(EVERY, {}), **given}
                 }
                 return True
-            row.looks = {**looks, on.isoformat(): given}
+            # That day only: what isn't given stays as it shows there now.
+            day = on.isoformat()
+            row.looks = {**looks, day: {**looks.get(day, looks.get(EVERY, {})), **given}}
             return True
 
     async def remove(self, business_id: UUID, sticker_id: UUID) -> bool:

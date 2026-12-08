@@ -383,6 +383,14 @@ async def test_the_screen_puts_on_shows_and_takes_down_day_stickers(
             "nx": -0.2,
             "ny": 0.1,
         }
+        # Then turned on one day only: it keeps its spot and nudge there.
+        one_day = {"day": "2027-03-01", "turn": 30, "size": 0.5}
+        assert (await api.put(look, json=one_day, headers=key(kitchen))).status_code == 204
+        out = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
+        gift_out = [d for d in out.json()["day_stickers"] if d["kind"] == "gift"][0]
+        assert gift_out["looks"]["2027-03-01"] == {
+            "turn": 30, "size": 0.5, "x": 0.25, "y": 1.0, "nx": -0.2, "ny": 0.1,
+        }  # fmt: skip
 
         # A birthday's own sticker: changed, then back to the cake.
         emily = uuid4()
