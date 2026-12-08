@@ -3,8 +3,8 @@ them in a small slot on the day; nothing is written to Google."""
 
 from __future__ import annotations
 
+import calendar
 import re
-from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -50,6 +50,39 @@ class DaySticker:
     month: int
     day: int
     kind: str
+    #: "month": on ``day`` of every month from ``year``/``month``.
+    repeat: str | None = None
+    #: Days a repeating sticker was taken off just for that day.
+    skips: tuple[date, ...] = ()
+
+    def on(self, when: date) -> bool:
+        """Whether it shows on ``when``."""
+
+        if when in self.skips:
+            return False
+        if self.repeat == "month":
+            if (when.year, when.month) < (self.year or 0, self.month):
+                return False
+            return min(self.day, calendar.monthrange(when.year, when.month)[1]) == when.day
+        if (when.month, when.day) != (self.month, self.day):
+            return False
+        return self.year is None or self.year == when.year
+
+
+def ordinal(n: int) -> str:
+    end = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{end}"
+
+
+def monthly_label(day: int) -> str:
+    """ "the 1st of every month" (the 29th to 31st say what shorter months do)."""
+
+    last = " (the last day in shorter months)" if day >= 29 else ""
+    return f"the {ordinal(day)} of every month{last}"
+
+
+def _of(r: HouseholdDayStickerRecord) -> DaySticker:
+    return DaySticker(r.id, r.year, r.month, r.day, r.kind, r.repeat, tuple(r.skips or ()))
 
 
 def emoji_of(text: str) -> str | None:
@@ -69,6 +102,31 @@ def words_of(text: str) -> list[str]:
     return [w for w in re.findall(r"[a-z0-9]+", text.casefold()) if w not in _FILLER]
 
 
+def _meets(new: DaySticker, have: list[DaySticker], start: date) -> list[date]:
+    """The days ``new`` would show on that could already be full: its own days
+    for eight years (repeats line up within that) and every one-date sticker's
+    day it lands on."""
+
+    days: set[date] = set()
+    if new.repeat == "month":
+        y, m = start.year, start.month
+        for _ in range(8 * 12):
+            days.add(date(y, m, min(new.day, calendar.monthrange(y, m)[1])))
+            y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    elif new.year is None:
+        for y in range(start.year - 1, start.year + 8):
+            if new.month != 2 or new.day != 29 or calendar.isleap(y):
+                days.add(date(y, new.month, new.day))
+    else:
+        days.add(start)
+    for h in have:
+        if h.repeat != "month" and h.year is not None:
+            when = date(h.year, h.month, h.day)
+            if new.on(when):
+                days.add(when)
+    return sorted(days)
+
+
 class HouseholdDayStickers:
     def __init__(
         self,
@@ -86,7 +144,7 @@ class HouseholdDayStickers:
                 .where(HouseholdDayStickerRecord.business_id == business_id)
                 .order_by(HouseholdDayStickerRecord.created_at, HouseholdDayStickerRecord.id)
             )
-            return [DaySticker(r.id, r.year, r.month, r.day, r.kind) for r in rows]
+            return [_of(r) for r in rows]
 
     async def _kind(self, session: AsyncSession, business_id: UUID, kind: str) -> str:
         kind = kind.strip()
@@ -101,9 +159,20 @@ class HouseholdDayStickers:
             return emoji
         raise DayStickerError("Pick a sticker from Stickers or Mine.")
 
-    async def add(self, business_id: UUID, on: date, kind: str, *, every_year: bool) -> UUID:
-        """Puts a sticker on ``on`` (or on its month and day every year); refused
-        when that day would hold more than ``DAY_MAX``."""
+    async def add(
+        self,
+        business_id: UUID,
+        on: date,
+        kind: str,
+        *,
+        every_year: bool = False,
+        every_month: bool = False,
+        month_day: int | None = None,
+    ) -> UUID:
+        """Puts a sticker on ``on`` (or on its month and day every year, or its day
+        of every month from then); refused when a day would hold more than
+        ``DAY_MAX``. ``month_day``: every month's day when it isn't ``on``'s
+        (the 31st, starting in a shorter month)."""
 
         async with self._sessions() as session, session.begin():
             # One add at a time per household, so two at once can't make a third.
@@ -115,33 +184,50 @@ class HouseholdDayStickers:
                 )
             )
             kind = await self._kind(session, business_id, kind)
-            rows = (
-                await session.scalars(
+            have = [
+                _of(r)
+                for r in await session.scalars(
                     select(HouseholdDayStickerRecord).where(
-                        HouseholdDayStickerRecord.business_id == business_id,
-                        HouseholdDayStickerRecord.month == on.month,
-                        HouseholdDayStickerRecord.day == on.day,
+                        HouseholdDayStickerRecord.business_id == business_id
                     )
                 )
-            ).all()
-            yearly = sum(1 for r in rows if r.year is None)
-            once = Counter(r.year for r in rows if r.year is not None)
-            # Every year shows on every year's date, so it meets each year's own stickers.
-            busiest = max(once.values(), default=0) if every_year else once[on.year]
-            if yearly + busiest >= DAY_MAX:
-                raise DayStickerError(
-                    f"{day_label(on)} already has {DAY_MAX} stickers, the most a day holds. "
-                    "Take one down first."
-                )
-            sticker_id = uuid4()
+            ]
+            new = DaySticker(
+                uuid4(),
+                None if every_year and not every_month else on.year,
+                on.month,
+                (month_day or on.day) if every_month else on.day,
+                kind,
+                "month" if every_month else None,
+            )
+            for when in _meets(new, have, on):
+                if sum(1 for h in have if h.on(when)) >= DAY_MAX:
+                    raise DayStickerError(
+                        f"{day_label(when)} already has {DAY_MAX} stickers, the most a day "
+                        "holds. Take one down first."
+                    )
             session.add(
                 HouseholdDayStickerRecord(
-                    id=sticker_id, business_id=business_id,
-                    year=None if every_year else on.year, month=on.month, day=on.day,
-                    kind=kind, created_at=self._clock(),
+                    id=new.id, business_id=business_id, year=new.year, month=new.month,
+                    day=new.day, kind=kind, repeat=new.repeat, skips=[],
+                    created_at=self._clock(),
                 )
             )  # fmt: skip
-        return sticker_id
+        return new.id
+
+    async def skip(self, business_id: UUID, sticker_id: UUID, on: date) -> bool:
+        """Takes a repeating sticker off just ``on`` (a one-date one comes off);
+        False if it's gone already."""
+
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdDayStickerRecord, sticker_id, with_for_update=True)
+            if row is None or row.business_id != business_id:
+                return False
+            if row.repeat != "month" and row.year is not None:
+                await session.delete(row)
+            elif on not in (row.skips or []):
+                row.skips = [*(row.skips or []), on]
+            return True
 
     async def remove(self, business_id: UUID, sticker_id: UUID) -> bool:
         """Takes a sticker off its day (every year, for one that repeats); False

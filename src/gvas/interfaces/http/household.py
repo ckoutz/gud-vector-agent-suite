@@ -10,7 +10,7 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as dt_time
 from html import escape
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -29,7 +29,11 @@ from gvas.scheduling.household.approvals import (
 )
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import Chore, HouseholdChores
-from gvas.scheduling.household.day_stickers import DayStickerError, HouseholdDayStickers
+from gvas.scheduling.household.day_stickers import (
+    DaySticker,
+    DayStickerError,
+    HouseholdDayStickers,
+)
 from gvas.scheduling.household.dinner import DinnerRound, HouseholdDinner, Prefs
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import (
@@ -545,12 +549,26 @@ class DayStickerOut(BaseModel):
     month: int
     day: int
     kind: str
+    #: "month": on ``day`` of every month from ``year``/``month`` (the last day in
+    #: shorter months); "year": every year; None: that one date.
+    repeat: Literal["month", "year"] | None = None
+    #: Days a repeating one was taken off just for that day.
+    skips: list[date] = []
+
+
+def _day_sticker_out(d: DaySticker) -> DayStickerOut:
+    repeat = "month" if d.repeat == "month" else "year" if d.year is None else None
+    return DayStickerOut(
+        id=str(d.id), year=d.year, month=d.month, day=d.day, kind=d.kind, repeat=repeat,
+        skips=list(d.skips),
+    )  # fmt: skip
 
 
 class DayStickerIn(BaseModel):
     day: date
     kind: str = Field(min_length=1, max_length=40)
     every_year: bool = False
+    every_month: bool = False
 
 
 class YearlyStickerIn(BaseModel):
@@ -717,7 +735,7 @@ def create_household_display_router(
                 if y.event_id in shown_yearly and google_id in on_google
             ],
             day_stickers=[
-                DayStickerOut(id=str(d.id), year=d.year, month=d.month, day=d.day, kind=d.kind)
+                _day_sticker_out(d)
                 for d in (await day_stickers.stickers(household) if day_stickers else [])
             ],
             time_zone=view.time_zone,
@@ -1585,23 +1603,29 @@ def create_household_display_router(
         response.headers.update(_NO_STORE)
         household, _, _ = await opened_screen(authorization)
         try:
-            made = await day_stickers_on(household).add(
-                household, body.day, body.kind, every_year=body.every_year
-            )
+            days = day_stickers_on(household)
+            made = await days.add(
+                household, body.day, body.kind, every_year=body.every_year,
+                every_month=body.every_month,
+            )  # fmt: skip
         except DayStickerError as error:
             raise HTTPException(422, str(error), headers=_NO_STORE) from error
-        return DayStickerOut(
-            id=str(made), year=None if body.every_year else body.day.year,
-            month=body.day.month, day=body.day.day, kind=body.kind.strip(),
-        )  # fmt: skip
+        return next(_day_sticker_out(d) for d in await days.stickers(household) if d.id == made)
 
     @router.delete(path + "/day-stickers/{sticker_id}", status_code=204)
     async def take_down_day_sticker(
-        sticker_id: UUID, authorization: Annotated[str, Header()] = ""
+        sticker_id: UUID,
+        authorization: Annotated[str, Header()] = "",
+        only: Annotated[date | None, Query()] = None,
     ) -> Response:
-        """Off its day (every year, for one that repeats); already off is fine."""
+        """Off its day (every time, for one that repeats, unless ``only`` names
+        the one day); already off is fine."""
         household, _, _ = await opened_screen(authorization)
-        await day_stickers_on(household).remove(household, sticker_id)
+        days = day_stickers_on(household)
+        if only is None:
+            await days.remove(household, sticker_id)
+        else:
+            await days.skip(household, sticker_id, only)
         return Response(status_code=204, headers=_NO_STORE)
 
     @router.put(path + "/yearly/{event_id}/sticker", status_code=204)
