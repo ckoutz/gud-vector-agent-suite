@@ -311,7 +311,7 @@ async def test_the_screen_puts_on_shows_and_takes_down_day_stickers(
                               headers=key(kitchen))).status_code == 404  # fmt: skip
         looked = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
         assert [d["looks"] for d in looked.json()["day_stickers"] if d["kind"] == "gift"] == [
-            {"2027-03-01": {"turn": 20, "size": 0.6, "x": None, "y": None}}
+            {"2027-03-01": {"turn": 20, "size": 0.6, "x": None, "y": None, "nx": None, "ny": None}}
         ]
         moved = {**turned, "x": 0.25, "y": 1}
         assert (await api.put(look, json=moved, headers=key(kitchen))).status_code == 204
@@ -319,7 +319,7 @@ async def test_the_screen_puts_on_shows_and_takes_down_day_stickers(
                               headers=key(kitchen))).status_code == 422  # fmt: skip
         placed = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
         assert [d["looks"] for d in placed.json()["day_stickers"] if d["kind"] == "gift"] == [
-            {"2027-03-01": {"turn": -25, "size": 0.9, "x": 0.25, "y": 1.0}}
+            {"2027-03-01": {"turn": -25, "size": 0.9, "x": 0.25, "y": 1.0, "nx": None, "ny": None}}
         ]
         assert [d["looks"] for d in looked.json()["day_stickers"] if d["kind"] == "🎄"] == [{}]
 
@@ -328,14 +328,69 @@ async def test_the_screen_puts_on_shows_and_takes_down_day_stickers(
         assert (await api.put(look, json=all_of, headers=key(kitchen))).status_code == 204
         all_days = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
         gift_out = [d for d in all_days.json()["day_stickers"] if d["kind"] == "gift"][0]
-        assert gift_out["every_look"] == {"turn": 10, "size": 0.5, "x": None, "y": None}
-        assert gift_out["looks"] == {"2027-03-01": {"turn": 10, "size": 0.5, "x": 0.25, "y": 1.0}}
+        assert gift_out["every_look"] == {
+            "turn": 10,
+            "size": 0.5,
+            "x": None,
+            "y": None,
+            "nx": None,
+            "ny": None,
+        }
+        assert gift_out["looks"] == {
+            "2027-03-01": {"turn": 10, "size": 0.5, "x": 0.25, "y": 1.0, "nx": None, "ny": None}
+        }
         assert (await api.put(look, json={**all_of, "every": False, "turn": 0},
                               headers=key(kitchen))).status_code == 204  # fmt: skip
         one = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
         gift_out = [d for d in one.json()["day_stickers"] if d["kind"] == "gift"][0]
-        assert gift_out["every_look"] == {"turn": 10, "size": 0.5, "x": None, "y": None}
-        assert gift_out["looks"]["2027-04-01"] == {"turn": 0, "size": 0.5, "x": None, "y": None}
+        assert gift_out["every_look"] == {
+            "turn": 10,
+            "size": 0.5,
+            "x": None,
+            "y": None,
+            "nx": None,
+            "ny": None,
+        }
+        assert gift_out["looks"]["2027-04-01"] == {
+            "turn": 0,
+            "size": 0.5,
+            "x": None,
+            "y": None,
+            "nx": None,
+            "ny": None,
+        }
+
+        # Nudged in Month and Week on every day: the nudge goes on all its days too.
+        nudged = {**all_of, "nx": -0.2, "ny": 0.1}
+        assert (await api.put(look, json=nudged, headers=key(kitchen))).status_code == 204
+        assert (await api.put(look, json={**nudged, "nx": -0.6},
+                              headers=key(kitchen))).status_code == 422  # fmt: skip
+        out = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
+        gift_out = [d for d in out.json()["day_stickers"] if d["kind"] == "gift"][0]
+        assert gift_out["every_look"] == {
+            "turn": 10,
+            "size": 0.5,
+            "x": None,
+            "y": None,
+            "nx": -0.2,
+            "ny": 0.1,
+        }
+        assert gift_out["looks"]["2027-03-01"] == {
+            "turn": 10,
+            "size": 0.5,
+            "x": 0.25,
+            "y": 1.0,
+            "nx": -0.2,
+            "ny": 0.1,
+        }
+        # Then turned on one day only: it keeps its spot and nudge there.
+        one_day = {"day": "2027-03-01", "turn": 30, "size": 0.5}
+        assert (await api.put(look, json=one_day, headers=key(kitchen))).status_code == 204
+        out = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
+        gift_out = [d for d in out.json()["day_stickers"] if d["kind"] == "gift"][0]
+        assert gift_out["looks"]["2027-03-01"] == {
+            "turn": 30, "size": 0.5, "x": 0.25, "y": 1.0, "nx": -0.2, "ny": 0.1,
+        }  # fmt: skip
 
         # A birthday's own sticker: changed, then back to the cake.
         emily = uuid4()
