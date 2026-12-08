@@ -587,13 +587,18 @@ async def test_with_yes_off_an_added_event_is_made_at_once_and_undo_deletes_it()
 def test_every_small_change_has_its_own_undo() -> None:
     from gvas.composition.household_tools import (
         AddChore,
+        AddDaySticker,
         AddGroceries,
         AddReminder,
         AddSticker,
         PinCard,
+        SetYearlySticker,
         _Small,
     )
 
-    for tool in (AddReminder, AddChore, AddGroceries, AddSticker, PinCard, AddEvent):
+    for tool in (
+        AddReminder, AddChore, AddGroceries, AddSticker, AddDaySticker, SetYearlySticker,
+        PinCard, AddEvent,
+    ):  # fmt: skip
         assert tool.undo is not _Small.undo, tool
         assert tool.apply_now is not _Small.apply_now, tool

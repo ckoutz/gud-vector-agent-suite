@@ -42,6 +42,8 @@ class YearlyDate:
     month: int
     day: int
     since: int | None
+    #: The sticker its label shows (None: the cake or heart).
+    sticker: str | None = None
 
 
 class ReminderError(ValueError):
@@ -718,7 +720,8 @@ class HouseholdReminders:
             rows = await session.scalars(query.order_by(HouseholdYearlyRecord.month,
                                                         HouseholdYearlyRecord.day))  # fmt: skip
             return [
-                YearlyDate(UUID(str(r.event_id)), r.title, r.month, r.day, r.since) for r in rows
+                YearlyDate(UUID(str(r.event_id)), r.title, r.month, r.day, r.since, r.sticker)
+                for r in rows
             ]
 
 

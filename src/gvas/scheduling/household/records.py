@@ -662,4 +662,24 @@ class HouseholdYearlyRecord(Base):
     #: The year it began (born, married), when known.
     since: Mapped[int | None] = mapped_column(Integer)
     private: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: The sticker its label shows; None is the cake (birthday) or heart (anniversary).
+    sticker: Mapped[str | None] = mapped_column(String(40))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class HouseholdDayStickerRecord(Base):
+    """A sticker put on a calendar day (on the counter screen only, never in
+    Google): that date, or every year on that month and day (``year`` None)."""
+
+    __tablename__ = "household_day_stickers"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    year: Mapped[int | None] = mapped_column(Integer)
+    month: Mapped[int] = mapped_column(Integer, nullable=False)
+    day: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: A drawing's name, an emoji, or "mine:<id>" (as on the Pinboard).
+    kind: Mapped[str] = mapped_column(String(40), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
