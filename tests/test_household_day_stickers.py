@@ -40,7 +40,7 @@ async def _mine(factory: async_sessionmaker[AsyncSession], business_id: UUID, ti
 
 
 @pytest.mark.asyncio
-async def test_a_day_holds_two_stickers_and_every_year_counts_on_each_year(
+async def test_a_day_holds_one_sticker_and_every_year_counts_on_each_year(
     postgres_session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     factory, clock = postgres_session_factory, Clock(datetime(2026, 12, 8, 9, tzinfo=LA))
@@ -50,28 +50,25 @@ async def test_a_day_holds_two_stickers_and_every_year_counts_on_each_year(
     eve = date(2027, 12, 24)
 
     tree = await days.add(business_id, eve, "tree", every_year=False)
-    await days.add(business_id, eve, "🎄", every_year=False)
     with pytest.raises(DayStickerError) as full:
-        await days.add(business_id, eve, "star", every_year=False)
+        await days.add(business_id, eve, "🎄", every_year=False)
     assert str(full.value) == (
-        "Dec 24 already has 2 stickers, the most a day holds. Take one down first."
+        "Dec 24 already has the tree sticker. Take it down first, or say replace it with 🎄."
     )
-    # The next year is free, but an every-year one would make three in 2027.
-    await days.add(business_id, date(2028, 12, 24), "gift", every_year=False)
+    # The next year is free, but an every-year one would make two in 2027 and 2028.
+    gift = await days.add(business_id, date(2028, 12, 24), "gift", every_year=False)
     with pytest.raises(DayStickerError):
         await days.add(business_id, date(2026, 12, 24), "star", every_year=True)
     assert await days.remove(business_id, tree)
     assert not await days.remove(business_id, tree)
+    assert await days.remove(business_id, gift)
     yearly = await days.add(business_id, date(2026, 12, 24), "star", every_year=True)
-    with pytest.raises(DayStickerError):  # 2028 has its gift and the every-year star
+    with pytest.raises(DayStickerError, match="Dec 24 already has the gold star sticker"):
         await days.add(business_id, date(2028, 12, 24), "wreath", every_year=False)
     await days.add(business_id, date(2030, 12, 23), "wreath", every_year=False)
 
     found = {(s.year, s.month, s.day, s.kind) for s in await days.stickers(business_id)}
-    assert found == {
-        (2027, 12, 24, "🎄"), (2028, 12, 24, "gift"), (None, 12, 24, "star"),
-        (2030, 12, 23, "wreath"),
-    }  # fmt: skip
+    assert found == {(None, 12, 24, "star"), (2030, 12, 23, "wreath")}
     # Another household sees none of them and can't take one down.
     assert await days.stickers(other_id) == []
     assert not await days.remove(other_id, yearly)
@@ -144,10 +141,27 @@ async def test_texting_put_the_tree_on_dec_24_and_undo(
         await tool.prepare(business, {"sticker": "tree", "month": 12, "day": 24, "year": 2020})
     with pytest.raises(OwnerChangeRefusedError, match="Say the day"):
         await tool.prepare(business, {"sticker": "tree", "month": 2, "day": 30})
-    await days.add(business_id, date(2031, 8, 17), "heart", every_year=False)
-    plan = await tool.prepare(business, {"sticker": "star", "month": 8, "day": 17, "year": 2031})
-    with pytest.raises(OwnerChangeRefusedError, match="already has 2 stickers"):
+    heart = await days.add(business_id, date(2031, 8, 18), "heart", every_year=False)
+    asked = {"sticker": "star", "month": 8, "day": 18, "year": 2031}
+    plan = await tool.prepare(business, asked)
+    with pytest.raises(OwnerChangeRefusedError) as full:
         await tool.apply_now(business, plan.arguments)
+    assert str(full.value) == (
+        "Aug 18 already has the heart sticker. Take it down first, or say replace it with "
+        "gold star."
+    )
+    # "replace it": the heart comes off, and undo puts it back.
+    plan = await tool.prepare(business, {**asked, "replace": True})
+    assert plan.summary == "Replace Aug 18's sticker with the gold star sticker?"
+    said, made = await tool.apply_now(business, plan.arguments)
+    assert said == "Put the gold star sticker on Mon, Aug 18 in place of the one there."
+    on_18 = [d for d in await days.stickers(business_id) if d.on(date(2031, 8, 18))]
+    assert [d.kind for d in on_18] == ["star"]
+    assert await tool.undo(business, made) == (
+        "Took that sticker off the day and put the earlier one back."
+    )
+    on_18 = [d for d in await days.stickers(business_id) if d.on(date(2031, 8, 18))]
+    assert [(d.id, d.kind) for d in on_18] == [(heart, "heart")]
 
 
 @pytest.mark.asyncio
@@ -221,13 +235,13 @@ async def test_the_screen_puts_on_shows_and_takes_down_day_stickers(
             "repeat": None, "skips": [], "looks": {},
         }  # fmt: skip
         every = await api.post(
-            path, json={"day": "2027-12-24", "kind": "🎄", "every_year": True},
+            path, json={"day": "2027-12-25", "kind": "🎄", "every_year": True},
             headers=key(kitchen),
         )  # fmt: skip
         assert (every.json()["year"], every.json()["repeat"]) == (None, "year")
         third = await api.post(path, json={**body, "kind": "star"}, headers=key(kitchen))
         assert third.status_code == 422
-        assert third.json()["detail"].startswith("Dec 24 already has 2 stickers")
+        assert third.json()["detail"].startswith("Dec 24 already has the tree sticker.")
 
         shown = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
         assert {(d["year"], d["kind"]) for d in shown.json()["day_stickers"]} == {
@@ -332,10 +346,20 @@ async def test_every_month_uses_the_last_day_in_shorter_months_and_one_day_can_c
     ]  # fmt: skip
     assert e.on(date(2027, 3, 30)) is False
 
-    # The 1st holds the bunny; one more fits on Mar 1 only, then a monthly one is refused.
-    await days.add(business_id, date(2027, 3, 1), "tree", every_year=False)
-    with pytest.raises(DayStickerError, match="Mar 1 already has 2 stickers"):
+    # The 1st holds the bunny: nothing else goes on any 1st.
+    with pytest.raises(DayStickerError, match="Mar 1 already has the 🐰 sticker"):
+        await days.add(business_id, date(2027, 3, 1), "tree", every_year=False)
+    with pytest.raises(DayStickerError, match="Jan 1 already has the 🐰 sticker"):
         await days.add(business_id, date(2027, 1, 1), "gift", every_month=True)
+    # "replace it" on Mar 1 takes the bunny off just that day; putting it back undoes it.
+    tree, replaced = await days.replace(business_id, date(2027, 3, 1), "tree")
+    (b,) = [d for d in await days.stickers(business_id) if d.id == bunny]
+    assert (b.on(date(2027, 3, 1)), b.on(date(2027, 4, 1))) == (False, True)
+    assert await days.remove(business_id, tree)
+    await days.put_back(business_id, replaced)
+    (b,) = [d for d in await days.stickers(business_id) if d.id == bunny]
+    assert b.on(date(2027, 3, 1))
+    assert await days.remove(business_id, end)
     # Starting in February, the 31st is still the 31st.
     feb = await days.add(business_id, date(2027, 2, 28), "heart", every_month=True, month_day=31)
     (f,) = [d for d in await days.stickers(business_id) if d.id == feb]

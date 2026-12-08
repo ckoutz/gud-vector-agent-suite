@@ -140,7 +140,10 @@ If anyone asks your name, you are Oma.
   the tree sticker on Dec 24", "the rose sticker on August 17"):
   change_add_day_sticker, on that date only unless they say "every year" or
   "every month" ("the bunny on the first of every month": day 1, every_month;
-  give month and year only if they say when it starts). A day holds two.
+  give month and year only if they say when it starts). A day holds one. When
+  you said a day already has one and they answer "replace it" (or "replace it
+  with the star"), call change_add_day_sticker again for that day with replace
+  true (the sticker they asked for before unless they name another).
   Never pick a sticker yourself or put one on a day unasked.
   change_yearly_sticker changes the sticker a birthday or anniversary shows
   (a cake and a heart to start).
@@ -794,7 +797,10 @@ class AddDaySticker(_Small, _Change):
                         "description": "True only when they say every year."},
          "every_month": {"type": "boolean",
                          "description": "True only when they say every month (same day "
-                                        "number each month)."}},
+                                        "number each month)."},
+         "replace": {"type": "boolean",
+                     "description": "True only when they say replace it: the sticker "
+                                    "already on that day comes off it."}},
     )  # fmt: skip
 
     def __init__(self, reminders: HouseholdReminders, days: HouseholdDayStickers) -> None:
@@ -834,10 +840,16 @@ class AddDaySticker(_Small, _Change):
         if on < today and not every:
             raise OwnerChangeRefusedError(f"{day_label(on)}, {on.year} has passed.")
         every_words = " every year" if every else ""
+        replace = bool(args.get("replace"))
         return OwnerChangePlan(
-            summary=f"Put the {name} sticker on {day_label(on)}{every_words}?",
-            arguments={"kind": kind, "name": name, "on": on.isoformat(), "every_year": every},
-        )
+            summary=(
+                f"Replace {day_label(on)}'s sticker with the {name} sticker{every_words}?"
+                if replace
+                else f"Put the {name} sticker on {day_label(on)}{every_words}?"
+            ),
+            arguments={"kind": kind, "name": name, "on": on.isoformat(), "every_year": every,
+                       "replace": replace},
+        )  # fmt: skip
 
     @staticmethod
     def _monthly(
@@ -860,10 +872,12 @@ class AddDaySticker(_Small, _Change):
         while on < today:
             y, month = (y + 1, 1) if month == 12 else (y, month + 1)
             on = date(y, month, min(day, calendar.monthrange(y, month)[1]))
+        replace = bool(args.get("replace"))
         return OwnerChangePlan(
-            summary=f"Put the {name} sticker on {monthly_label(day)}, from {day_label(on)}?",
+            summary=f"Put the {name} sticker on {monthly_label(day)}, from {day_label(on)}"
+            + (", in place of the sticker on any of those days?" if replace else "?"),
             arguments={"kind": kind, "name": name, "on": on.isoformat(), "every_month": True,
-                       "day": day},
+                       "day": day, "replace": replace},
         )  # fmt: skip
 
     async def apply_now(
@@ -877,25 +891,42 @@ class AddDaySticker(_Small, _Change):
             on = date(on.year, on.month, 1)
             day = int(str(arguments["day"]))
             on = on.replace(day=min(day, calendar.monthrange(on.year, on.month)[1]))
+        put = self._days.replace if arguments.get("replace") else self._days.add
         try:
-            made = await self._days.add(
+            done = await put(
                 household, on, str(arguments["kind"]), every_year=every, every_month=monthly,
                 month_day=int(str(arguments["day"])) if monthly else None,
             )  # fmt: skip
         except DayStickerError as error:
             raise OwnerChangeRefusedError(str(error)) from error
+        made, replaced = done if isinstance(done, tuple) else (done, [])
+        # A replace remembers what came off, so undo puts it back.
+        kept: JsonValue = (
+            {"made": str(made), "replaced": list[JsonValue](replaced)} if replaced else str(made)
+        )
+        swapped = " in place of the one there" if replaced else ""
         if monthly:
             every_day = monthly_label(int(str(arguments["day"])))
             return (
                 f"Put the {arguments['name']} sticker on {every_day}, "
-                f"starting {on:%a}, {day_label(on)}.",
-                str(made),
+                f"starting {on:%a}, {day_label(on)}{swapped}.",
+                kept,
             )
         after = " and every year after" if every else ""
-        return f"Put the {arguments['name']} sticker on {on:%a}, {day_label(on)}{after}.", str(made)
+        return (
+            f"Put the {arguments['name']} sticker on {on:%a}, {day_label(on)}{after}{swapped}.",
+            kept,
+        )
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
-        if await self._days.remove(UUID(str(business.business_id)), UUID(str(made))):
+        household = UUID(str(business.business_id))
+        replaced = made.get("replaced") if isinstance(made, dict) else None
+        made = made.get("made") if isinstance(made, dict) else made
+        gone = await self._days.remove(household, UUID(str(made)))
+        if isinstance(replaced, list):
+            await self._days.put_back(household, [r for r in replaced if isinstance(r, dict)])
+            return "Took that sticker off the day and put the earlier one back."
+        if gone:
             return "Took that sticker off the day."
         return "That sticker is off the day already."
 
