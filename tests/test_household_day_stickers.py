@@ -100,6 +100,7 @@ async def test_a_text_names_a_sticker_from_the_drawings_or_mine(
     # The drawing first, unless they say it's theirs.
     assert await days.find(business_id, "gold star") == ("star", "gold star")
     assert (await days.find(business_id, "my gold star"))[0].startswith("mine:")
+    assert await days.find(business_id, "flag") == ("flag", "flag")
     with pytest.raises(DayStickerError, match="Which sticker"):
         await days.find(business_id, "washi tape")
     with pytest.raises(DayStickerError, match='don\'t see a "unicorn" sticker'):

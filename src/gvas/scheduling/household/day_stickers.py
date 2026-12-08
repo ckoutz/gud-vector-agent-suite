@@ -197,8 +197,10 @@ class HouseholdDayStickers:
                 if set(wanted) <= set(words_of(r.title))
             ]
         for found in (kept, built) if mine_first else (built, kept):
-            if len(found) == 1:
-                return found[0]
+            # "flag" is the Flag, not the Pin flag.
+            exact = [f for f in found if words_of(f[1]) == wanted]
+            if len(found) == 1 or len(exact) == 1:
+                return (exact or found)[0]
             if found:
                 names = " or ".join(f'"{n}"' for _, n in found[:3])
                 raise DayStickerError(f"Which sticker: {names}?")
