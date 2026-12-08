@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.scheduling.household.records import (
@@ -106,6 +106,14 @@ class HouseholdDayStickers:
         when that day would hold more than ``DAY_MAX``."""
 
         async with self._sessions() as session, session.begin():
+            # One add at a time per household, so two at once can't make a third.
+            await session.execute(
+                select(
+                    func.pg_advisory_xact_lock(
+                        func.hashtextextended(f"day-stickers:{business_id}", 0)
+                    )
+                )
+            )
             kind = await self._kind(session, business_id, kind)
             rows = (
                 await session.scalars(
