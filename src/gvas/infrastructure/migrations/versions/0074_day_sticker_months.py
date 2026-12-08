@@ -23,5 +23,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # An every-month sticker is left on its first day; the 31st starting in
+    # February becomes Feb 28, never a date that doesn't exist.
+    op.execute(
+        "UPDATE household_day_stickers SET day = LEAST(day, EXTRACT(DAY FROM "
+        "make_date(year, month, 1) + interval '1 month' - interval '1 day')::int) "
+        "WHERE repeat = 'month'"
+    )
     op.drop_column("household_day_stickers", "skips")
     op.drop_column("household_day_stickers", "repeat")
