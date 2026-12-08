@@ -65,7 +65,11 @@ async def test_a_day_holds_one_sticker_and_every_year_counts_on_each_year(
     yearly = await days.add(business_id, date(2026, 12, 24), "star", every_year=True)
     with pytest.raises(DayStickerError, match="Dec 24 already has the gold star sticker"):
         await days.add(business_id, date(2028, 12, 24), "wreath", every_year=False)
-    await days.add(business_id, date(2030, 12, 23), "wreath", every_year=False)
+    wreath = await days.add(business_id, date(2030, 12, 23), "wreath", every_year=False)
+    # A move alone sent for every day on a one-date sticker: that day, usual turn and size.
+    assert await days.set_look(business_id, wreath, date(2030, 12, 23), nx=0.1, every=True)
+    (one,) = [s for s in await days.stickers(business_id) if s.kind == "wreath"]
+    assert [(k.turn, k.size, k.nx) for k in one.looks] == [(0, 0.9, 0.1)]
 
     found = {(s.year, s.month, s.day, s.kind) for s in await days.stickers(business_id)}
     assert found == {(None, 12, 24, "star"), (2030, 12, 23, "wreath")}
