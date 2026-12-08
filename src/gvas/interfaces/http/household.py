@@ -590,6 +590,7 @@ def create_household_display_router(
     voice: HouseholdVoice | None = None,
     reminders: HouseholdReminders | None = None,
     changes_per_hour: int = 120,
+    layout_saves_per_hour: int = 1200,
     editable_members: frozenset[str] = frozenset(),
     monotonic: Callable[[], float] = time.monotonic,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -1423,6 +1424,21 @@ def create_household_display_router(
         changes.append((household, now))
         return screen
 
+    layout_saves: deque[tuple[UUID, float]] = deque()
+
+    def layout_allowed(household: UUID) -> HouseholdScreen:
+        """Every move, turn and take-down saves the board, so it has its own
+        allowance: a busy hour of tidying must never use up Settings' (or be refused)."""
+        if screen is None:
+            raise HTTPException(404, "Settings aren't on yet.", headers=_NO_STORE)
+        now = monotonic()
+        while layout_saves and now - layout_saves[0][1] > 3600:
+            layout_saves.popleft()
+        if sum(1 for owner, _ in layout_saves if owner == household) >= layout_saves_per_hour:
+            raise HTTPException(429, "Too many changes; try again later.", headers=_NO_STORE)
+        layout_saves.append((household, now))
+        return screen
+
     async def settings_out(household: UUID, link_id: UUID) -> SettingsOut:
         if screen is None:
             raise HTTPException(404, "Settings aren't on yet.", headers=_NO_STORE)
@@ -1501,7 +1517,7 @@ def create_household_display_router(
         response.headers.update(_NO_STORE)
         household, _, _ = await opened_screen(authorization)
         try:
-            return await settings_allowed(household).save_layout(household, body)
+            return await layout_allowed(household).save_layout(household, body)
         except ScreenError as error:
             raise refused(error) from error
 

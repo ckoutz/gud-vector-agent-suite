@@ -22,13 +22,17 @@ def _alpha(picture: Image.Image, xy: tuple[int, int]) -> int:
     return cast(tuple[int, int, int, int], picture.getpixel(xy))[3]
 
 
-def _cut_out_jpeg(background: tuple[int, int, int] = (0, 0, 0), shift: int = 0) -> bytes:
+def _cut_out_jpeg(
+    background: tuple[int, int, int] = (0, 0, 0), shift: int = 0, plate: str = ""
+) -> bytes:
     """A phone cut-out after MMS: the dog on plain black, saved as a JPEG."""
 
     picture = Image.new("RGB", (400, 480), background)
     draw = ImageDraw.Draw(picture)
     draw.ellipse((80 + shift, 60, 320 + shift, 440), fill=(230, 200, 160))
     draw.ellipse((150 + shift, 150, 170 + shift, 170), fill=(10, 10, 10))  # a dark eye inside
+    if plate:
+        draw.text((150 + shift, 300), plate, fill=(120, 70, 30))  # a nameplate's words
     out = io.BytesIO()
     picture.save(out, format="JPEG", quality=90)
     return out.getvalue()
@@ -62,9 +66,11 @@ def test_cut_out_keeps_transparency_and_lifts_a_plain_background() -> None:
     assert _alpha(dog, (160 - 80, 160 - 60)) == 255
     # An ordinary photo never turns into a sticker.
     assert cleaner.cut_out(_jpeg(), plain=True) is None
-    # The same look re-saved by the carrier keeps the same digest.
-    again = cleaner.cut_out(_cut_out_jpeg((2, 1, 0)), plain=True)
+    # The same picture is the same sticker; one changed a little is its own.
+    again = cleaner.cut_out(_cut_out_jpeg(), plain=True)
     assert again is not None and again.digest == lifted.digest
+    edited = cleaner.cut_out(_cut_out_jpeg(plate="Just Married"), plain=True)
+    assert edited is not None and edited.digest != lifted.digest
 
 
 def test_a_tall_cut_out_touching_its_edges_still_lifts() -> None:
@@ -112,14 +118,39 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
     layout = await screen.layout(business_id)
     assert [s.kind for s in (layout.stickers or {}).values()] == ["mine:" + mine.id.hex]
 
-    # Texted again (re-saved by the carrier): up again, still one in Mine.
+    # Texted again: still one in Mine, and no second copy goes up.
     clock.advance(timedelta(minutes=5))
     reader.next.append(PictureReading("photo", "Murphy"))
-    [second] = await pictures.intake(business_id, [(_cut_out_jpeg((1, 0, 1)), "image/jpeg")])
+    [second] = await pictures.intake(business_id, [(sent, "image/jpeg")])
     done = await pictures.process(business_id, [second], "sticker")
-    assert done.reply == "Put the Dog sticker up on the board. It's already in Mine."
+    assert done.reply == (
+        "The Dog sticker is already in Mine, so I didn't put up another. "
+        "Tap it in Stickers, then Mine, to put it up."
+    )
     assert [s.id for s in await pictures.my_stickers(business_id)] == [mine.id]
-    assert len((await screen.layout(business_id)).stickers or {}) == 2
+    assert len((await screen.layout(business_id)).stickers or {}) == 1
+    # Taken down, then texted again: it stays down.
+    [up_key] = (await screen.layout(business_id)).stickers or {}
+    assert await screen.remove_sticker(business_id, up_key)
+    reader.next.append(PictureReading("photo", "Dog"))
+    [resent] = await pictures.intake(business_id, [(sent, "image/jpeg")])
+    await pictures.process(business_id, [resent], "sticker")
+    assert not (await screen.layout(business_id)).stickers
+
+    # Nearly the same picture (other words on the nameplate) is its own sticker.
+    reader.next.append(PictureReading("photo", "Just Married boat"))
+    [boat] = await pictures.intake(
+        business_id, [(_cut_out_jpeg(plate="Just Married"), "image/jpeg")]
+    )
+    done = await pictures.process(business_id, [boat], "sticker")
+    assert done.reply == "Put the Just Married boat sticker up on the board. Saved it in Mine too."
+    assert len(await pictures.my_stickers(business_id)) == 2
+    [boat_mine] = [s for s in await pictures.my_stickers(business_id) if s.id != mine.id]
+    await pictures.remove_sticker(business_id, boat_mine.id)
+    assert await screen.remove_sticker(
+        business_id, next(iter((await screen.layout(business_id)).stickers or {}))
+    )
+    await screen.add_sticker(business_id, "mine:" + mine.id.hex)
 
     # A see-through PNG is a sticker without the word.
     clock.advance(timedelta(minutes=1))
@@ -131,7 +162,7 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
     # Out of Mine; the board copies stay and still show.
     await pictures.remove_sticker(business_id, mine.id)
     assert [s.title for s in await pictures.my_stickers(business_id)] == ["Orange ball sticker"]
-    assert len((await screen.layout(business_id)).stickers or {}) == 3
+    assert len((await screen.layout(business_id)).stickers or {}) == 2
     assert await pictures.sticker_image(business_id, mine.id)
     with pytest.raises(PictureError):
         await pictures.remove_sticker(business_id, mine.id)
@@ -141,6 +172,7 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
     done = await pictures.process(business_id, [third], "sticker please")
     assert done.reply == "Put the Dog sticker up on the board. Saved it in Mine too."
     assert len(await pictures.my_stickers(business_id)) == 2
+    assert len((await screen.layout(business_id)).stickers or {}) == 3
     assert MINE_MAX == 40
 
 
@@ -155,14 +187,11 @@ def _flag(top: tuple[int, int, int], bottom: tuple[int, int, int]) -> bytes:
 
 
 def test_look_alikes_stay_apart_and_dark_subjects_stay() -> None:
-    from gvas.scheduling.household.pictures import _same_look
-
     cleaner = PillowPictureCleaner()
     poland = cleaner.cut_out(_flag((255, 255, 255), (220, 20, 60)), plain=False)
     indonesia = cleaner.cut_out(_flag((220, 20, 60), (255, 255, 255)), plain=False)
     assert poland is not None and indonesia is not None
-    assert not _same_look(poland.digest, indonesia.digest)
-    assert _same_look(poland.digest, poland.digest)
+    assert poland.digest != indonesia.digest
 
     picture = Image.new("RGB", (300, 300), (0, 0, 0))
     ImageDraw.Draw(picture).ellipse((60, 60, 240, 240), fill=(0, 0, 128))

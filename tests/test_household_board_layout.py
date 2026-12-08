@@ -160,3 +160,51 @@ async def test_a_screen_saving_an_old_snapshot_keeps_a_texted_sticker(
     )
     gone = await screen.layout(business_id)
     assert gone.stickers is not None and set(gone.stickers) == {"k-star"}
+
+
+@pytest.mark.asyncio
+async def test_a_busy_hour_of_moves_never_undoes_a_take_down(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Kitchen, Dec 7: moving stickers used up Settings' 120 changes an hour,
+    so the take-down's save was refused and the sticker came back."""
+
+    factory, clock = postgres_session_factory, Clock()
+    business_id, _ = await household(factory, clock)
+    links = HouseholdDisplayLinks(factory, clock=clock)
+    kitchen = await links.issue(business_id, "Kitchen")
+    screen = HouseholdScreen(factory, clock=clock)
+    app = FastAPI()
+    app.include_router(
+        create_household_display_router(
+            links, HouseholdCalendar(factory, clock=clock), HouseholdChores(factory, clock=clock),
+            screen=screen, changes_per_hour=3, monotonic=lambda: 0.0,
+        )
+    )  # fmt: skip
+    headers = {"Authorization": f"Bearer {kitchen.token}"}
+    owl = await screen.add_sticker(business_id, "owl")
+    boat = await screen.add_sticker(business_id, "boat")
+    stickers = {owl: {"kind": "owl", "turn": 0}, boat: {"kind": "boat", "turn": 0}}
+    boxes = {owl: [0.1, 0.1, 0.09, 0.14], boat: [0.5, 0.5, 0.09, 0.14]}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as api:
+        for i in range(10):
+            boxes[owl] = [0.1 + i / 100, 0.1, 0.09, 0.14]
+            moved = await api.put(
+                PATH, json={"boxes": boxes, "stickers": stickers}, headers=headers
+            )
+            assert moved.status_code == 200
+        del boxes[boat], stickers[boat]
+        down = await api.put(
+            PATH, json={"boxes": boxes, "stickers": stickers, "gone": [boat]}, headers=headers
+        )
+        assert down.status_code == 200 and set(down.json()["stickers"]) == {owl}
+        # Settings still has its own allowance.
+        settings = await api.get("/v1/household/display/settings", headers=headers)
+        assert settings.status_code == 200
+        # Later saves (and a reload) keep it down.
+        await api.put(PATH, json={"boxes": boxes, "stickers": stickers}, headers=headers)
+        view = await api.get("/v1/household/display", params=WEEK, headers=headers)
+        assert set(view.json()["layout"]["stickers"]) == {owl}
