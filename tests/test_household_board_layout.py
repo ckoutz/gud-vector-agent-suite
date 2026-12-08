@@ -226,7 +226,7 @@ async def test_a_take_down_sent_on_its_own_leaves_the_rest_of_the_board(
     app.include_router(
         create_household_display_router(
             links, HouseholdCalendar(factory, clock=clock), HouseholdChores(factory, clock=clock),
-            screen=screen,
+            screen=screen, layout_saves_per_hour=0, monotonic=lambda: 0.0,
         )
     )  # fmt: skip
     headers = {"Authorization": f"Bearer {kitchen.token}"}
@@ -244,6 +244,9 @@ async def test_a_take_down_sent_on_its_own_leaves_the_rest_of_the_board(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://api"
     ) as api:
+        # Even with the board's allowance used up, a take-down gets through.
+        refused = await api.put(PATH, json={"boxes": {}, "stickers": {}}, headers=headers)
+        assert refused.status_code == 429
         down = await api.delete(f"/v1/household/display/board/stickers/{boat}", headers=headers)
         assert down.status_code == 204
         again = await api.delete(f"/v1/household/display/board/stickers/{boat}", headers=headers)

@@ -1527,9 +1527,13 @@ def create_household_display_router(
         authorization: Annotated[str, Header()] = "",
     ) -> Response:
         """One sticker off the Pinboard, the rest of the board untouched (a take-down
-        the screen couldn't save with the whole board); already down is fine."""
+        the screen couldn't save with the whole board); already down is fine. It
+        doesn't count toward the board's allowance, so a refused save can still be
+        taken down this way."""
         household, _, _ = await opened_screen(authorization)
-        await layout_allowed(household).remove_sticker(household, key)
+        if screen is None:
+            raise HTTPException(404, "Settings aren't on yet.", headers=_NO_STORE)
+        await screen.remove_sticker(household, key)
         return Response(status_code=204, headers=_NO_STORE)
 
     @router.post(path + "/settings/tags", response_model=SettingsOut, status_code=201)
