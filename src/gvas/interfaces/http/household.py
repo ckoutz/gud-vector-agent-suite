@@ -1295,8 +1295,6 @@ def create_household_display_router(
         size: Annotated[str, Query(pattern="^(full|board)$")] = "full",
         authorization: Annotated[str, Header()] = "",
     ) -> Response:
-        """A sticker's picture never changes (a new picture is a new sticker), so the
-        screen keeps it for good."""
         household, _ = await opened(authorization)
         try:
             content = await _pictures().sticker_image(household, sticker_id, size)
@@ -1305,10 +1303,7 @@ def create_household_display_router(
         return Response(
             content,
             media_type="image/webp" if size == "board" else "image/png",
-            headers={
-                "Cache-Control": "private, max-age=31536000, immutable",
-                "X-Robots-Tag": "noindex",
-            },
+            headers={"Cache-Control": "private, max-age=600", "X-Robots-Tag": "noindex"},
         )
 
     @router.delete(path + "/stickers/{sticker_id}", status_code=204)
