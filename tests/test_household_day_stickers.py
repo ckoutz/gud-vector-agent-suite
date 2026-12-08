@@ -100,6 +100,7 @@ async def test_a_text_names_a_sticker_from_the_drawings_or_mine(
     # The drawing first, unless they say it's theirs.
     assert await days.find(business_id, "gold star") == ("star", "gold star")
     assert (await days.find(business_id, "my gold star"))[0].startswith("mine:")
+    assert await days.find(business_id, "flag") == ("flag", "flag")
     with pytest.raises(DayStickerError, match="Which sticker"):
         await days.find(business_id, "washi tape")
     with pytest.raises(DayStickerError, match='don\'t see a "unicorn" sticker'):
@@ -217,12 +218,13 @@ async def test_the_screen_puts_on_shows_and_takes_down_day_stickers(
         assert put.status_code == 201 and put.headers["cache-control"] == "no-store"
         assert put.json() == {
             "id": put.json()["id"], "year": 2027, "month": 12, "day": 24, "kind": "tree",
+            "repeat": None, "skips": [],
         }  # fmt: skip
         every = await api.post(
             path, json={"day": "2027-12-24", "kind": "🎄", "every_year": True},
             headers=key(kitchen),
         )  # fmt: skip
-        assert every.json()["year"] is None
+        assert (every.json()["year"], every.json()["repeat"]) == (None, "year")
         third = await api.post(path, json={**body, "kind": "star"}, headers=key(kitchen))
         assert third.status_code == 422
         assert third.json()["detail"].startswith("Dec 24 already has 2 stickers")
@@ -243,6 +245,23 @@ async def test_the_screen_puts_on_shows_and_takes_down_day_stickers(
         after = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
         assert [d["kind"] for d in after.json()["day_stickers"]] == ["🎄"]
 
+        # Every month, then off just one day.
+        bunny = await api.post(
+            path, json={"day": "2027-01-01", "kind": "gift", "every_month": True},
+            headers=key(kitchen),
+        )  # fmt: skip
+        assert (bunny.json()["repeat"], bunny.json()["year"], bunny.json()["month"]) == (
+            "month", 2027, 1,
+        )  # fmt: skip
+        one = await api.delete(
+            f"{path}/{bunny.json()['id']}", params={"only": "2027-02-01"}, headers=key(kitchen)
+        )
+        assert one.status_code == 204
+        kept = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
+        assert [d["skips"] for d in kept.json()["day_stickers"] if d["kind"] == "gift"] == [
+            ["2027-02-01"]
+        ]
+
         # A birthday's own sticker: changed, then back to the cake.
         emily = uuid4()
         await reminders.keep_yearly(
@@ -261,3 +280,76 @@ async def test_the_screen_puts_on_shows_and_takes_down_day_stickers(
             await api.put(sticker, json={"kind": None}, headers=key(kitchen))
         ).status_code == 204
         assert [y.sticker for y in await reminders.yearly(business_id)] == [None]
+
+
+@pytest.mark.asyncio
+async def test_every_month_uses_the_last_day_in_shorter_months_and_one_day_can_come_off(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, Clock(datetime(2026, 12, 8, 9, tzinfo=LA))
+    business_id, _ = await _household(factory, clock)
+    days = HouseholdDayStickers(factory, clock=clock)
+
+    bunny = await days.add(business_id, date(2027, 1, 1), "🐰", every_month=True)
+    end = await days.add(business_id, date(2027, 1, 31), "star", every_month=True)
+    (b,) = [d for d in await days.stickers(business_id) if d.id == bunny]
+    (e,) = [d for d in await days.stickers(business_id) if d.id == end]
+    assert (b.repeat, b.on(date(2027, 6, 1)), b.on(date(2026, 12, 1))) == ("month", True, False)
+    assert [e.on(date(2027, 2, 28)), e.on(date(2028, 2, 29)), e.on(date(2027, 4, 30))] == [
+        True, True, True,
+    ]  # fmt: skip
+    assert e.on(date(2027, 3, 30)) is False
+
+    # The 1st holds the bunny; one more fits on Mar 1 only, then a monthly one is refused.
+    await days.add(business_id, date(2027, 3, 1), "tree", every_year=False)
+    with pytest.raises(DayStickerError, match="Mar 1 already has 2 stickers"):
+        await days.add(business_id, date(2027, 1, 1), "gift", every_month=True)
+    # Starting in February, the 31st is still the 31st.
+    feb = await days.add(business_id, date(2027, 2, 28), "heart", every_month=True, month_day=31)
+    (f,) = [d for d in await days.stickers(business_id) if d.id == feb]
+    assert (f.day, f.on(date(2027, 2, 28)), f.on(date(2027, 3, 31))) == (31, True, True)
+
+    # Just this day, then every month.
+    assert await days.skip(business_id, bunny, date(2027, 2, 1))
+    (b,) = [d for d in await days.stickers(business_id) if d.id == bunny]
+    assert (b.on(date(2027, 2, 1)), b.on(date(2027, 3, 1))) == (False, True)
+    assert await days.remove(business_id, bunny)
+    assert bunny not in {d.id for d in await days.stickers(business_id)}
+
+
+@pytest.mark.asyncio
+async def test_texting_the_bunny_on_the_first_of_every_month(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, Clock(datetime(2026, 12, 8, 9, tzinfo=LA))
+    business_id, _ = await _household(factory, clock)
+    await _mine(factory, business_id, "Bunny sticker")
+    days = HouseholdDayStickers(factory, clock=clock)
+    reminders = HouseholdReminders(factory, clock=clock)
+    tool = AddDaySticker(reminders, days)
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+
+    plan = await tool.prepare(business, {"sticker": "bunny", "day": 1, "every_month": True,
+                                         "month": 1, "year": 2027})  # fmt: skip
+    reply, made = await tool.apply_now(business, plan.arguments)
+    assert reply == "Put the Bunny sticker on the 1st of every month, starting Fri, Jan 1."
+    (b,) = await days.stickers(business_id)
+    assert (b.year, b.month, b.day, b.repeat) == (2027, 1, 1, "month")
+    assert await tool.undo(business, made) == "Took that sticker off the day."
+
+    # No start said: the next one that hasn't passed.
+    plan = await tool.prepare(
+        business, {"sticker": "bunny", "month": None, "day": 1, "every_month": True}
+    )
+    assert plan.summary.startswith("Put the Bunny sticker on the 1st of every month, from ")
+    assert date.fromisoformat(str(plan.arguments["on"])) >= datetime.now(LA).date()
+    later = datetime.now(LA).year + 2
+    plan = await tool.prepare(
+        business, {"sticker": "bunny", "month": None, "year": later, "day": 1, "every_month": True}
+    )
+    assert plan.arguments["on"] == f"{later}-01-01"
+    plan = await tool.prepare(business, {"sticker": "bunny", "day": 31, "every_month": True})
+    assert plan.summary.startswith("Put the Bunny sticker on the 31st of every month (the last")
+    reply, _ = await tool.apply_now(business, plan.arguments)
+    (end,) = await days.stickers(business_id)
+    assert (end.day, end.repeat) == (31, "month") and "starting " in reply

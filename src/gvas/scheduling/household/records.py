@@ -5,6 +5,7 @@ from datetime import date, datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     Date,
     DateTime,
@@ -17,6 +18,7 @@ from sqlalchemy import (
     false,
     true,
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from gvas.infrastructure.models import Base
@@ -682,4 +684,14 @@ class HouseholdDayStickerRecord(Base):
     day: Mapped[int] = mapped_column(Integer, nullable=False)
     #: A drawing's name, an emoji, or "mine:<id>" (as on the Pinboard).
     kind: Mapped[str] = mapped_column(String(40), nullable=False)
+    #: "month": on ``day`` of every month from ``year``/``month`` (the last day
+    #: in shorter months). Otherwise ``year`` None is every year.
+    repeat: Mapped[str | None] = mapped_column(String(8))
+    #: Dates a repeating sticker was taken off just for that day.
+    skips: Mapped[list[date]] = mapped_column(
+        # A list in SQLite test databases.
+        JSON().with_variant(ARRAY(Date), "postgresql"),
+        nullable=False,
+        server_default="{}",
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

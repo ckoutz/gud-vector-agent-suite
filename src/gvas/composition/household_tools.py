@@ -3,6 +3,7 @@ only reads or proposes; a change happens on the household member's YES), with
 household tools: reminders and logs kept in Mom Bot, and the family
 calendar copy to read. Any channel that feeds owner messages can use it."""
 
+import calendar
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
@@ -36,6 +37,7 @@ from gvas.scheduling.household.day_stickers import (
     DayStickerError,
     HouseholdDayStickers,
     day_label,
+    monthly_label,
     words_of,
 )
 from gvas.scheduling.household.dinner import ASK_CHOOSE, OPEN, PICK, HouseholdDinner, parse_vote
@@ -136,8 +138,10 @@ If anyone asks your name, you are Oma.
   sticker (change_add_sticker); up to 30 stickers fit.
 - Stickers can also go on a day of the calendar on the counter screen ("put
   the tree sticker on Dec 24", "the rose sticker on August 17"):
-  change_add_day_sticker, on that date only unless they say "every year". A
-  day holds two. Never pick a sticker yourself or put one on a day unasked.
+  change_add_day_sticker, on that date only unless they say "every year" or
+  "every month" ("the bunny on the first of every month": day 1, every_month;
+  give month and year only if they say when it starts). A day holds two.
+  Never pick a sticker yourself or put one on a day unasked.
   change_yearly_sticker changes the sticker a birthday or anniversary shows
   (a cake and a heart to start).
 - A picture texted in can always become a sticker. When a text says a
@@ -781,11 +785,16 @@ class AddDaySticker(_Small, _Change):
         {"sticker": {"type": "string",
                      "description": "The sticker as they named it (\"tree\", \"rose\"), "
                                     "or an emoji."},
-         "month": {"type": "integer", "description": "1-12."},
+         "month": {"type": ["integer", "null"],
+                   "description": "1-12. For every month, null unless they say when it "
+                                  "starts."},
          "day": {"type": "integer", "description": "1-31."},
          "year": {"type": ["integer", "null"], "description": "Only if they said the year."},
          "every_year": {"type": "boolean",
-                        "description": "True only when they say every year."}},
+                        "description": "True only when they say every year."},
+         "every_month": {"type": "boolean",
+                         "description": "True only when they say every month (same day "
+                                        "number each month)."}},
     )  # fmt: skip
 
     def __init__(self, reminders: HouseholdReminders, days: HouseholdDayStickers) -> None:
@@ -796,6 +805,9 @@ class AddDaySticker(_Small, _Change):
         household, zone = await self.household(business)
         try:
             kind, name = await self._days.find(household, str(args.get("sticker") or ""))
+            if args.get("every_month"):
+                year = int(args.get("year") or 0)
+                return self._monthly(datetime.now(zone).date(), kind, name, args, year)
             month, day = int(args["month"]), int(args["day"])
             date(2000, month, day)
         except DayStickerError as error:
@@ -827,15 +839,58 @@ class AddDaySticker(_Small, _Change):
             arguments={"kind": kind, "name": name, "on": on.isoformat(), "every_year": every},
         )
 
+    @staticmethod
+    def _monthly(
+        today: date, kind: str, name: str, args: Mapping[str, Any], year: int
+    ) -> OwnerChangePlan:
+        """From the month they said, or the next month whose day hasn't passed."""
+
+        day = int(args["day"])
+        if not 1 <= day <= 31:
+            raise OwnerChangeRefusedError("Say the day of the month, like the 1st.")
+        month = int(args.get("month") or 0) if args.get("month") else 0
+        if month:
+            y = year or (today.year if (month, day) >= (today.month, today.day) else today.year + 1)
+            if not 1 <= month <= 12:
+                raise OwnerChangeRefusedError("Say the month it starts, like January.")
+        else:
+            # "starting 2027": from its January.
+            y, month = (year, 1) if year > today.year else (today.year, today.month)
+        on = date(y, month, min(day, calendar.monthrange(y, month)[1]))
+        while on < today:
+            y, month = (y + 1, 1) if month == 12 else (y, month + 1)
+            on = date(y, month, min(day, calendar.monthrange(y, month)[1]))
+        return OwnerChangePlan(
+            summary=f"Put the {name} sticker on {monthly_label(day)}, from {day_label(on)}?",
+            arguments={"kind": kind, "name": name, "on": on.isoformat(), "every_month": True,
+                       "day": day},
+        )  # fmt: skip
+
     async def apply_now(
         self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
     ) -> tuple[str, JsonValue]:
         household, _ = await self.household(business)
         on, every = date.fromisoformat(str(arguments["on"])), bool(arguments.get("every_year"))
+        monthly = bool(arguments.get("every_month"))
+        if monthly:
+            # The asked day number (the 31st), not February's 28th.
+            on = date(on.year, on.month, 1)
+            day = int(str(arguments["day"]))
+            on = on.replace(day=min(day, calendar.monthrange(on.year, on.month)[1]))
         try:
-            made = await self._days.add(household, on, str(arguments["kind"]), every_year=every)
+            made = await self._days.add(
+                household, on, str(arguments["kind"]), every_year=every, every_month=monthly,
+                month_day=int(str(arguments["day"])) if monthly else None,
+            )  # fmt: skip
         except DayStickerError as error:
             raise OwnerChangeRefusedError(str(error)) from error
+        if monthly:
+            every_day = monthly_label(int(str(arguments["day"])))
+            return (
+                f"Put the {arguments['name']} sticker on {every_day}, "
+                f"starting {on:%a}, {day_label(on)}.",
+                str(made),
+            )
         after = " and every year after" if every else ""
         return f"Put the {arguments['name']} sticker on {on:%a}, {day_label(on)}{after}.", str(made)
 
