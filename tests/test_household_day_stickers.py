@@ -65,7 +65,11 @@ async def test_a_day_holds_one_sticker_and_every_year_counts_on_each_year(
     yearly = await days.add(business_id, date(2026, 12, 24), "star", every_year=True)
     with pytest.raises(DayStickerError, match="Dec 24 already has the gold star sticker"):
         await days.add(business_id, date(2028, 12, 24), "wreath", every_year=False)
-    await days.add(business_id, date(2030, 12, 23), "wreath", every_year=False)
+    wreath = await days.add(business_id, date(2030, 12, 23), "wreath", every_year=False)
+    # A move alone sent for every day on a one-date sticker: that day, usual turn and size.
+    assert await days.set_look(business_id, wreath, date(2030, 12, 23), nx=0.1, every=True)
+    (one,) = [s for s in await days.stickers(business_id) if s.kind == "wreath"]
+    assert [(k.turn, k.size, k.nx) for k in one.looks] == [(0, 0.9, 0.1)]
 
     found = {(s.year, s.month, s.day, s.kind) for s in await days.stickers(business_id)}
     assert found == {(None, 12, 24, "star"), (2030, 12, 23, "wreath")}
@@ -390,6 +394,19 @@ async def test_the_screen_puts_on_shows_and_takes_down_day_stickers(
         gift_out = [d for d in out.json()["day_stickers"] if d["kind"] == "gift"][0]
         assert gift_out["looks"]["2027-03-01"] == {
             "turn": 30, "size": 0.5, "x": 0.25, "y": 1.0, "nx": -0.2, "ny": 0.1,
+        }  # fmt: skip
+        # A move alone on every day: each keeps its own turn and size.
+        spot_only = {"day": "2027-04-01", "nx": 0.05, "ny": -0.1, "every": True}
+        assert (await api.put(look, json=spot_only, headers=key(kitchen))).status_code == 204
+        assert (await api.put(look, json={**spot_only, "every": False},
+                              headers=key(kitchen))).status_code == 422  # fmt: skip
+        out = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
+        gift_out = [d for d in out.json()["day_stickers"] if d["kind"] == "gift"][0]
+        assert gift_out["looks"]["2027-03-01"] == {
+            "turn": 30, "size": 0.5, "x": 0.25, "y": 1.0, "nx": 0.05, "ny": -0.1,
+        }  # fmt: skip
+        assert gift_out["every_look"] == {
+            "turn": 10, "size": 0.5, "x": None, "y": None, "nx": 0.05, "ny": -0.1,
         }  # fmt: skip
 
         # A birthday's own sticker: changed, then back to the cake.

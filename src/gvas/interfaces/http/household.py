@@ -574,8 +574,9 @@ class DayStickerOut(BaseModel):
 
 class DayLookIn(BaseModel):
     day: date
-    turn: int = Field(ge=-180, le=180)
-    size: float = Field(ge=0.3, le=1.0)
+    #: Left out only with ``every`` (a move alone).
+    turn: int | None = Field(default=None, ge=-180, le=180)
+    size: float | None = Field(default=None, ge=0.3, le=1.0)
     x: float | None = Field(default=None, ge=0, le=1)
     y: float | None = Field(default=None, ge=0, le=1)
     nx: float | None = Field(default=None, ge=-0.5, le=0.5)
