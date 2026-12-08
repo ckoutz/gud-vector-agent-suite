@@ -14,7 +14,7 @@ from typing import Annotated
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Header, HTTPException, Path, Query, Request, Response
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -1520,6 +1520,17 @@ def create_household_display_router(
             return await layout_allowed(household).save_layout(household, body)
         except ScreenError as error:
             raise refused(error) from error
+
+    @router.delete(path + "/board/stickers/{key}", status_code=204)
+    async def take_down_sticker(
+        key: Annotated[str, Path(pattern=r"^k-[A-Za-z0-9-]{1,40}$")],
+        authorization: Annotated[str, Header()] = "",
+    ) -> Response:
+        """One sticker off the Pinboard, the rest of the board untouched (a take-down
+        the screen couldn't save with the whole board); already down is fine."""
+        household, _, _ = await opened_screen(authorization)
+        await layout_allowed(household).remove_sticker(household, key)
+        return Response(status_code=204, headers=_NO_STORE)
 
     @router.post(path + "/settings/tags", response_model=SettingsOut, status_code=201)
     async def add_tag(
