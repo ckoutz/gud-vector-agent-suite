@@ -5,6 +5,7 @@ from datetime import date, datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     Date,
     DateTime,
@@ -687,5 +688,10 @@ class HouseholdDayStickerRecord(Base):
     #: in shorter months). Otherwise ``year`` None is every year.
     repeat: Mapped[str | None] = mapped_column(String(8))
     #: Dates a repeating sticker was taken off just for that day.
-    skips: Mapped[list[date]] = mapped_column(ARRAY(Date), nullable=False, server_default="{}")
+    skips: Mapped[list[date]] = mapped_column(
+        # A list in SQLite test databases.
+        JSON().with_variant(ARRAY(Date), "postgresql"),
+        nullable=False,
+        server_default="{}",
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
