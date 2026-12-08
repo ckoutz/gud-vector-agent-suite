@@ -8,9 +8,11 @@ import asyncio
 import base64
 import hashlib
 import io
+import itertools
 import json
 from collections.abc import Sequence
 from datetime import date, time
+from statistics import pstdev
 from typing import Any, cast
 from uuid import UUID
 
@@ -458,6 +460,12 @@ BOARD_STICKER_SIDE = 480
 BOARD_STICKER_MARGIN = 0.18
 #: How far (brightness) from the plain background a pixel may be and still be background.
 PLAIN_NEAR = 18
+#: Along the edges: how near the background colour counts, the share of the edge
+#: a colour other than black or white must cover, and how little it may vary
+#: (a subject in one colour along an edge, like a blue shirt, never covers it all).
+RING_NEAR = 24
+RING_SHARE = 0.9
+RING_SPREAD = 12
 
 
 def _opened(image: bytes) -> Image.Image:
@@ -471,30 +479,168 @@ def _opened(image: bytes) -> Image.Image:
     return ImageOps.exif_transpose(opened)
 
 
+def _median(colours: Sequence[tuple[int, int, int]]) -> tuple[int, int, int]:
+    return cast(
+        tuple[int, int, int],
+        tuple(sorted(c[i] for c in colours)[len(colours) // 2] for i in range(3)),
+    )
+
+
+def _apart(c: tuple[int, int, int], d: tuple[int, int, int]) -> int:
+    return max(abs(a - b) for a, b in zip(c, d, strict=True))
+
+
+def _checkerboard(
+    sides: list[list[tuple[int, int, int]]], fine: list[list[tuple[int, int, int]]]
+) -> list[tuple[int, int, int]] | None:
+    """Two greys taking turns in even steps along the edges (a fake see-through
+    grid), from samples every few pixels and every pixel (fine)."""
+
+    colours = [c for side in sides for c in side]
+    greys = [c for c in colours if max(c) - min(c) <= 16]
+    if len(greys) < RING_SHARE * len(colours):
+        return None
+    shade = sorted(sum(c) for c in greys)
+    middle = (shade[0] + shade[-1]) / 2
+    pair = [[c for c in greys if sum(c) < middle], [c for c in greys if sum(c) >= middle]]
+    if min(len(g) for g in pair) < 0.2 * len(colours):
+        return None
+    tiles = [_median(g) for g in pair]
+    if _apart(tiles[0], tiles[1]) <= PLAIN_NEAR or any(
+        sum(_apart(c, t) <= RING_NEAR for c in g) < 0.75 * len(g)
+        for g, t in zip(pair, tiles, strict=True)
+    ):
+        return None
+    # Tiles take turns in even steps; a grey subject touching a white edge doesn't.
+    # The runs at each side's ends are cut by the crop, and a pixel or two is a seam.
+    runs: list[int] = []
+    for side in fine:
+        steps = [len(list(run)) for _, run in itertools.groupby(sum(c) < middle for c in side)]
+        runs += [n for n in steps[1:-1] if n > 2]
+    if len(runs) < 6:
+        return None
+    # Most runs a tile long; a subject crossing an edge is one long run.
+    tile = sorted(runs)[len(runs) // 2]
+    even = sum(tile / 1.5 - 1 <= n <= tile * 1.5 + 1 for n in runs)
+    return tiles if even >= 0.75 * len(runs) else None
+
+
+def _edge_backgrounds(
+    sides: list[list[tuple[int, int, int]]], fine: list[list[tuple[int, int, int]]]
+) -> list[tuple[int, int, int]] | None:
+    """The background colour(s) along a picture's edges: two greys taking turns (a
+    fake checkerboard); black or white on most of the edge (a phone's flattened
+    cut-out); or any one flat colour on nearly all of it (charcoal, grey, tan).
+    None when the edge is the subject or too busy to tell."""
+
+    tiles = _checkerboard(sides, fine)
+    if tiles is not None:
+        return tiles
+    colours = [c for side in sides for c in side]
+    plain = _median(colours)
+    near = [c for c in colours if _apart(c, plain) <= RING_NEAR]
+    if max(plain) <= 40 or min(plain) >= 215:
+        return [plain] if len(near) >= 0.6 * len(colours) else None
+    if len(near) >= RING_SHARE * len(colours) and all(
+        pstdev(c[i] for c in near) <= RING_SPREAD for i in range(3)
+    ):
+        return [plain]
+    return None
+
+
 def _plain_background(picture: Image.Image) -> Image.Image | None:
-    """Where the picture is one plain colour reaching in from its edges (a
-    cut-out whose transparency the phone sent as black or white): 255 there."""
+    """Where the picture is its plain background reaching in from its edges (a
+    cut-out whose transparency was lost, or an AI picture on one flat colour):
+    255 there. Only what joins the edges goes, so dark eyes or windows stay."""
 
     w, h = picture.size
-    edge = [(x, y) for x in range(0, w, 4) for y in (0, h - 1)]
-    edge += [(x, y) for y in range(0, h, 4) for x in (0, w - 1)]
-    colours = [cast(tuple[int, int, int], picture.getpixel(xy)) for xy in edge]
-    plain = tuple(sorted(c[i] for c in colours)[len(colours) // 2] for i in range(3))
-    near = sum(max(abs(a - b) for a, b in zip(c, plain, strict=True)) <= 24 for c in colours)
-    # Phones flatten see-through to black (or white); a coloured border is the subject.
-    if near < 0.6 * len(colours) or not (max(plain) <= 40 or min(plain) >= 215):
+    sides = [[(x, y) for x in range(0, w, 4)] for y in (0, h - 1)]
+    sides += [[(x, y) for y in range(0, h, 4)] for x in (0, w - 1)]
+    edge = [xy for side in sides for xy in side]
+    rows = [[(x, y) for x in range(w)] for y in (0, h - 1)]
+    rows += [[(x, y) for y in range(h)] for x in (0, w - 1)]
+    backgrounds = _edge_backgrounds(
+        [[cast(tuple[int, int, int], picture.getpixel(xy)) for xy in side] for side in sides],
+        [[cast(tuple[int, int, int], picture.getpixel(xy)) for xy in side] for side in rows],
+    )
+    if backgrounds is None:
         return None
-    # The largest channel difference, so a navy or dark red subject on black stays.
-    far = ImageChops.difference(picture, Image.new("RGB", picture.size, plain))
-    r, g, b = far.split()
-    far = ImageChops.lighter(ImageChops.lighter(r, g), b)
+    plain = backgrounds[0]
+    wide = len(backgrounds) > 1 or 40 < max(plain) and min(plain) < 215
+    far: Image.Image | None = None
+    for colour in backgrounds:
+        # The largest channel difference, so a navy or dark red subject on black stays.
+        dr, dg, db = ImageChops.difference(picture, Image.new("RGB", picture.size, colour)).split()
+        apart = ImageChops.lighter(ImageChops.lighter(dr, dg), db)
+        far = apart if far is None else ImageChops.darker(far, apart)
+    assert far is not None
     flat = far.point(lambda v: 255 if v <= PLAIN_NEAR else 0)
+    if len(backgrounds) == 2:
+        # A blend of the two tiles where a resize softened their seams: grey,
+        # between the two shades, and right beside a tile (so a grey subject stays).
+        r, g, b = picture.split()
+        lo, hi = (tuple(f(t[i] for t in backgrounds) for i in range(3)) for f in (min, max))
+        bands = [
+            band.point(lambda v, a=a, z=z: 255 if a - PLAIN_NEAR <= v <= z + PLAIN_NEAR else 0)
+            for band, a, z in zip((r, g, b), lo, hi, strict=True)
+        ]
+        tint = ImageChops.difference(
+            ImageChops.lighter(ImageChops.lighter(r, g), b),
+            ImageChops.darker(ImageChops.darker(r, g), b),
+        ).point(lambda v: 255 if v <= PLAIN_NEAR else 0)
+        seam = ImageChops.darker(
+            ImageChops.darker(bands[0], bands[1]), ImageChops.darker(bands[2], tint)
+        )
+        seam = ImageChops.darker(seam, flat.filter(ImageFilter.MaxFilter(5)))
+        flat = ImageChops.lighter(flat, seam)
     for xy in edge:
         if flat.getpixel(xy) == 255:
             ImageDraw.floodfill(flat, xy, 128)
     outside = flat.point(lambda v: 255 if v == 128 else 0)
     share = outside.histogram()[255] / (w * h)
-    return outside if 0.05 <= share <= 0.95 else None
+    if not 0.05 <= share <= 0.95:
+        return None
+    if not wide:
+        return outside
+    # Only on the wider lift, so stickers already in Mine still match exactly.
+    return ImageOps.invert(_without_specks(ImageOps.invert(outside)))
+
+
+def _without_specks(alpha: Image.Image) -> Image.Image:
+    """Drops tiny islands left after lifting a background (a maker's sparkle mark
+    in a corner), so the sticker is cut to its subject."""
+
+    scale = 96 / max(alpha.size)
+    w, h = max(1, round(alpha.width * scale)), max(1, round(alpha.height * scale))
+    small = alpha.resize((w, h), Image.Resampling.BOX).point(lambda a: 255 if a >= 32 else 0)
+    seen = bytearray(w * h)
+    pixels = small.tobytes()
+    islands: list[list[int]] = []
+    for start in range(w * h):
+        if seen[start] or not pixels[start]:
+            continue
+        seen[start] = 1
+        island, todo = [], [start]
+        while todo:
+            at = todo.pop()
+            island.append(at)
+            x, y = at % w, at // w
+            for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                n = ny * w + nx
+                if 0 <= nx < w and 0 <= ny < h and not seen[n] and pixels[n]:
+                    seen[n] = 1
+                    todo.append(n)
+        islands.append(island)
+    total = sum(len(i) for i in islands)
+    specks = [i for i in islands if len(i) < 0.01 * total]
+    if not specks or len(specks) == len(islands):
+        return alpha
+    drop = bytearray(w * h)
+    for island in specks:
+        for at in island:
+            drop[at] = 255
+    mask = Image.frombytes("L", (w, h), bytes(drop)).resize(alpha.size, Image.Resampling.NEAREST)
+    return ImageChops.subtract(alpha, mask.filter(ImageFilter.MaxFilter(5)))
 
 
 class PillowPictureCleaner:

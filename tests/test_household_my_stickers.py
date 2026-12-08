@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.application.owner_assistant import NOTHING_CHANGED_REPLY, _unconfirmed
 from gvas.infrastructure.household_pictures import PillowPictureCleaner
-from gvas.scheduling.household.pictures import MINE_MAX, PictureError, PictureReading
+from gvas.scheduling.household.pictures import MINE_MAX, NO_LIFT, PictureError, PictureReading
 from gvas.scheduling.household.records import HouseholdStickerRecord
 from gvas.scheduling.household.screen import HouseholdScreen
 from scheduling_fixtures import Clock
@@ -94,6 +94,110 @@ def test_a_tall_cut_out_touching_its_edges_still_lifts() -> None:
     out = io.BytesIO()
     wide.save(out, format="JPEG", quality=90)
     assert PillowPictureCleaner().cut_out(out.getvalue(), plain=True) is None
+
+
+def _house_on(
+    background: tuple[int, int, int], *, checker: tuple[int, int, int] | None = None
+) -> bytes:
+    """An AI paper-art house: one flat colour (or a fake checkerboard) all round,
+    a dark window inside."""
+
+    picture = Image.new("RGB", (320, 320), background)
+    draw = ImageDraw.Draw(picture)
+    if checker:
+        for x in range(0, 320, 16):
+            for y in range(0, 320, 16):
+                if (x + y) // 16 % 2:
+                    draw.rectangle((x, y, x + 15, y + 15), fill=checker)
+    draw.rectangle((70, 110, 250, 250), fill=(205, 175, 125))
+    draw.polygon([(60, 115), (160, 50), (260, 115)], fill=(120, 60, 50))
+    draw.rectangle((100, 150, 140, 190), fill=background)  # a dark window inside
+    draw.ellipse((296, 296, 306, 306), fill=(230, 230, 230))  # a maker's sparkle mark
+    out = io.BytesIO()
+    picture.save(out, format="JPEG", quality=90)
+    return out.getvalue()
+
+
+def test_with_sticker_a_flat_coloured_background_lifts_and_insides_stay() -> None:
+    cleaner = PillowPictureCleaner()
+    for background, checker in (
+        ((52, 51, 49), None),  # dark charcoal
+        ((90, 92, 95), None),  # dark grey
+        ((190, 172, 145), None),  # tan
+        ((153, 153, 153), (204, 204, 204)),  # a fake checkerboard
+    ):
+        sent = _house_on(background, checker=checker)
+        # Only when asked: an ordinary picture on a plain wall stays a photo.
+        assert cleaner.cut_out(sent, plain=False) is None
+        lifted = cleaner.cut_out(sent, plain=True)
+        assert lifted is not None, background
+        house = Image.open(io.BytesIO(lifted.png))
+        assert _alpha(house, (0, house.height - 1)) == 0
+        assert _alpha(house, (house.width // 2, house.height // 2)) == 255
+        # The window matches the background but is inside the house, so it stays.
+        assert _alpha(house, (120 - 60, 170 - 50)) == 255
+        # Cut to the house: the corner mark is dropped.
+        assert max(house.size) <= 205
+
+    # A white and grey grid, and one softened by a resize, lift whole.
+    for checker, soften in (((255, 255, 255), False), ((204, 204, 204), True)):
+        sent = _house_on((153, 153, 153) if soften else (204, 204, 204), checker=checker)
+        if soften:
+            big = Image.open(io.BytesIO(sent)).resize((640, 640), Image.Resampling.BILINEAR)
+            small = big.resize((317, 317), Image.Resampling.LANCZOS)
+            out = io.BytesIO()
+            small.save(out, format="JPEG", quality=90)
+            sent = out.getvalue()
+        lifted = cleaner.cut_out(sent, plain=True)
+        assert lifted is not None, checker
+        assert max(Image.open(io.BytesIO(lifted.png)).size) <= 205, checker
+
+    # A grey cat on the grid keeps its body; only the grid and its seams go.
+    grid = Image.open(io.BytesIO(_house_on((153, 153, 153), checker=(204, 204, 204))))
+    ImageDraw.Draw(grid).ellipse((20, 200, 120, 319), fill=(178, 178, 178))
+    out = io.BytesIO()
+    grid.save(out, format="JPEG", quality=90)
+    lifted = cleaner.cut_out(out.getvalue(), plain=True)
+    assert lifted is not None
+    cat = Image.open(io.BytesIO(lifted.png))
+    assert _alpha(cat, (70 - 20, cat.height - 40)) == 255
+
+    # A grey subject touching a white edge here and there isn't taken for a grid.
+    tight = Image.new("RGB", (300, 300), (255, 255, 255))
+    draw = ImageDraw.Draw(tight)
+    draw.ellipse((40, 40, 260, 260), fill=(150, 150, 150))
+    for box in ((0, 120, 60, 150), (130, 0, 150, 60), (250, 60, 299, 200), (90, 250, 200, 299)):
+        draw.rectangle(box, fill=(150, 150, 150))
+    out = io.BytesIO()
+    tight.save(out, format="JPEG", quality=90)
+    kept = cleaner.cut_out(out.getvalue(), plain=True)
+    assert kept is not None
+    assert _alpha(Image.open(io.BytesIO(kept.png)), (kept.width // 2, kept.height // 2)) == 255
+
+    # A busy edge (a real photo) is never lifted, however it's asked.
+    busy = Image.effect_noise((320, 320), 90).convert("RGB")
+    out = io.BytesIO()
+    busy.save(out, format="JPEG", quality=90)
+    assert cleaner.cut_out(out.getvalue(), plain=True) is None
+
+
+@pytest.mark.asyncio
+async def test_a_sticker_that_cant_be_lifted_isnt_pinned_as_a_photo(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock(datetime(2026, 12, 7, 22, 40, tzinfo=LA))
+    business_id, _ = await _household(postgres_session_factory, clock)
+    pictures, _, reader = _service(postgres_session_factory, clock)
+    busy = Image.effect_noise((320, 320), 90).convert("RGB")
+    out = io.BytesIO()
+    busy.save(out, format="JPEG", quality=90)
+    reader.next.append(PictureReading("photo", "Beach day"))
+    [sent] = await pictures.intake(business_id, [(out.getvalue(), "image/jpeg")])
+    done = await pictures.process(business_id, [sent], "sticker")
+    assert done.reply == NO_LIFT
+    assert "so I didn't put it up" in done.reply
+    assert await pictures.cards(business_id) == []
+    assert await pictures.my_stickers(business_id) == []
 
 
 @pytest.mark.asyncio

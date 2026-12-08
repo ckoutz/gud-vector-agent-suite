@@ -33,6 +33,12 @@ UNDO_FOR = timedelta(hours=24)
 NEW_KEPT_FOR = timedelta(days=7)
 MAX_BYTES = 5_000_000
 KINDS = ("photo", "invite", "mail", "doc")
+NO_LIFT_TIP = (
+    "I couldn't lift the background off that picture. A sticker needs its subject on one "
+    "plain colour, or see-through; on the iPhone, touch and hold the subject, then Copy or "
+    "Share it."
+)
+NO_LIFT = NO_LIFT_TIP.replace(" picture.", " picture, so I didn't put it up.", 1)
 IMAGE_NAMES = ("original", "small", "large")
 #: Stickers kept in the tray's Mine tab (the board itself holds 30 of any kind).
 MINE_MAX = 40
@@ -345,6 +351,11 @@ class HouseholdPictures:
                 cut = self._cleaner.cut_out(original, plain=bool(STICKER_WORD.search(caption)))
             except PictureError:
                 cut = None
+            if cut is None and STICKER_WORD.search(caption):
+                # Asked for a sticker: never a framed photo instead. The original
+                # stays (unused) for NEW_KEPT_FOR.
+                stuck.append(NO_LIFT)
+                continue
             if cut is not None:
                 up = await self._stick_up(business_id, original, row.media_type, cut,
                                           " ".join(reading.title.split())[:120])  # fmt: skip
@@ -942,11 +953,7 @@ class HouseholdPictures:
         except PictureError:
             cut = None
         if cut is None:
-            raise PictureError(
-                "I couldn't lift the background off that picture. A sticker needs the cut-out "
-                "on plain black or white, or see-through; on the iPhone, touch and hold the "
-                "subject, then Copy or Share it."
-            )
+            raise PictureError(NO_LIFT_TIP)
         up = await self._stick_up(business_id, original, row.media_type, cut, row.title)
         if up.sticker_id is None or up.kept_already:
             raise PictureError(up.reply)
