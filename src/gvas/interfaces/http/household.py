@@ -1291,17 +1291,24 @@ def create_household_display_router(
 
     @router.get(path + "/stickers/{sticker_id}")
     async def my_sticker(
-        sticker_id: UUID, authorization: Annotated[str, Header()] = ""
+        sticker_id: UUID,
+        size: Annotated[str, Query(pattern="^(full|board)$")] = "full",
+        authorization: Annotated[str, Header()] = "",
     ) -> Response:
+        """A sticker's picture never changes (a new picture is a new sticker), so the
+        screen keeps it for good."""
         household, _ = await opened(authorization)
         try:
-            content = await _pictures().sticker_image(household, sticker_id)
+            content = await _pictures().sticker_image(household, sticker_id, size)
         except PictureError as error:
             raise HTTPException(404, str(error), headers=_NO_STORE) from error
         return Response(
             content,
-            media_type="image/png",
-            headers={"Cache-Control": "private, max-age=600", "X-Robots-Tag": "noindex"},
+            media_type="image/webp" if size == "board" else "image/png",
+            headers={
+                "Cache-Control": "private, max-age=31536000, immutable",
+                "X-Robots-Tag": "noindex",
+            },
         )
 
     @router.delete(path + "/stickers/{sticker_id}", status_code=204)
