@@ -338,7 +338,9 @@ async def test_texting_the_bunny_on_the_first_of_every_month(
     assert await tool.undo(business, made) == "Took that sticker off the day."
 
     # No start said: the next one that hasn't passed.
-    plan = await tool.prepare(business, {"sticker": "bunny", "day": 1, "every_month": True})
+    plan = await tool.prepare(
+        business, {"sticker": "bunny", "month": None, "day": 1, "every_month": True}
+    )
     assert plan.summary.startswith("Put the Bunny sticker on the 1st of every month, from ")
     assert date.fromisoformat(str(plan.arguments["on"])) >= datetime.now(LA).date()
     plan = await tool.prepare(business, {"sticker": "bunny", "day": 31, "every_month": True})

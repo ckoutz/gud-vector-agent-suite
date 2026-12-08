@@ -785,7 +785,9 @@ class AddDaySticker(_Small, _Change):
         {"sticker": {"type": "string",
                      "description": "The sticker as they named it (\"tree\", \"rose\"), "
                                     "or an emoji."},
-         "month": {"type": "integer", "description": "1-12."},
+         "month": {"type": ["integer", "null"],
+                   "description": "1-12. For every month, null unless they say when it "
+                                  "starts."},
          "day": {"type": "integer", "description": "1-31."},
          "year": {"type": ["integer", "null"], "description": "Only if they said the year."},
          "every_year": {"type": "boolean",
