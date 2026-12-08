@@ -182,6 +182,7 @@ from gvas.scheduling.field_service.booking import FieldServiceScheduling
 from gvas.scheduling.household.approvals import HouseholdApprovals
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
+from gvas.scheduling.household.day_stickers import HouseholdDayStickers
 from gvas.scheduling.household.dinner import HouseholdDinner, flying_today
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import HouseholdDisplayEvents
@@ -935,6 +936,7 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
             pictures=household_pictures(resolved, client, session_factory),
             screen=HouseholdScreen(session_factory),
             reminders=HouseholdReminders(session_factory),
+            day_stickers=HouseholdDayStickers(session_factory),
             timers=HouseholdTimers(session_factory),
             groceries=HouseholdGroceries(session_factory),
             flights=HouseholdFlights(

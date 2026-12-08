@@ -173,6 +173,13 @@ async def test_the_screen_shows_yearly_dates_in_their_own_look_not_as_events(
             )
         ).json()  # fmt: skip
     assert body["yearly"] == [
-        {"id": str(shown), "title": "Kathy's bday", "month": 10, "day": 28, "since": 1965}
+        {
+            "id": str(shown),
+            "title": "Kathy's bday",
+            "month": 10,
+            "day": 28,
+            "since": 1965,
+            "sticker": None,
+        }
     ]
     assert [e["title"] for e in body["events"]] == ["Dentist"]

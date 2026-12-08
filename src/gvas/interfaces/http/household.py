@@ -29,6 +29,7 @@ from gvas.scheduling.household.approvals import (
 )
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import Chore, HouseholdChores
+from gvas.scheduling.household.day_stickers import DayStickerError, HouseholdDayStickers
 from gvas.scheduling.household.dinner import DinnerRound, HouseholdDinner, Prefs
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import (
@@ -531,6 +532,30 @@ class YearlyOut(BaseModel):
     day: int
     #: The year it began (born, married), when known.
     since: int | None = None
+    #: Its label's sticker; None is the cake (birthday) or heart (anniversary).
+    sticker: str | None = None
+
+
+class DayStickerOut(BaseModel):
+    """A sticker on a calendar day (Oma's own, never in Google)."""
+
+    id: str
+    #: None: every year on that month and day.
+    year: int | None
+    month: int
+    day: int
+    kind: str
+
+
+class DayStickerIn(BaseModel):
+    day: date
+    kind: str = Field(min_length=1, max_length=40)
+    every_year: bool = False
+
+
+class YearlyStickerIn(BaseModel):
+    #: None puts the cake or heart back.
+    kind: str | None = Field(default=None, max_length=40)
 
 
 class DisplayOut(BaseModel):
@@ -538,6 +563,8 @@ class DisplayOut(BaseModel):
     #: Birthdays and anniversaries (not private ones); their Google events
     #: are left out of ``events``.
     yearly: list[YearlyOut] = []
+    #: Stickers on calendar days, at most two a day.
+    day_stickers: list[DayStickerOut] = []
     #: Stickers texted in, kept in the tray's Mine tab (newest first).
     my_stickers: list[MyStickerOut] = []
     time_zone: str
@@ -589,6 +616,7 @@ def create_household_display_router(
     flight_routes: HouseholdFlightRoutes | None = None,
     voice: HouseholdVoice | None = None,
     reminders: HouseholdReminders | None = None,
+    day_stickers: HouseholdDayStickers | None = None,
     changes_per_hour: int = 120,
     layout_saves_per_hour: int = 1200,
     editable_members: frozenset[str] = frozenset(),
@@ -683,9 +711,14 @@ def create_household_display_router(
                     month=y.month,
                     day=y.day,
                     since=y.since,
+                    sticker=y.sticker,
                 )  # fmt: skip
                 for y, google_id in zip(yearly, yearly_ids, strict=True)
                 if y.event_id in shown_yearly and google_id in on_google
+            ],
+            day_stickers=[
+                DayStickerOut(id=str(d.id), year=d.year, month=d.month, day=d.day, kind=d.kind)
+                for d in (await day_stickers.stickers(household) if day_stickers else [])
             ],
             time_zone=view.time_zone,
             members=[
@@ -1536,6 +1569,50 @@ def create_household_display_router(
         if screen is None:
             raise HTTPException(404, "Settings aren't on yet.", headers=_NO_STORE)
         await screen.remove_sticker(household, key)
+        return Response(status_code=204, headers=_NO_STORE)
+
+    def day_stickers_on(household: UUID) -> HouseholdDayStickers:
+        """Putting stickers on days and taking them off shares the board's allowance."""
+        layout_allowed(household)
+        if day_stickers is None:
+            raise HTTPException(404, "Day stickers aren't on yet.", headers=_NO_STORE)
+        return day_stickers
+
+    @router.post(path + "/day-stickers", response_model=DayStickerOut, status_code=201)
+    async def put_day_sticker(
+        body: DayStickerIn, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> DayStickerOut:
+        response.headers.update(_NO_STORE)
+        household, _, _ = await opened_screen(authorization)
+        try:
+            made = await day_stickers_on(household).add(
+                household, body.day, body.kind, every_year=body.every_year
+            )
+        except DayStickerError as error:
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        return DayStickerOut(
+            id=str(made), year=None if body.every_year else body.day.year,
+            month=body.day.month, day=body.day.day, kind=body.kind.strip(),
+        )  # fmt: skip
+
+    @router.delete(path + "/day-stickers/{sticker_id}", status_code=204)
+    async def take_down_day_sticker(
+        sticker_id: UUID, authorization: Annotated[str, Header()] = ""
+    ) -> Response:
+        """Off its day (every year, for one that repeats); already off is fine."""
+        household, _, _ = await opened_screen(authorization)
+        await day_stickers_on(household).remove(household, sticker_id)
+        return Response(status_code=204, headers=_NO_STORE)
+
+    @router.put(path + "/yearly/{event_id}/sticker", status_code=204)
+    async def yearly_sticker(
+        event_id: UUID, body: YearlyStickerIn, authorization: Annotated[str, Header()] = ""
+    ) -> Response:
+        household, _, _ = await opened_screen(authorization)
+        try:
+            await day_stickers_on(household).set_yearly(household, event_id, body.kind)
+        except DayStickerError as error:
+            raise HTTPException(404, str(error), headers=_NO_STORE) from error
         return Response(status_code=204, headers=_NO_STORE)
 
     @router.post(path + "/settings/tags", response_model=SettingsOut, status_code=201)
