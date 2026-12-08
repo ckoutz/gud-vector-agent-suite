@@ -490,8 +490,11 @@ def _apart(c: tuple[int, int, int], d: tuple[int, int, int]) -> int:
     return max(abs(a - b) for a, b in zip(c, d, strict=True))
 
 
-def _checkerboard(sides: list[list[tuple[int, int, int]]]) -> list[tuple[int, int, int]] | None:
-    """Two greys taking turns all along the edges (a fake see-through grid)."""
+def _checkerboard(
+    sides: list[list[tuple[int, int, int]]], fine: list[list[tuple[int, int, int]]]
+) -> list[tuple[int, int, int]] | None:
+    """Two greys taking turns in even steps along the edges (a fake see-through
+    grid), from samples every few pixels and every pixel (fine)."""
 
     colours = [c for side in sides for c in side]
     greys = [c for c in colours if max(c) - min(c) <= 16]
@@ -508,24 +511,29 @@ def _checkerboard(sides: list[list[tuple[int, int, int]]]) -> list[tuple[int, in
         for g, t in zip(pair, tiles, strict=True)
     ):
         return None
-    # Tiles alternate many times; a grey subject touching a dark edge doesn't.
-    turns = sum(
-        (sum(a) < middle) != (sum(b) < middle)
-        for side in sides
-        for a, b in itertools.pairwise(side)
-    )
-    return tiles if turns >= 8 else None
+    # Tiles take turns in even steps; a grey subject touching a white edge doesn't.
+    # The runs at each side's ends are cut by the crop, and a pixel or two is a seam.
+    runs: list[int] = []
+    for side in fine:
+        steps = [len(list(run)) for _, run in itertools.groupby(sum(c) < middle for c in side)]
+        runs += [n for n in steps[1:-1] if n > 2]
+    if len(runs) < 6:
+        return None
+    # Most runs a tile long; a subject crossing an edge is one long run.
+    tile = sorted(runs)[len(runs) // 2]
+    even = sum(tile / 1.5 - 1 <= n <= tile * 1.5 + 1 for n in runs)
+    return tiles if even >= 0.75 * len(runs) else None
 
 
 def _edge_backgrounds(
-    sides: list[list[tuple[int, int, int]]],
+    sides: list[list[tuple[int, int, int]]], fine: list[list[tuple[int, int, int]]]
 ) -> list[tuple[int, int, int]] | None:
     """The background colour(s) along a picture's edges: two greys taking turns (a
     fake checkerboard); black or white on most of the edge (a phone's flattened
     cut-out); or any one flat colour on nearly all of it (charcoal, grey, tan).
     None when the edge is the subject or too busy to tell."""
 
-    tiles = _checkerboard(sides)
+    tiles = _checkerboard(sides, fine)
     if tiles is not None:
         return tiles
     colours = [c for side in sides for c in side]
@@ -549,17 +557,28 @@ def _plain_background(picture: Image.Image) -> Image.Image | None:
     sides = [[(x, y) for x in range(0, w, 4)] for y in (0, h - 1)]
     sides += [[(x, y) for y in range(0, h, 4)] for x in (0, w - 1)]
     edge = [xy for side in sides for xy in side]
+    rows = [[(x, y) for x in range(w)] for y in (0, h - 1)]
+    rows += [[(x, y) for y in range(h)] for x in (0, w - 1)]
     backgrounds = _edge_backgrounds(
-        [[cast(tuple[int, int, int], picture.getpixel(xy)) for xy in side] for side in sides]
+        [[cast(tuple[int, int, int], picture.getpixel(xy)) for xy in side] for side in sides],
+        [[cast(tuple[int, int, int], picture.getpixel(xy)) for xy in side] for side in rows],
     )
     if backgrounds is None:
         return None
     plain = backgrounds[0]
     wide = len(backgrounds) > 1 or 40 < max(plain) and min(plain) < 215
-    r, g, b = picture.split()
+    far: Image.Image | None = None
+    for colour in backgrounds:
+        # The largest channel difference, so a navy or dark red subject on black stays.
+        dr, dg, db = ImageChops.difference(picture, Image.new("RGB", picture.size, colour)).split()
+        apart = ImageChops.lighter(ImageChops.lighter(dr, dg), db)
+        far = apart if far is None else ImageChops.darker(far, apart)
+    assert far is not None
+    flat = far.point(lambda v: 255 if v <= PLAIN_NEAR else 0)
     if len(backgrounds) == 2:
-        # Either tile or a blend of the two where a resize softened their seams:
-        # grey, and between the two shades.
+        # A blend of the two tiles where a resize softened their seams: grey,
+        # between the two shades, and right beside a tile (so a grey subject stays).
+        r, g, b = picture.split()
         lo, hi = (tuple(f(t[i] for t in backgrounds) for i in range(3)) for f in (min, max))
         bands = [
             band.point(lambda v, a=a, z=z: 255 if a - PLAIN_NEAR <= v <= z + PLAIN_NEAR else 0)
@@ -569,15 +588,11 @@ def _plain_background(picture: Image.Image) -> Image.Image | None:
             ImageChops.lighter(ImageChops.lighter(r, g), b),
             ImageChops.darker(ImageChops.darker(r, g), b),
         ).point(lambda v: 255 if v <= PLAIN_NEAR else 0)
-        flat = ImageChops.darker(
+        seam = ImageChops.darker(
             ImageChops.darker(bands[0], bands[1]), ImageChops.darker(bands[2], tint)
         )
-    else:
-        # The largest channel difference, so a navy or dark red subject on black stays.
-        d = ImageChops.difference(picture, Image.new("RGB", picture.size, plain))
-        dr, dg, db = d.split()
-        far = ImageChops.lighter(ImageChops.lighter(dr, dg), db)
-        flat = far.point(lambda v: 255 if v <= PLAIN_NEAR else 0)
+        seam = ImageChops.darker(seam, flat.filter(ImageFilter.MaxFilter(5)))
+        flat = ImageChops.lighter(flat, seam)
     for xy in edge:
         if flat.getpixel(xy) == 255:
             ImageDraw.floodfill(flat, xy, 128)

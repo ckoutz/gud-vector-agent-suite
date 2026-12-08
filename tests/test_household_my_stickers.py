@@ -152,6 +152,28 @@ def test_with_sticker_a_flat_coloured_background_lifts_and_insides_stay() -> Non
         assert lifted is not None, checker
         assert max(Image.open(io.BytesIO(lifted.png)).size) <= 205, checker
 
+    # A grey cat on the grid keeps its body; only the grid and its seams go.
+    grid = Image.open(io.BytesIO(_house_on((153, 153, 153), checker=(204, 204, 204))))
+    ImageDraw.Draw(grid).ellipse((20, 200, 120, 319), fill=(178, 178, 178))
+    out = io.BytesIO()
+    grid.save(out, format="JPEG", quality=90)
+    lifted = cleaner.cut_out(out.getvalue(), plain=True)
+    assert lifted is not None
+    cat = Image.open(io.BytesIO(lifted.png))
+    assert _alpha(cat, (70 - 20, cat.height - 40)) == 255
+
+    # A grey subject touching a white edge here and there isn't taken for a grid.
+    tight = Image.new("RGB", (300, 300), (255, 255, 255))
+    draw = ImageDraw.Draw(tight)
+    draw.ellipse((40, 40, 260, 260), fill=(150, 150, 150))
+    for box in ((0, 120, 60, 150), (130, 0, 150, 60), (250, 60, 299, 200), (90, 250, 200, 299)):
+        draw.rectangle(box, fill=(150, 150, 150))
+    out = io.BytesIO()
+    tight.save(out, format="JPEG", quality=90)
+    kept = cleaner.cut_out(out.getvalue(), plain=True)
+    assert kept is not None
+    assert _alpha(Image.open(io.BytesIO(kept.png)), (kept.width // 2, kept.height // 2)) == 255
+
     # A busy edge (a real photo) is never lifted, however it's asked.
     busy = Image.effect_noise((320, 320), 90).convert("RGB")
     out = io.BytesIO()
