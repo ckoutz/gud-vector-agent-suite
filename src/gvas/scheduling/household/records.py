@@ -267,7 +267,9 @@ class HouseholdSettingsRecord(Base):
     )
     #: The last weekly house text: {"sent": "YYYY-MM-DD", "items": [{"n", "key",
     #: "kind"}]}; null until the first one is sent.
-    house_week: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    house_week: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql")
+    )
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
