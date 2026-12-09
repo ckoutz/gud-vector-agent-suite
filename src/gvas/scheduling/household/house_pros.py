@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Protocol
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from sqlalchemy import select
@@ -162,12 +163,13 @@ def pros_sms(item: HouseItem, found: ProList, profile: HouseProfile) -> str:
         if not found.pros:
             lines.append("I couldn't find any with a license shown. Ask neighbours or Nextdoor.")
         for n, p in enumerate(found.pros, 1):
-            bits = [b for b in (p.phone[:16], f"lic {p.license}" if p.license else "") if b]
+            bits = [b for b in (p.phone, f"lic {p.license}" if p.license else "") if b]
             why = p.why if len(p.why) <= why_size else p.why[: why_size - 1].rstrip() + "…"
             lines.append(f"{n}. {p.name[:40]}" + (f" ({', '.join(bits)})" if bits else "")
                          + (f": {why}" if why and why_size else ""))  # fmt: skip
-        lines.append(f"Check the {trade.license.split(' (')[0]} license at cslb.ca.gov; "
-                     f"ask for insurance{rrp} and a written quote.")  # fmt: skip
+        site = (urlsplit(trade.check).hostname or "").removeprefix("www.")
+        lines.append(f"Look for {trade.license}; check at {site}. "
+                     f"Ask for insurance{rrp} and a written quote.")  # fmt: skip
         lines.append(
             "Names to check, not recommendations: license, insurance, reviews unconfirmed."
         )

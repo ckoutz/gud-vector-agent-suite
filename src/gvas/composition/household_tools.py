@@ -1839,7 +1839,11 @@ class ChangeHouseProfile(_Small, _Change):
         except HouseError as error:
             raise OwnerChangeRefusedError(str(error)) from error
         was: dict[str, JsonValue] = {k: _plain_field(getattr(before, k)) for k in arguments}
-        made: dict[str, JsonValue] = {"was": was, "set": dict(arguments), "saved": before.saved}
+        after = await self._house.profile(household)
+        made: dict[str, JsonValue] = {
+            "was": was, "set": {k: _plain_field(getattr(after, k)) for k in arguments},
+            "saved": before.saved,
+        }  # fmt: skip
         return "Kept that about the house; it's on the House page.", made
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:

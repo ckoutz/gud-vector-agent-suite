@@ -112,7 +112,10 @@ def test_found_pros_are_cleaned_and_the_reply_is_honest() -> None:
                     for _ in range(3))  # fmt: skip
     sms = pros_sms(BY_KEY["exterior_paint"], ProList(TRADES["painter"], CAMS.near,
                    date(2026, 12, 9), longest), CAMS)  # fmt: skip
-    assert len(sms) < 640 and "lead-safe (RRP)" in sms
+    assert len(sms) < 640 and "lead-safe (RRP)" in sms and "9" * 30 in sms
+    pest = pros_sms(BY_KEY["termite"],
+                    ProList(TRADES["pest"], CAMS.near, date(2026, 12, 9), ()), CAMS)  # fmt: skip
+    assert "pestboard.ca.gov" in pest and "Branch 3" in pest
     assert "Concord, CA 94518" in draft(item, CAMS) and "1-story ranch" in draft(item, CAMS)
 
 
@@ -212,6 +215,10 @@ async def test_profile_fixed_button_and_pros_on_the_house_page(
     after = await house.profile(business_id)
     assert after.diy == "handy" and after.appliances == ("central AC", "new water heater")
     assert after.zip == "94518"
+    # An appliance clipped at a space still undoes at once.
+    _, clipped = await change.apply_now(business, {"appliances": ["central AC", "a" * 39 + " b"]})
+    assert "back" in await change.undo(business, clipped)
+    assert (await house.profile(business_id)).appliances == ("central AC", "new water heater")
     # A later House page save of another field survives the text's undo.
     await house.set_profile(business_id, garage="2-car garage")
     await change.undo(business, before)
