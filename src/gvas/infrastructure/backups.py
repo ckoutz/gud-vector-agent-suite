@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
-from sqlalchemy import func, insert, select
+from sqlalchemy import Table, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from gvas.config import ObjectStorageSettings
@@ -66,8 +66,9 @@ class BackupStore(Protocol):
         """Only under ``backups/``."""
         ...
 
-    async def copy_in(self, live_key: str, key: str) -> None:
-        """Copies a live object to ``key`` under ``backups/``; the live one is untouched."""
+    async def copy_in(self, live_key: str, key: str, etag: str) -> None:
+        """Copies a live object to ``key`` under ``backups/``, only while it is
+        still version ``etag`` (else BackupError); the live one is untouched."""
         ...
 
     async def delete(self, keys: Sequence[str]) -> None:
@@ -100,8 +101,11 @@ class InMemoryBackupStore:
     async def put(self, key: str, content: bytes) -> None:
         self.kept[_guard(key)] = content
 
-    async def copy_in(self, live_key: str, key: str) -> None:
-        self.kept[_guard(key)] = await self.get(live_key)
+    async def copy_in(self, live_key: str, key: str, etag: str) -> None:
+        content = await self.get(live_key)
+        if _etag(content) != etag:
+            raise BackupError(f"{live_key} changed while copying")
+        self.kept[_guard(key)] = content
 
     async def delete(self, keys: Sequence[str]) -> None:
         for key in keys:
@@ -167,9 +171,13 @@ class R2BackupStore:
         except (BotoCoreError, ClientError) as error:
             raise BackupError(f"couldn't write {key}") from error
 
-    async def copy_in(self, live_key: str, key: str) -> None:
+    async def copy_in(self, live_key: str, key: str, etag: str) -> None:
         if not self._same:
-            await self.put(key, await self.get(live_key))
+            # Pictures are single-part uploads, so their ETag is the MD5 of the bytes.
+            content = await self.get(live_key)
+            if _etag(content) != etag:
+                raise BackupError(f"{live_key} changed while copying")
+            await self.put(key, content)
             return
         try:
             await asyncio.to_thread(
@@ -177,6 +185,7 @@ class R2BackupStore:
                 Bucket=self._into_bucket,
                 Key=_guard(key),
                 CopySource={"Bucket": self._live_bucket, "Key": live_key},
+                CopySourceIfMatch=etag,
             )
         except (BotoCoreError, ClientError) as error:
             raise BackupError(f"couldn't copy {live_key}") from error
@@ -281,14 +290,44 @@ async def restore(engine: AsyncEngine, data: bytes) -> dict[str, int]:
                 continue
             names = [n for n in copied["columns"] if n in table.c]
             at = [copied["columns"].index(n) for n in names]
-            rows = [
-                {n: _decode(row[i]) for n, i in zip(names, at, strict=True)}
-                for row in copied["rows"]
-            ]
+            rows = _parents_first(
+                table,
+                [
+                    {n: _decode(row[i]) for n, i in zip(names, at, strict=True)}
+                    for row in copied["rows"]
+                ],
+            )
             for start in range(0, len(rows), _CHUNK):
                 await connection.execute(insert(table), rows[start : start + _CHUNK])
             counts[table.name] = len(rows)
     return counts
+
+
+def _parents_first(table: Table, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Orders a table's rows so one pointing at another row of it (a card's back
+    at its front) comes after that row."""
+
+    links = [
+        (fk.parent.name, fk.column.name) for fk in table.foreign_keys if fk.column.table is table
+    ]
+    if not links:
+        return rows
+    placed: set[tuple[str, Any]] = set()
+    ordered: list[dict[str, Any]] = []
+    waiting = rows
+    while waiting:
+        ready = [
+            r
+            for r in waiting
+            if all(r.get(child) is None or (parent, r[child]) in placed for child, parent in links)
+        ]
+        if not ready:
+            raise BackupError(f"{table.name}: rows point at rows the copy doesn't have")
+        ordered.extend(ready)
+        placed.update((parent, r[parent]) for r in ready for _, parent in links)
+        taken = {id(r) for r in ready}
+        waiting = [r for r in waiting if id(r) not in taken]
+    return ordered
 
 
 @dataclass(frozen=True)
@@ -325,7 +364,8 @@ class Backups:
         day = local.date()
         if local.hour < self._hour or self._done == day:
             return None
-        if f"{DB_PREFIX}{day}.json.gz" in await self._store.list(DB_PREFIX):
+        # The manifest goes last, so a day whose copy broke off is made again.
+        if f"{MANIFEST_PREFIX}{day}.json" in await self._store.list(MANIFEST_PREFIX):
             self._done = day
             return None
         await self.back_up(day)
@@ -340,7 +380,7 @@ class Backups:
             # One copy per version of each picture, so a day's manifest stays exact.
             copy = f"{OBJECT_PREFIX}{key}@{etag}"
             if copy not in kept:
-                await self._store.copy_in(key, copy)
+                await self._store.copy_in(key, copy, etag)
             manifest[key] = copy
         await self._store.put(
             f"{MANIFEST_PREFIX}{day}.json", json.dumps(manifest, separators=(",", ":")).encode()
@@ -369,7 +409,10 @@ class Backups:
             await self._store.delete(unused)
 
     async def days(self) -> list[date]:
-        found = {_day_of(k) for k in await self._store.list(DB_PREFIX)}
+        """Days whose copy finished: the dump and its manifest are both there."""
+
+        dumps = {_day_of(k) for k in await self._store.list(DB_PREFIX)}
+        found = {_day_of(k) for k in await self._store.list(MANIFEST_PREFIX)} & dumps
         return sorted(d for d in found if d is not None)
 
     async def _pictures(self, day: date) -> tuple[int, tuple[str, ...]]:

@@ -2,6 +2,8 @@
 database, picture copies kept by version, 30 days kept, and the live side
 (tables and pictures) never written."""
 
+import gzip
+import json
 import os
 from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
@@ -27,7 +29,7 @@ from gvas.infrastructure.backups import (
 )
 from gvas.infrastructure.models import Base
 from gvas.interfaces.backup import _same_database
-from gvas.scheduling.household.records import HouseholdStickerRecord
+from gvas.scheduling.household.records import HouseholdPictureRecord, HouseholdStickerRecord
 from gvas.scheduling.household.screen import HouseholdScreen
 from scheduling_fixtures import Clock
 from test_household_reminders import LA, _household
@@ -55,6 +57,19 @@ async def _seed(factory: async_sessionmaker[AsyncSession]) -> None:
                 created_at=NOW,
             )
         )
+    front, back = uuid4(), uuid4()
+    async with factory() as session, session.begin():
+        for id_, back_of in ((front, None), (back, front)):
+            session.add(
+                HouseholdPictureRecord(
+                    id=id_,
+                    business_id=business_id,
+                    state="board",
+                    media_type="image/jpeg",
+                    created_at=NOW,
+                    back_of=back_of,
+                )
+            )
     await HouseholdScreen(factory, clock=lambda: NOW).add_sticker(business_id, "tree")
 
 
@@ -102,7 +117,11 @@ async def test_a_postgres_copy_restores_into_a_throwaway_database(
     await _seed(postgres_session_factory)
     live = _engine(postgres_session_factory)
     before = await _everything(live)
-    data = await dump(live, NOW)
+    payload = json.loads(gzip.decompress(await dump(live, NOW)))
+    pictures = payload["tables"]["household_pictures"]["rows"]
+    back_of = payload["tables"]["household_pictures"]["columns"].index("back_of")
+    pictures.sort(key=lambda r: r[back_of] is None)  # the back first
+    data = gzip.compress(json.dumps(payload).encode())
     name = f"gvas_restore_{uuid4().hex[:12]}"
     admin = create_async_engine(os.environ["GVAS_TEST_DATABASE_URL"], isolation_level="AUTOCOMMIT")
     async with admin.connect() as connection:
@@ -175,7 +194,7 @@ async def test_only_backup_keys_are_ever_written_or_deleted() -> None:
     for attempt in (
         store.put("tenant/a/x", b"over"),
         store.delete(["tenant/a/x"]),
-        store.copy_in("tenant/a/x", "tenant/a/y"),
+        store.copy_in("tenant/a/x", "tenant/a/y", "etag"),
     ):
         with pytest.raises(BackupError):
             await attempt
@@ -186,3 +205,36 @@ def test_restore_refuses_the_live_database() -> None:
     live = "postgresql://u:p@db.internal:5432/railway"
     assert _same_database("postgresql+asyncpg://other:pw@db.internal/railway", live)
     assert not _same_database("postgresql+asyncpg://u:p@localhost:5432/throwaway", live)
+
+
+class _BreaksOnce(InMemoryBackupStore):
+    broke = False
+
+    async def copy_in(self, live_key: str, key: str, etag: str) -> None:
+        if not self.broke:
+            self.broke = True
+            raise BackupError("network")
+        await super().copy_in(live_key, key, etag)
+
+
+@pytest.mark.asyncio
+async def test_a_copy_that_broke_off_is_not_offered_and_is_made_again(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    store = _BreaksOnce({"tenant/a/x": b"one"})
+    backups = Backups(_engine(session_factory), store, clock=lambda: NOW, zone=LA)
+    with pytest.raises(BackupError):
+        await backups.run_due()
+    assert await backups.days() == []
+    assert await backups.run_due() == date(2026, 12, 9)
+    assert await backups.days() == [date(2026, 12, 9)]
+
+
+@pytest.mark.asyncio
+async def test_a_picture_changed_mid_copy_is_not_kept_under_its_old_version() -> None:
+    store = InMemoryBackupStore({"tenant/a/x": b"one"})
+    old = (await store.list("tenant/"))["tenant/a/x"]
+    store.live["tenant/a/x"] = b"re-cropped"
+    with pytest.raises(BackupError):
+        await store.copy_in("tenant/a/x", f"{OBJECT_PREFIX}tenant/a/x@{old}", old)
+    assert store.kept == {}
