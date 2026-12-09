@@ -5,8 +5,8 @@ BOARD_CARDS; when one more arrives the oldest unpinned card slides to the
 shelf (nothing is deleted). At most MAX_PINS cards are pinned; a pinned card
 never goes to the shelf. An invitation moves to the shelf the day after its
 event. A card is deleted only by text or a tap on the screen, and can be
-brought back for UNDO_FOR; after that the original and the cleaned copies are
-deleted from storage.
+brought back for UNDO_FOR (the screen's Recently removed); after that the
+original and the cleaned copies are deleted from storage.
 """
 
 import hashlib
@@ -28,7 +28,7 @@ JsonLike = str | bool | None
 
 BOARD_CARDS = 10
 MAX_PINS = 4
-UNDO_FOR = timedelta(hours=24)
+UNDO_FOR = timedelta(days=30)
 # A picture no text ever used (a redelivered MMS, a read that failed).
 NEW_KEPT_FOR = timedelta(days=7)
 MAX_BYTES = 5_000_000
@@ -735,7 +735,7 @@ class HouseholdPictures:
             if row.deleted_at is None:
                 return _card(row)
             if row.purged_at is not None or self._clock() - row.deleted_at >= UNDO_FOR:
-                raise PictureError("It's been more than a day; that card is gone.")
+                raise PictureError("It's been more than 30 days; that card is gone.")
             for side in await self._backs(session, row):
                 if side.deleted_at == row.deleted_at:
                     side.deleted_at, side.deleted_by = None, None
@@ -748,6 +748,47 @@ class HouseholdPictures:
             card = _card(row)
         await self._make_room(business_id)
         return card
+
+    async def _removed_rows(
+        self, session: AsyncSession, business_id: UUID
+    ) -> list[HouseholdPictureRecord]:
+        now = self._clock()
+        rows = await session.scalars(
+            select(HouseholdPictureRecord).where(
+                HouseholdPictureRecord.business_id == business_id,
+                HouseholdPictureRecord.state.in_(("board", "shelf")),
+                HouseholdPictureRecord.deleted_at.is_not(None),
+                HouseholdPictureRecord.purged_at.is_(None),
+            )
+        )
+        # One made into a sticker is up as the sticker, not removed.
+        return [
+            r
+            for r in rows
+            if r.deleted_by != "sticker" and r.deleted_at and now - r.deleted_at < UNDO_FOR
+        ]
+
+    async def removed(self, business_id: UUID) -> list[tuple[Card, datetime]]:
+        """Recently removed cards, newest first, with when each came down."""
+
+        async with self._sessions() as session:
+            rows = await self._removed_rows(session, business_id)
+        rows.sort(key=lambda r: r.deleted_at or r.created_at, reverse=True)
+        return [(_card(r), r.deleted_at) for r in rows if r.deleted_at]
+
+    async def empty_removed(self, business_id: UUID) -> int:
+        """Recently removed emptied: those cards are deleted for good on the
+        next sweep and can't be put back. How many."""
+
+        async with self._sessions() as session, session.begin():
+            rows = await self._removed_rows(session, business_id)
+            gone = self._clock() - UNDO_FOR
+            for row in rows:
+                for side in await self._backs(session, row):
+                    if side.deleted_at == row.deleted_at:
+                        side.deleted_at = gone
+                row.deleted_at = gone
+        return len(rows)
 
     async def find(
         self,
@@ -1064,7 +1105,7 @@ class HouseholdPictures:
 
     async def sweep(self) -> int:
         """Shelves invitations the day after their event and deletes for good
-        the cards removed more than a day ago. Returns the cards purged."""
+        the cards removed more than UNDO_FOR ago. Returns the cards purged."""
 
         now = self._clock()
         purged = 0

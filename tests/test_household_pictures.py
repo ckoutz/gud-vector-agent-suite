@@ -154,11 +154,13 @@ async def test_board_cap_pins_shelf_and_delete_undo(
 
     deleted = await pictures.delete(business_id, made[1], by="Kitchen")
     assert deleted.id not in [c.id for c in await pictures.cards(business_id)]
-    clock.advance(timedelta(hours=23))
+    clock.advance(timedelta(days=29))
     await pictures.undelete(business_id, made[1])
     await pictures.delete(business_id, made[1], by="text")
-    clock.advance(timedelta(hours=24))
-    with pytest.raises(PictureError, match="more than a day"):
+    assert [c.id for c, _ in await pictures.removed(business_id)] == [made[1]]
+    clock.advance(timedelta(days=30))
+    assert await pictures.removed(business_id) == []
+    with pytest.raises(PictureError, match="more than 30 days"):
         await pictures.undelete(business_id, made[1])
     assert await pictures.sweep() == 1
     assert not [k for k in store.objects if str(made[1]) in k]

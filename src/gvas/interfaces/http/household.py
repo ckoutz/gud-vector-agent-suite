@@ -355,6 +355,11 @@ class CardOut(BaseModel):
         )  # fmt: skip
 
 
+class RemovedCardOut(CardOut):
+    #: When it came off the board; it can be put back for 30 days.
+    down_at: datetime
+
+
 class FlightIn(BaseModel):
     flight: str = Field(min_length=2, max_length=20)
 
@@ -680,6 +685,8 @@ class YearlyStickerIn(BaseModel):
 
 class DisplayOut(BaseModel):
     cards: list[CardOut] = []
+    #: Recently removed cards, newest first (stickers are in ``layout.removed``).
+    removed_cards: list[RemovedCardOut] = []
     #: Birthdays and anniversaries (not private ones); their Google events
     #: are left out of ``events``.
     yearly: list[YearlyOut] = []
@@ -883,6 +890,12 @@ def create_household_display_router(
             if routines
             else [],
             cards=[CardOut.of(c) for c in await pictures.cards(household)] if pictures else [],
+            removed_cards=[
+                RemovedCardOut(**CardOut.of(c).model_dump(), down_at=at)
+                for c, at in await pictures.removed(household)
+            ]
+            if pictures
+            else [],
             my_stickers=[
                 MyStickerOut(id=s.id, title=s.title, width=s.width, height=s.height)
                 for s in await pictures.my_stickers(household)
@@ -1774,7 +1787,35 @@ def create_household_display_router(
         household, _, _ = await opened_screen(authorization)
         if screen is None:
             raise HTTPException(404, "Settings aren't on yet.", headers=_NO_STORE)
-        await screen.remove_sticker(household, key)
+        await screen.remove_sticker(household, key, keep=True)
+        return Response(status_code=204, headers=_NO_STORE)
+
+    @router.post(path + "/board/stickers/{key}/back", status_code=204)
+    async def put_back_sticker(
+        key: Annotated[str, Path(pattern=r"^k-[A-Za-z0-9-]{1,40}$")],
+        authorization: Annotated[str, Header()] = "",
+    ) -> Response:
+        """A sticker from Recently removed goes back on the Pinboard where it was."""
+        household, _, _ = await opened_screen(authorization)
+        if screen is None:
+            raise HTTPException(404, "Settings aren't on yet.", headers=_NO_STORE)
+        try:
+            back = await screen.put_back_sticker(household, key)
+        except ScreenError as error:
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        if not back:
+            raise HTTPException(404, "That sticker isn't in Recently removed.",
+                                headers=_NO_STORE)  # fmt: skip
+        return Response(status_code=204, headers=_NO_STORE)
+
+    @router.delete(path + "/board/removed", status_code=204)
+    async def empty_removed(authorization: Annotated[str, Header()] = "") -> Response:
+        """Empties Recently removed: its stickers and cards are gone for good."""
+        household, _, _ = await opened_screen(authorization)
+        if screen is not None:
+            await screen.empty_removed(household)
+        if pictures is not None:
+            await pictures.empty_removed(household)
         return Response(status_code=204, headers=_NO_STORE)
 
     def day_stickers_on(household: UUID) -> HouseholdDayStickers:
