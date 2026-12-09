@@ -46,7 +46,7 @@ from gvas.scheduling.household.flights import FlightError, HouseholdFlights, sea
 from gvas.scheduling.household.groceries import Grocery, GroceryError, HouseholdGroceries
 from gvas.scheduling.household.morning import HouseholdMorning
 from gvas.scheduling.household.pictures import Card, HouseholdPictures, PictureError
-from gvas.scheduling.household.reminders import HouseholdReminders
+from gvas.scheduling.household.reminders import HouseholdReminders, may_write_calendar
 from gvas.scheduling.household.routines import ChoreDay, HouseholdChoreRules
 from gvas.scheduling.household.screen import (
     PALETTE,
@@ -737,7 +737,8 @@ def create_household_display_router(
         forecast = await weather.now(household, view.time_zone) if weather else None
         may_edit = {
             m.id for m in view.members
-            if m.is_group or m.name.strip().casefold() in editable_members
+            if m.is_group
+            or (m.name.strip().casefold() in editable_members and may_write_calendar(m.name))
         }  # fmt: skip
 
         def editable(member_id: UUID) -> bool:
@@ -779,7 +780,7 @@ def create_household_display_router(
                     name=m.name,
                     color=m.color,
                     is_group=m.is_group,
-                    own_calendar=m.own_calendar,
+                    own_calendar=m.own_calendar and may_write_calendar(m.name),
                     does_chores=m.does_chores,
                 )
                 for m in view.members
@@ -1251,7 +1252,8 @@ def create_household_display_router(
     async def may_edit(household: UUID) -> set[UUID]:
         return {
             m.id for m in await calendar.members(household)
-            if m.is_group or m.name.strip().casefold() in editable_members
+            if m.is_group
+            or (m.name.strip().casefold() in editable_members and may_write_calendar(m.name))
         }  # fmt: skip
 
     async def editing(authorization: str, member_id: UUID) -> tuple[UUID, str]:
@@ -1539,7 +1541,7 @@ def create_household_display_router(
                     name=m.name,
                     color=m.color,
                     is_group=m.is_group,
-                    own_calendar=m.own_calendar,
+                    own_calendar=m.own_calendar and may_write_calendar(m.name),
                     does_chores=m.does_chores,
                 )
                 for m in members

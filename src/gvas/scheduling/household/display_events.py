@@ -21,7 +21,7 @@ from gvas.scheduling.household.records import (
     HouseholdDisplayEventRecord,
     HouseholdMemberRecord,
 )
-from gvas.scheduling.household.reminders import HouseholdReminders
+from gvas.scheduling.household.reminders import HouseholdReminders, may_write_calendar
 
 UNDO_FOR = timedelta(minutes=5)
 #: How long "Removed. Undo" can bring a status back (the screen offers it ~10 s).
@@ -458,6 +458,6 @@ class HouseholdDisplayEvents:
         names = await self._reminders.names(business_id)
         if row.is_group:
             return None, "the Family calendar"
-        if not row.text_events:
+        if not row.text_events or not may_write_calendar(names[member_id]):
             return None, f"the Family calendar ({names[member_id]}'s isn't connected yet)"
         return member_id, f"{names[member_id]}'s calendar"
