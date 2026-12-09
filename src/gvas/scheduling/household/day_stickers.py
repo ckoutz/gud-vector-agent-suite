@@ -37,7 +37,21 @@ BUILT_IN: dict[str, str] = {
 DAY_MAX = 1
 MINE = "mine:"
 _MINE_KIND = re.compile(r"mine:[0-9a-f]{32}")
-_FILLER = {"the", "a", "an", "my", "our", "ours", "mine", "sticker", "stickers", "one", "of"}
+_FILLER = {
+    "the",
+    "a",
+    "an",
+    "my",
+    "our",
+    "ours",
+    "mine",
+    "sticker",
+    "stickers",
+    "one",
+    "of",
+    "from",
+    "in",
+}
 
 
 class DayStickerError(ValueError):

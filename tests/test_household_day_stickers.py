@@ -97,6 +97,10 @@ async def test_a_text_names_a_sticker_from_the_drawings_or_mine(
     assert await days.find(business_id, "tree") == ("tree", "tree")
     assert await days.find(business_id, "the cake sticker") == ("cake", "birthday cake")
     assert await days.find(business_id, "rose") == ("mine:" + rose.hex, "Paper rose")
+    assert await days.find(business_id, "the rose sticker from Ours") == (
+        "mine:" + rose.hex,
+        "Paper rose",
+    )
     assert await days.find(business_id, "🎂") == ("🎂", "🎂")
     # The drawing first, unless they say it's theirs.
     assert await days.find(business_id, "gold star") == ("star", "gold star")
