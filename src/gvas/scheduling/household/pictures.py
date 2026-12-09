@@ -628,9 +628,9 @@ class HouseholdPictures:
         return [_card(row, back.get(UUID(str(row.id)))) for row in rows]
 
     async def _row(
-        self, session: AsyncSession, business_id: UUID, picture_id: UUID
+        self, session: AsyncSession, business_id: UUID, picture_id: UUID, *, lock: bool = False
     ) -> HouseholdPictureRecord:
-        row = await session.get(HouseholdPictureRecord, picture_id)
+        row = await session.get(HouseholdPictureRecord, picture_id, with_for_update=lock)
         if row is None or row.business_id != business_id or row.state in ("new", "back"):
             raise PictureError("That card isn't on the board.")
         return row
@@ -731,7 +731,8 @@ class HouseholdPictures:
 
     async def undelete(self, business_id: UUID, picture_id: UUID) -> Card:
         async with self._sessions() as session, session.begin():
-            row = await self._row(session, business_id, picture_id)
+            # Locked, so an Empty at the same moment either sees it back or wins.
+            row = await self._row(session, business_id, picture_id, lock=True)
             if row.deleted_at is None:
                 return _card(row)
             if row.purged_at is not None or self._clock() - row.deleted_at >= UNDO_FOR:
@@ -750,17 +751,16 @@ class HouseholdPictures:
         return card
 
     async def _removed_rows(
-        self, session: AsyncSession, business_id: UUID
+        self, session: AsyncSession, business_id: UUID, *, lock: bool = False
     ) -> list[HouseholdPictureRecord]:
         now = self._clock()
-        rows = await session.scalars(
-            select(HouseholdPictureRecord).where(
-                HouseholdPictureRecord.business_id == business_id,
-                HouseholdPictureRecord.state.in_(("board", "shelf")),
-                HouseholdPictureRecord.deleted_at.is_not(None),
-                HouseholdPictureRecord.purged_at.is_(None),
-            )
+        query = select(HouseholdPictureRecord).where(
+            HouseholdPictureRecord.business_id == business_id,
+            HouseholdPictureRecord.state.in_(("board", "shelf")),
+            HouseholdPictureRecord.deleted_at.is_not(None),
+            HouseholdPictureRecord.purged_at.is_(None),
         )
+        rows = await session.scalars(query.with_for_update() if lock else query)
         # One made into a sticker is up as the sticker, not removed.
         return [
             r
@@ -781,7 +781,7 @@ class HouseholdPictures:
         next sweep and can't be put back. How many."""
 
         async with self._sessions() as session, session.begin():
-            rows = await self._removed_rows(session, business_id)
+            rows = await self._removed_rows(session, business_id, lock=True)
             gone = self._clock() - UNDO_FOR
             for row in rows:
                 for side in await self._backs(session, row):
