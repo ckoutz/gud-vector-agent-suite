@@ -560,6 +560,7 @@ Set on both services unless noted. Values below are placeholders; see
 | `GVAS_CALENDLY_API_BASE_URL`, `GVAS_CALENDLY_API_TIMEOUT_SECONDS`, `GVAS_CALENDLY_PAGE_SIZE` | Defaults suffice |
 | `GVAS_CALENDLY_WEBHOOK_SIGNING_KEY` | Optional; signing key of the webhook subscription — mounts `POST /calendly/events` |
 | `GVAS_R2_ACCOUNT_ID`, `GVAS_R2_BUCKET`, `GVAS_R2_ACCESS_KEY_ID`, `GVAS_R2_SECRET_ACCESS_KEY` | Optional as a set: all four on both services keeps every published DOCX in the bucket (an R2 API token with object read/write on that bucket only); none means Slack-only delivery; a partial set fails startup. `GVAS_R2_REGION` defaults to `auto` |
+| `GVAS_BACKUP_ENABLED`, `_HOUR`, `_KEEP_DAYS`, `_TIME_ZONE`, `_BUCKET` (+ optional `_ACCOUNT_ID`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`) | Worker only. With R2 set, the worker copies the whole database (gzipped JSON) and every picture under `tenant/` once a day from `_HOUR` (default 3) in `_TIME_ZONE` (default America/Los_Angeles), to `backups/` in the pictures' bucket, or in `_BUCKET` when set; kept `_KEEP_DAYS` (default 30). Only `backups/` keys are ever written or deleted. `gvas-backup check` reads the newest copy back; `gvas-backup restore --into <empty throwaway database URL>` loads one, and refuses the live database or any database with rows |
 
 Startup fails immediately when a required variable is missing, so a
 misconfigured deploy never accepts Slack traffic.

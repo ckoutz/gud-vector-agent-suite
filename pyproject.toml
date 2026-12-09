@@ -38,6 +38,7 @@ dev = [
 [project.scripts]
 gvas-web = "gvas.interfaces.web:main"
 gvas-worker = "gvas.interfaces.worker:main"
+gvas-backup = "gvas.interfaces.backup:main"
 gvas-migrate = "gvas.interfaces.migrate:main"
 gvas-bootstrap = "gvas.interfaces.bootstrap:main"
 gvas-configure-business = "gvas.interfaces.configure_business:main"
