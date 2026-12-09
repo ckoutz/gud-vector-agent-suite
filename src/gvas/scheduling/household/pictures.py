@@ -812,7 +812,9 @@ class HouseholdPictures:
             )
             rows = list(await session.scalars(query))
         rows = [r for r in rows if (r.deleted_at is not None) == deleted and r.id != besides]
-        rows.sort(key=lambda r: r.created_at, reverse=True)
+        # Taken down: the latest taken down first (kept 30 days, so "put it back" means
+        # the one just removed, not an older upload removed weeks ago).
+        rows.sort(key=lambda r: (deleted and r.deleted_at) or r.created_at, reverse=True)
 
         def score(row: HouseholdPictureRecord) -> int:
             text = fold_name(f"{row.title} {row.kind} {row.note}")

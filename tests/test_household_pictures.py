@@ -165,6 +165,11 @@ async def test_board_cap_pins_shelf_and_delete_undo(
     assert await pictures.sweep() == 1
     assert not [k for k in store.objects if str(made[1]) in k]
     assert [k for k in store.objects if str(made[2]) in k]
+    # "Put it back" means the card taken down last, not the newest upload.
+    await pictures.delete(business_id, made[3], by="text")
+    clock.advance(timedelta(hours=1))
+    await pictures.delete(business_id, made[2], by="text")
+    assert (await pictures.find(business_id, "", deleted=True)).id == made[2]
 
 
 @pytest.mark.asyncio
