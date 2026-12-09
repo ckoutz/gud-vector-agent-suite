@@ -94,6 +94,7 @@ from gvas.infrastructure.demo import (
 )
 from gvas.infrastructure.google_calendar import GoogleAccessTokens
 from gvas.infrastructure.google_connect import GoogleCalendarConnect
+from gvas.infrastructure.house_pros import OpenAIProFinder
 from gvas.infrastructure.household_dinner import OpenAIDinnerIdeas
 from gvas.infrastructure.household_google import HouseholdEventWriter, HouseholdGoogleConnect
 from gvas.infrastructure.household_pictures import (
@@ -194,6 +195,7 @@ from gvas.scheduling.household.flights import KEEP as FLIGHT_KEEP
 from gvas.scheduling.household.flights import LOOKUP_CREDITS, HouseholdFlights
 from gvas.scheduling.household.groceries import HouseholdGroceries
 from gvas.scheduling.household.house import HouseholdHouse
+from gvas.scheduling.household.house_pros import HouseholdHousePros
 from gvas.scheduling.household.morning import HouseholdMorning
 from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.reminders import HouseholdReminders
@@ -839,6 +841,9 @@ def build_production_ports(
         ),
         household_editable=HouseholdScreenSettings().editable,
         household_forecast=open_meteo(client),
+        household_pros=(
+            OpenAIProFinder(settings.openai, client) if settings.openai.is_configured else None
+        ),
         household_pictures=household_pictures(settings, client, session_factory),
         household_approvals=household_approvals(settings, client, session_factory),
         household_dinner=HouseholdDinner(
@@ -959,6 +964,10 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
             reminders=HouseholdReminders(session_factory),
             day_stickers=HouseholdDayStickers(session_factory),
             house=HouseholdHouse(session_factory),
+            pros=HouseholdHousePros(
+                session_factory,
+                OpenAIProFinder(resolved.openai, client) if resolved.openai.is_configured else None,
+            ),
             timers=HouseholdTimers(session_factory),
             groceries=HouseholdGroceries(session_factory),
             flights=HouseholdFlights(

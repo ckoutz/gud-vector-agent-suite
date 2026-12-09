@@ -270,6 +270,11 @@ class HouseholdSettingsRecord(Base):
     house_week: Mapped[dict[str, Any] | None] = mapped_column(
         JSON().with_variant(JSONB, "postgresql")
     )
+    #: What Cam told Oma about the house (zip, kind, age, appliances, DIY
+    #: comfort...); null until he says. See ``house.HouseProfile``.
+    house_profile: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql")
+    )
     #: Ours' category tabs in order; null for the starting ones.
     sticker_categories: Mapped[list[str] | None] = mapped_column(
         JSON().with_variant(JSONB, "postgresql")
@@ -754,3 +759,21 @@ class HouseholdHouseItemRecord(Base):
         Boolean, nullable=False, default=False, server_default=false()
     )
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class HouseholdHouseProsRecord(Base):
+    """The last read-only web lookup of local licensed pros for one trade (kept
+    90 days). Oma never contacts any of them."""
+
+    __tablename__ = "household_house_pros"
+
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), primary_key=True
+    )
+    trade: Mapped[str] = mapped_column(String(40), primary_key=True)
+    near: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    #: [{"name", "website", "phone", "license", "why"}]
+    pros: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"), nullable=False
+    )
+    found_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

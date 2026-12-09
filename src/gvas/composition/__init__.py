@@ -136,6 +136,7 @@ from gvas.infrastructure.usage_ledger import SqlUsageLedger
 from gvas.scheduling.household.approvals import HouseholdApprovals
 from gvas.scheduling.household.dinner import HouseholdDinner
 from gvas.scheduling.household.display_events import HouseholdDisplayEvents
+from gvas.scheduling.household.house_pros import FindPros
 from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.weather import FetchForecast
 
@@ -191,6 +192,8 @@ class ApplicationPorts:
     household_editable: frozenset[str] = frozenset({"cam"})
     # Mom Bot's weather answers; absent means it says there's no forecast.
     household_forecast: FetchForecast | None = None
+    # Oma's read-only lookup of local licensed pros for house jobs.
+    household_pros: FindPros | None = None
     # Pictures texted to the household number, pinned on the cork board.
     household_pictures: HouseholdPictures | None = None
     # Private requests approved on the member's own phone (or by texting YES 47).
@@ -409,7 +412,9 @@ def build_application(
         mom_bot = OwnerAssistant(
             unit_of_work_factory,
             ports.owner_assistant,
-            MomBotReadTools(sessions, now=now, forecast=ports.household_forecast),
+            MomBotReadTools(
+                sessions, now=now, forecast=ports.household_forecast, pros=ports.household_pros
+            ),
             ceilings=ceiling_guard,
             alerts=ports.owner_assistant_alerts,
             changes=mom_bot_change_tools(

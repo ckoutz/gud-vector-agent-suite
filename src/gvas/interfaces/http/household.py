@@ -44,8 +44,33 @@ from gvas.scheduling.household.display_events import (
 from gvas.scheduling.household.flight_route import HouseholdFlightRoutes
 from gvas.scheduling.household.flights import FlightError, HouseholdFlights, searched_for
 from gvas.scheduling.household.groceries import Grocery, GroceryError, HouseholdGroceries
-from gvas.scheduling.household.house import DAYS, HouseError, HouseholdHouse, HouseJob
+from gvas.scheduling.household.house import (
+    DAYS,
+    HouseError,
+    HouseholdHouse,
+    HouseJob,
+    HouseProfile,
+)
+from gvas.scheduling.household.house_details import (
+    DETAILS,
+    LEAD_NOTE,
+    ROUGH,
+    cost_says,
+    from_report,
+    lead_flag,
+    line,
+    trade_of,
+    who_says,
+)
 from gvas.scheduling.household.house_jobs import CAVEAT, FIX, GROUP_NAMES, OLD_HOUSE_NOTE
+from gvas.scheduling.household.house_pros import (
+    RELIABILITY,
+    HouseholdHousePros,
+    ProList,
+    ProLookupError,
+    draft,
+    needs_pro,
+)
 from gvas.scheduling.household.morning import HouseholdMorning
 from gvas.scheduling.household.pictures import Card, HouseholdPictures, PictureError
 from gvas.scheduling.household.reminders import HouseholdReminders, may_write_calendar
@@ -525,6 +550,8 @@ class HouseRowOut(BaseModel):
     name: str
     due_on: date
     done: bool
+    #: Who does it and a rough cost, e.g. "Pro (Plumber), $250-500".
+    line: str = ""
 
 
 class HouseJobOut(BaseModel):
@@ -545,16 +572,84 @@ class HouseJobOut(BaseModel):
     due_on: date | None
     snoozed_until: date | None
     state: str
+    how: str = ""
+    #: Materials only, and hired (rough 2026 estimates).
+    diy_cost: str = ""
+    hired_cost: str = ""
+    cost: str = ""
+    #: "DIY", or the licensed pro and license type.
+    who: str = ""
+    line: str = ""
+    #: Possible lead or asbestos (a pre-1978 house).
+    lead: bool = False
+    #: From the Jan 2025 inspection, roof, termite or sewer report.
+    report: bool = False
+    #: The trade Oma can look up local pros for; empty for DIY jobs.
+    trade: str = ""
+    #: A request to a business he can copy and send himself.
+    draft: str = ""
 
     @classmethod
-    def of(cls, job: HouseJob) -> "HouseJobOut":
+    def of(cls, job: HouseJob, profile: HouseProfile | None = None) -> "HouseJobOut":
         item = job.item
+        profile = profile or HouseProfile()
+        d, trade = DETAILS[item.key], trade_of(item)
+        pro = needs_pro(item)
         return cls(
             key=item.key, name=item.name, group=item.group, on=job.on, every_months=job.every,
             usual_months=item.every, typical=item.typical, reason=item.reason,
             source=item.source, one_time_fix=item.kind == FIX, hint=item.hint,
             last_done=job.last_done, done_by=job.done_by, fixed=job.fixed, due_on=job.due_on,
-            snoozed_until=job.snoozed_until, state=job.state,
+            snoozed_until=job.snoozed_until, state=job.state, how=d.how, diy_cost=d.diy,
+            hired_cost=d.hired, cost=cost_says(item), who=who_says(item),
+            line=line(item, profile.built), lead=lead_flag(item, profile.built),
+            report=from_report(item), trade=trade.key if trade and pro else "",
+            draft=draft(item, profile) if pro else "",
+        )  # fmt: skip
+
+
+class HouseProfileIO(BaseModel):
+    zip: str = Field(default="", max_length=10)
+    kind: str = Field(default="", max_length=80)
+    built: int | None = Field(default=None, ge=1800, le=2100)
+    basement: bool | None = None
+    garage: str = Field(default="", max_length=80)
+    appliances: list[str] = Field(default=[], max_length=30)
+    diy: Literal["none", "some", "handy"] = "some"
+    costs: Literal["both", "diy", "hired"] = "both"
+    notes: str = Field(default="", max_length=500)
+    saved: bool = False
+
+    @classmethod
+    def of(cls, p: HouseProfile) -> "HouseProfileIO":
+        return cls(zip=p.zip, kind=p.kind, built=p.built, basement=p.basement, garage=p.garage,
+                   appliances=list(p.appliances), diy=p.diy, costs=p.costs,
+                   notes=p.notes, saved=p.saved)  # fmt: skip
+
+
+class ProOut(BaseModel):
+    name: str
+    website: str
+    phone: str
+    license: str
+    why: str
+
+
+class ProsOut(BaseModel):
+    trade: str
+    name: str
+    license: str
+    check: str
+    near: str
+    found_on: date
+    pros: list[ProOut]
+
+    @classmethod
+    def of(cls, found: ProList) -> "ProsOut":
+        t = found.trade
+        return cls(
+            trade=t.key, name=t.name, license=t.license, check=t.check, near=found.near,
+            found_on=found.found_on, pros=[ProOut(**p.__dict__) for p in found.pros],
         )  # fmt: skip
 
 
@@ -567,6 +662,14 @@ class HouseOut(BaseModel):
     old_house: str
     groups: dict[str, str]
     jobs: list[HouseJobOut]
+    profile: HouseProfileIO = HouseProfileIO()
+    rough: str = ROUGH
+    lead_note: str = LEAD_NOTE
+    reliability: str = RELIABILITY
+    #: Whether Oma can look up local pros (an OpenAI key is set).
+    can_find_pros: bool = False
+    #: Each trade's last lookup, kept 90 days.
+    pros: dict[str, ProsOut] = {}
 
 
 class HouseSettingsIn(BaseModel):
@@ -580,6 +683,8 @@ class HouseJobIn(BaseModel):
     last_done: date | None = None
     #: True clears when it was last done.
     clear_done: bool = False
+    #: A one-time fix: True Fixed (date not known), False not fixed after all.
+    fixed: bool | None = None
 
 
 class HouseTickIn(BaseModel):
@@ -761,6 +866,7 @@ def create_household_display_router(
     reminders: HouseholdReminders | None = None,
     day_stickers: HouseholdDayStickers | None = None,
     house: HouseholdHouse | None = None,
+    pros: HouseholdHousePros | None = None,
     changes_per_hour: int = 120,
     layout_saves_per_hour: int = 1200,
     editable_members: frozenset[str] = frozenset(),
@@ -937,7 +1043,7 @@ def create_household_display_router(
             if groceries
             else [],
             house=[
-                HouseRowOut(key=r.key, name=r.name, due_on=r.due_on, done=r.done)
+                HouseRowOut(key=r.key, name=r.name, due_on=r.due_on, done=r.done, line=r.line)
                 for r in await house.screen_rows(
                     household, clock().astimezone(ZoneInfo(view.time_zone)).date()
                 )
@@ -1752,11 +1858,15 @@ def create_household_display_router(
             raise HTTPException(404, "House jobs aren't on yet.", headers=_NO_STORE)
         zone = await reminders.zone(household) if reminders else ZoneInfo("America/Los_Angeles")
         settings = await house.settings(household)
+        profile = await house.profile(household)
         return HouseOut(
             on=settings.on, day=settings.day, days=list(DAYS), caveat=CAVEAT,
             old_house=OLD_HOUSE_NOTE, groups=GROUP_NAMES,
-            jobs=[HouseJobOut.of(j)
+            jobs=[HouseJobOut.of(j, profile)
                   for j in await house.jobs(household, clock().astimezone(zone).date())],
+            profile=HouseProfileIO.of(profile), can_find_pros=pros is not None and pros.ready,
+            pros={k: ProsOut.of(v) for k, v in (await pros.kept(household)).items()}
+            if pros else {},
         )  # fmt: skip
 
     @router.get(path + "/house", response_model=HouseOut)
@@ -1779,6 +1889,45 @@ def create_household_display_router(
         await house.set_settings(household, on=body.on, day=body.day)
         return await house_out(household)
 
+    @router.put(path + "/house/profile", response_model=HouseOut)
+    async def save_house_profile(
+        body: HouseProfileIO, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> HouseOut:
+        response.headers.update(_NO_STORE)
+        household, _, _ = await opened_screen(authorization)
+        settings_allowed(household)
+        if house is None:
+            raise HTTPException(404, "House jobs aren't on yet.", headers=_NO_STORE)
+        fields = body.model_dump(exclude={"saved"})
+        fields["appliances"] = [a for a in (" ".join(x.split())[:40] for x in body.appliances) if a]
+        try:
+            await house.set_profile(household, **fields)
+        except HouseError as error:
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        return await house_out(household)
+
+    @router.post(path + "/house/{key}/pros", response_model=HouseOut)
+    async def find_house_pros(
+        key: str,
+        response: Response,
+        again: bool = False,
+        authorization: Annotated[str, Header()] = "",
+    ) -> HouseOut:
+        """A read-only lookup of local licensed pros; nobody is contacted."""
+
+        response.headers.update(_NO_STORE)
+        household, _, _ = await opened_screen(authorization)
+        settings_allowed(household)
+        if house is None or pros is None:
+            raise HTTPException(404, "Looking up pros isn't on yet.", headers=_NO_STORE)
+        try:
+            await pros.find(household, key, await house.profile(household), again=again)
+        except HouseError as error:
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        except ProLookupError as error:
+            raise HTTPException(503, str(error), headers=_NO_STORE) from error
+        return await house_out(household)
+
     @router.put(path + "/house/{key}", response_model=HouseOut)
     async def save_house_job(
         key: str,
@@ -1794,7 +1943,7 @@ def create_household_display_router(
         try:
             await house.edit(
                 household, key, on=body.on, every=body.every_months,
-                last_done=body.last_done, clear_done=body.clear_done,
+                last_done=body.last_done, clear_done=body.clear_done, fixed=body.fixed,
             )  # fmt: skip
         except HouseError as error:
             raise HTTPException(422, str(error), headers=_NO_STORE) from error

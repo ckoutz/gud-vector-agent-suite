@@ -10,7 +10,7 @@ questions. A job picked lately waits ``REST`` before it can be picked again."""
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -18,6 +18,7 @@ from uuid import UUID
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from gvas.scheduling.household.house_details import DETAILS, PRO, line
 from gvas.scheduling.household.house_jobs import (
     BY_KEY,
     CAVEAT,
@@ -110,6 +111,72 @@ class HouseSettings:
     moved: bool = False
 
 
+DIY_LEVELS = ("none", "some", "handy")
+COSTS = ("both", "diy", "hired")
+
+
+@dataclass(frozen=True)
+class HouseProfile:
+    """What Cam told Oma about the house, all editable on the House page."""
+
+    zip: str = ""
+    #: e.g. "1-story ranch".
+    kind: str = ""
+    built: int | None = 1950
+    basement: bool | None = None
+    garage: str = ""
+    appliances: tuple[str, ...] = ()
+    #: How comfortable with DIY: none, some or handy.
+    diy: str = "some"
+    #: Which costs to show: both, diy (materials only) or hired.
+    costs: str = "both"
+    notes: str = ""
+    saved: bool = False
+
+    @property
+    def near(self) -> str:
+        return f"Concord, CA {self.zip}".strip()
+
+    def said(self) -> str:
+        parts = [p for p in (
+            self.kind, f"built about {self.built}" if self.built else "",
+            "" if self.basement is None else "basement" if self.basement else "no basement",
+            self.garage,
+            f"zip {self.zip}" if self.zip else "",
+        ) if p]  # fmt: skip
+        if self.appliances:
+            parts.append("has " + ", ".join(self.appliances))
+        return "; ".join(parts)
+
+
+def _clean(text: object, size: int) -> str:
+    return " ".join(str(text or "").split())[:size]
+
+
+def profile_of(raw: dict[str, Any] | None) -> HouseProfile:
+    if not raw:
+        return HouseProfile()
+    built = raw.get("built")
+    basement = raw.get("basement")
+    things = raw.get("appliances")
+    return HouseProfile(
+        zip=_clean(raw.get("zip"), 10), kind=_clean(raw.get("kind"), 80),
+        built=built if isinstance(built, int) else None,
+        basement=basement if isinstance(basement, bool) else None,
+        garage=_clean(raw.get("garage"), 80),
+        appliances=tuple(_clean(a, 40) for a in things if _clean(a, 40))[:30]
+        if isinstance(things, list) else (),
+        diy=str(raw["diy"]) if raw.get("diy") in DIY_LEVELS else "some",
+        costs=str(raw["costs"]) if raw.get("costs") in COSTS else "both",
+        notes=_clean(raw.get("notes"), 500), saved=True,
+    )  # fmt: skip
+
+
+def _stored(profile: HouseProfile) -> dict[str, Any]:
+    kept = {k: v for k, v in asdict(profile).items() if k != "saved"}
+    return kept | {"appliances": list(profile.appliances)}
+
+
 @dataclass(frozen=True)
 class WeekPlan:
     key: str
@@ -124,6 +191,8 @@ class HouseRow:
     name: str
     due_on: date
     done: bool
+    #: Who does it and a rough cost, e.g. "Pro (Plumber), $250-500".
+    line: str = ""
 
 
 def _job(item: HouseItem, row: HouseholdHouseItemRecord | None, today: date) -> HouseJob:
@@ -206,7 +275,9 @@ def _askable(job: HouseJob) -> bool:
     return job.fixed is None if item.kind == FIX else job.last_done is None and not job.not_sure
 
 
-def week_text(picks: list[HouseJob], questions: list[HouseJob], *, first: bool) -> str:
+def week_text(
+    picks: list[HouseJob], questions: list[HouseJob], *, first: bool, built: int | None = 1950
+) -> str:
     lines = []
     if first:
         lines.append(
@@ -219,8 +290,13 @@ def week_text(picks: list[HouseJob], questions: list[HouseJob], *, first: bool) 
         lines.append("House this week:")
         for job in picks:
             n += 1
-            lines.append(f"{n}. {job.name}. {job.item.reason}")
-        lines.append('Reply like "1 done", "2 snooze", "skip" or "not sure".')
+            lines.append(f"{n}. {job.name}. {line(job.item, built)}")
+        pro = next((i for i, j in enumerate(picks, 1)
+                    if DETAILS[j.key].who == PRO and DETAILS[j.key].trade), None)  # fmt: skip
+        lines.append(
+            'Reply like "1 done", "2 snooze", "skip" or "not sure"; "more 1" for why and how'
+            + (f'; "pros {pro}" for local licensed names to check.' if pro else ".")
+        )
     if questions:
         lines.append("Quick questions, answer any:" if picks else "Quick house questions:")
         for job in questions:
@@ -262,6 +338,44 @@ class HouseholdHouse:
         return HouseSettings(
             row.house_on, row.house_day, sent, items, bool(week and week.get("moved"))
         )
+
+    async def profile(self, business_id: UUID) -> HouseProfile:
+        async with self._sessions() as session:
+            row = await session.get(HouseholdSettingsRecord, business_id)
+        return profile_of(row.house_profile if row is not None else None)
+
+    async def set_profile(self, business_id: UUID, **changes: Any) -> HouseProfile:
+        """Saves the fields given (others kept); returns the profile as it was."""
+
+        unknown = set(changes) - {f for f in HouseProfile.__dataclass_fields__ if f != "saved"}
+        if unknown:
+            raise HouseError("I can't keep that about the house.")
+        built = changes.get("built")
+        if built is not None and not (isinstance(built, int) and 1800 <= built <= 2100):
+            raise HouseError("Say the year it was built, like 1950.")
+        if changes.get("diy") not in (None, *DIY_LEVELS):
+            raise HouseError("DIY comfort is none, some or handy.")
+        if changes.get("costs") not in (None, *COSTS):
+            raise HouseError("Costs are both, diy or hired.")
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdSettingsRecord, business_id, with_for_update=True)
+            if row is None:
+                row = HouseholdSettingsRecord(business_id=business_id, place="")
+                session.add(row)
+            before = profile_of(row.house_profile)
+            merged = _stored(before) | changes
+            merged["appliances"] = list(merged.get("appliances") or ())
+            row.house_profile = _stored(profile_of(merged))
+            row.updated_at = self._clock()
+        return before
+
+    async def restore_profile(self, business_id: UUID, before: HouseProfile) -> None:
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdSettingsRecord, business_id, with_for_update=True)
+            if row is None:
+                return
+            row.house_profile = _stored(before) if before.saved else None
+            row.updated_at = self._clock()
 
     async def set_settings(
         self, business_id: UUID, *, on: bool | None = None, day: int | None = None
@@ -339,7 +453,8 @@ class HouseholdHouse:
                      if j.key not in chosen and _askable(j)][:QUESTIONS]  # fmt: skip
         if not picks and not questions:
             return None
-        text = week_text(picks, questions, first=settings.sent is None)
+        built = (await self.profile(business_id)).built
+        text = week_text(picks, questions, first=settings.sent is None, built=built)
         return WeekPlan(
             f"house:{start.isoformat()}", text,
             tuple(j.key for j in picks), tuple(j.key for j in questions),
@@ -386,18 +501,21 @@ class HouseholdHouse:
 
         if not (await self.settings(business_id)).on:
             return []
+        built = (await self.profile(business_id)).built
         rows: dict[str, HouseRow] = {}
         for _, job, kind in await self.this_week(business_id, today):
             if kind == "job" and (_still_open(job) or job.last_done == today):
                 rows[job.key] = HouseRow(job.key, job.name, job.due_on or today,
-                                         job.last_done == today)  # fmt: skip
+                                         job.last_done == today,
+                                         line(job.item, built))  # fmt: skip
         for job in sorted(await self.jobs(business_id, today), key=lambda j: _rank(j, today)):
             if job.key in rows or job.item.group not in ("safety", "watch"):
                 continue
             if job.state == "due" and job.due_on is not None:
-                rows[job.key] = HouseRow(job.key, job.name, job.due_on, False)
+                rows[job.key] = HouseRow(job.key, job.name, job.due_on, False,
+                                         line(job.item, built))  # fmt: skip
             elif job.last_done == today and job.picked_on is None:
-                rows[job.key] = HouseRow(job.key, job.name, today, True)
+                rows[job.key] = HouseRow(job.key, job.name, today, True, line(job.item, built))
         return list(rows.values())[:SCREEN_ROWS]
 
     # Changes.
@@ -425,8 +543,10 @@ class HouseholdHouse:
         every: int | None = None,
         last_done: date | None = None,
         clear_done: bool = False,
+        fixed: bool | None = None,
     ) -> None:
-        """A change from the House page: on or off, how often, when last done."""
+        """A change from the House page: on or off, how often, when last done,
+        or a one-time fix marked Fixed (date not known) or not after all."""
 
         item = BY_KEY.get(key)
         if item is None:
@@ -448,6 +568,16 @@ class HouseholdHouse:
                 row.not_sure = False
                 if item.kind == FIX:
                     row.fixed = last_done is not None or None
+            if fixed is not None:
+                if item.kind != FIX:
+                    raise HouseError("Only a one-time fix can be marked fixed.")
+                row.fixed = fixed
+                row.snoozed_until = None
+                row.asked_on = row.asked_on or today
+                if fixed:
+                    for k in item.ends:
+                        if k in BY_KEY:
+                            (await self._row(session, business_id, k)).on = False
 
     async def answer(
         self,
