@@ -172,7 +172,7 @@ class BoardLayout(BaseModel):
     gone: list[str] | None = Field(default=None, exclude=True)
     #: Recently removed: stickers taken down here in the last REMOVED_FOR, to put
     #: back. Kept by the server only; a screen's own copy is ignored.
-    removed: dict[str, RemovedSticker] | None = Field(default_factory=dict)
+    removed: dict[str, RemovedSticker] = Field(default_factory=dict)
 
     def checked(self) -> "BoardLayout":
         decorations = sum(1 for key in self.boxes if key.startswith("k-"))
