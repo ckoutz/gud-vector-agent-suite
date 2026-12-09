@@ -6,9 +6,7 @@ read, and only keys under ``backups/`` are ever written or deleted. A copy is
 loaded only into an empty database (a throwaway), never into the live one.
 """
 
-import asyncio
 import gzip
-import hashlib
 import json
 import logging
 from base64 import b64decode, b64encode
@@ -16,25 +14,24 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import Any, Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-import boto3
-from botocore.config import Config
-from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import Table, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from gvas.config import ObjectStorageSettings
 from gvas.infrastructure.models import Base
-
-if TYPE_CHECKING:
-    from mypy_boto3_s3.client import S3Client
+from gvas.infrastructure.object_storage import (
+    BACKUP_PREFIX,
+    BackupError,
+    R2BackupStore,
+    backup_etag,
+    backup_guard,
+)
 
 logger = logging.getLogger(__name__)
 
-BACKUP_PREFIX = "backups/"
 DB_PREFIX = BACKUP_PREFIX + "db/"
 MANIFEST_PREFIX = BACKUP_PREFIX + "manifests/"
 OBJECT_PREFIX = BACKUP_PREFIX + "objects/"
@@ -43,16 +40,6 @@ LIVE_PREFIX = "tenant/"
 FORMAT = 1
 HOME_ZONE = ZoneInfo("America/Los_Angeles")
 _CHUNK = 500
-
-
-class BackupError(Exception):
-    pass
-
-
-def _guard(key: str) -> str:
-    if not key.startswith(BACKUP_PREFIX):
-        raise BackupError(f"refusing to write outside {BACKUP_PREFIX}: {key}")
-    return key
 
 
 class BackupStore(Protocol):
@@ -76,10 +63,6 @@ class BackupStore(Protocol):
         ...
 
 
-def _etag(content: bytes) -> str:
-    return hashlib.md5(content, usedforsecurity=False).hexdigest()
-
-
 class InMemoryBackupStore:
     def __init__(self, live: dict[str, bytes] | None = None) -> None:
         self.live: dict[str, bytes] = dict(live or {})
@@ -90,7 +73,7 @@ class InMemoryBackupStore:
 
     async def list(self, prefix: str) -> dict[str, str]:
         side = self._side(prefix)
-        return {k: _etag(v) for k, v in side.items() if k.startswith(prefix)}
+        return {k: backup_etag(v) for k, v in side.items() if k.startswith(prefix)}
 
     async def get(self, key: str) -> bytes:
         try:
@@ -99,111 +82,17 @@ class InMemoryBackupStore:
             raise BackupError(f"no such object: {key}") from error
 
     async def put(self, key: str, content: bytes) -> None:
-        self.kept[_guard(key)] = content
+        self.kept[backup_guard(key)] = content
 
     async def copy_in(self, live_key: str, key: str, etag: str) -> None:
         content = await self.get(live_key)
-        if _etag(content) != etag:
+        if backup_etag(content) != etag:
             raise BackupError(f"{live_key} changed while copying")
-        self.kept[_guard(key)] = content
+        self.kept[backup_guard(key)] = content
 
     async def delete(self, keys: Sequence[str]) -> None:
         for key in keys:
-            self.kept.pop(_guard(key), None)
-
-
-def _client(settings: ObjectStorageSettings) -> "S3Client":
-    return boto3.client(
-        "s3",
-        endpoint_url=settings.endpoint_url,
-        aws_access_key_id=settings.access_key_id,
-        aws_secret_access_key=settings.secret_access_key,
-        region_name=settings.region,
-        config=Config(signature_version="s3v4", retries={"max_attempts": 3, "mode": "standard"}),
-    )
-
-
-class R2BackupStore:
-    """Reads the live bucket; writes copies to ``into`` (by default the same
-    bucket, under ``backups/``), with its own key when it is a separate bucket."""
-
-    def __init__(self, live: ObjectStorageSettings, into: ObjectStorageSettings) -> None:
-        self._live_bucket = live.bucket
-        self._into_bucket = into.bucket
-        self._live = _client(live)
-        self._same = (live.account_id, live.access_key_id) == (into.account_id, into.access_key_id)
-        self._into = self._live if self._same else _client(into)
-
-    def _list(self, client: "S3Client", bucket: str, prefix: str) -> dict[str, str]:
-        found: dict[str, str] = {}
-        for page in client.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
-            for item in page.get("Contents", []):
-                found[item["Key"]] = item["ETag"].strip('"')
-        return found
-
-    async def list(self, prefix: str) -> dict[str, str]:
-        mine = prefix.startswith(BACKUP_PREFIX)
-        client, bucket = (
-            (self._into, self._into_bucket) if mine else (self._live, self._live_bucket)
-        )
-        try:
-            return await asyncio.to_thread(self._list, client, bucket, prefix)
-        except (BotoCoreError, ClientError) as error:
-            raise BackupError(f"couldn't list {prefix}") from error
-
-    async def get(self, key: str) -> bytes:
-        mine = key.startswith(BACKUP_PREFIX)
-        client, bucket = (
-            (self._into, self._into_bucket) if mine else (self._live, self._live_bucket)
-        )
-        try:
-            response = await asyncio.to_thread(client.get_object, Bucket=bucket, Key=key)
-            body: bytes = await asyncio.to_thread(response["Body"].read)
-        except (BotoCoreError, ClientError) as error:
-            raise BackupError(f"couldn't read {key}") from error
-        return body
-
-    async def put(self, key: str, content: bytes) -> None:
-        try:
-            await asyncio.to_thread(
-                self._into.put_object, Bucket=self._into_bucket, Key=_guard(key), Body=content
-            )
-        except (BotoCoreError, ClientError) as error:
-            raise BackupError(f"couldn't write {key}") from error
-
-    async def copy_in(self, live_key: str, key: str, etag: str) -> None:
-        if not self._same:
-            # Pictures are single-part uploads, so their ETag is the MD5 of the bytes.
-            content = await self.get(live_key)
-            if _etag(content) != etag:
-                raise BackupError(f"{live_key} changed while copying")
-            await self.put(key, content)
-            return
-        try:
-            await asyncio.to_thread(
-                self._into.copy_object,
-                Bucket=self._into_bucket,
-                Key=_guard(key),
-                CopySource={"Bucket": self._live_bucket, "Key": live_key},
-                CopySourceIfMatch=etag,
-            )
-        except (BotoCoreError, ClientError) as error:
-            raise BackupError(f"couldn't copy {live_key}") from error
-
-    async def delete(self, keys: Sequence[str]) -> None:
-        guarded = [_guard(k) for k in keys]
-        for start in range(0, len(guarded), 1000):
-            batch: Any = [{"Key": k} for k in guarded[start : start + 1000]]
-            try:
-                response = await asyncio.to_thread(
-                    self._into.delete_objects,
-                    Bucket=self._into_bucket,
-                    Delete={"Objects": batch, "Quiet": True},
-                )
-            except (BotoCoreError, ClientError) as error:
-                raise BackupError("couldn't prune old copies") from error
-            if response.get("Errors"):
-                raise BackupError("couldn't prune old copies")
+            self.kept.pop(backup_guard(key), None)
 
 
 _TAGS: dict[str, Callable[[Any], Any]] = {
@@ -466,3 +355,6 @@ def _day_of(key: str) -> date | None:
         return date.fromisoformat(name)
     except ValueError:
         return None
+
+
+__all__ = ["BACKUP_PREFIX", "BackupError", "R2BackupStore"]
