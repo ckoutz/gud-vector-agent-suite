@@ -1512,6 +1512,10 @@ class ChangeHouse(_Small, _Change):
                 day = None
             if day is not None and day > today:
                 raise OwnerChangeRefusedError("When it was done can't be in the future.")
+            if answer == "every" and not (
+                isinstance(u.get("months"), int) and 1 <= u["months"] <= 240
+            ):
+                raise OwnerChangeRefusedError("Say how many months, 1 to 240.")
             who = " ".join(str(u.get("who") or "").split())[:80]
             months, weeks = u.get("months"), u.get("weeks")
             updates.append({"job": key, "answer": answer,
@@ -1547,6 +1551,8 @@ class ChangeHouse(_Small, _Change):
                     weeks=weeks if isinstance(weeks, int) else None,
                 )  # fmt: skip
             except HouseError as error:
+                if before:
+                    await self._house.restore(household, dict(before))
                 raise OwnerChangeRefusedError(str(error)) from error
             said.append(text)
             for key, value in was.items():
