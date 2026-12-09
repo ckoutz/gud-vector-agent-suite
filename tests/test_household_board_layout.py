@@ -82,6 +82,7 @@ async def test_moved_cards_keep_their_spot_on_every_screen_of_the_household(
             "boxes": {"s-abc-0": [0.0, 0.0, 0.5, 0.5]},
             "order": [],
             "stickers": {},
+            "removed": {},
         }
 
         # Tapped to the front: the stacking is kept for every screen, a repeat counting once.
@@ -92,6 +93,7 @@ async def test_moved_cards_keep_their_spot_on_every_screen_of_the_household(
             "boxes": {},
             "order": ["s-abc-0", "c-1f2e"],
             "stickers": {},
+            "removed": {},
         }
         # An older screen saves spots without a stacking: the stacking stays.
         await api.put(PATH, json={"boxes": {"s-abc-0": [0, 0, 0.5, 0.5]}}, headers=key(hall))
@@ -100,7 +102,7 @@ async def test_moved_cards_keep_their_spot_on_every_screen_of_the_household(
         # Put everything back sends an empty stacking.
         await api.put(PATH, json={"boxes": {}, "order": []}, headers=key(hall))
         back = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
-        assert back.json()["layout"] == {"boxes": {}, "order": [], "stickers": {}}
+        assert back.json()["layout"] == {"boxes": {}, "order": [], "stickers": {}, "removed": {}}
 
 
 @pytest.mark.asyncio
