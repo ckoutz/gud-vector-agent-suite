@@ -297,6 +297,11 @@ class HouseholdHouse:
         if not settings.on or cam is None:
             return None
         start = today - timedelta(days=(today.weekday() - settings.day) % 7)
+        # Once a week, even when the house day was just moved.
+        if settings.sent is not None and (
+            settings.sent >= start or (today - settings.sent).days < 4
+        ):
+            return None
         # Pushed past the house day only by days Cam was working.
         working: dict[date, set[UUID]] = {}
         if self._working is not None:
