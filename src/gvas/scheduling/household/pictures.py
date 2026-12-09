@@ -18,6 +18,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Protocol
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -1364,7 +1365,7 @@ class HouseholdPictures:
                     select(HouseholdPictureRecord).where(HouseholdPictureRecord.purged_at.is_(None))
                 )
             )
-        zones: dict[UUID, date] = {}
+        zones: dict[UUID, ZoneInfo] = {}
         for row in rows:
             business_id = UUID(str(row.business_id))
             if row.state == "new" and row.deleted_at is None:
@@ -1387,10 +1388,10 @@ class HouseholdPictures:
                 continue
             if row.state == "board" and row.event_day and row.pinned_at is None:
                 if business_id not in zones:
-                    zone = await self._reminders.zone(business_id)
-                    zones[business_id] = now.astimezone(zone).date()
-                put_back = row.boarded_at and row.boarded_at.date() >= row.event_day
-                if row.event_day < zones[business_id] and not put_back:
+                    zones[business_id] = await self._reminders.zone(business_id)
+                zone = zones[business_id]
+                back = row.boarded_at and row.boarded_at.astimezone(zone).date() >= row.event_day
+                if row.event_day < now.astimezone(zone).date() and not back:
                     async with self._sessions() as session, session.begin():
                         fresh = await session.get(HouseholdPictureRecord, row.id)
                         if fresh is not None and fresh.pinned_at is None:
