@@ -1,7 +1,8 @@
 """Texts Oma starts herself: the 7 AM morning summary (also kept for the
-counter screen until noon), a nudge an hour before an appointment, and a 5 PM
-nudge for to-dos due and still open. Never in quiet hours, each sent once, and
-at most ``NUDGES_PER_DAY`` of them a day."""
+counter screen until noon), a nudge an hour before an appointment, a 5 PM
+nudge for to-dos due and still open, and the weekly house text (to Cam only).
+Never in quiet hours, each sent once, and at most ``NUDGES_PER_DAY`` of them a
+day."""
 
 from __future__ import annotations
 
@@ -19,12 +20,19 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from gvas.scheduling.household.calendar import DisplayEvent, HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display_events import KEPT_OFF_SCREEN
+from gvas.scheduling.household.house import HouseholdHouse
 from gvas.scheduling.household.records import (
     HouseholdDisplayLinkRecord,
     HouseholdNudgeRecord,
     HouseholdTextConsentRecord,
 )
-from gvas.scheduling.household.reminders import HouseholdReminders, ReminderTexter, in_quiet_hours
+from gvas.scheduling.household.reminders import (
+    HouseholdReminders,
+    ReminderError,
+    ReminderTexter,
+    in_quiet_hours,
+)
+from gvas.scheduling.household.routines import calendar_working_days
 from gvas.scheduling.household.weather import HouseholdWeather
 
 logger = logging.getLogger(__name__)
@@ -32,6 +40,7 @@ logger = logging.getLogger(__name__)
 MORNING_AT, MORNING_UNTIL = time(7), time(9)
 SCREEN_UNTIL = time(12)
 CHORES_AT, CHORES_UNTIL = time(17), time(21)
+HOUSE_AT, HOUSE_UNTIL = time(10), time(12)
 APPOINTMENT_BEFORE = timedelta(hours=1)
 NUDGES_PER_DAY = 6
 
@@ -63,6 +72,9 @@ class HouseholdMorning:
         self._calendar = HouseholdCalendar(sessions, clock=clock)
         self._reminders = HouseholdReminders(sessions, clock=clock)
         self._chores = HouseholdChores(sessions, clock=clock)
+        self._house = HouseholdHouse(
+            sessions, working=calendar_working_days(self._calendar), clock=clock
+        )
 
     async def _today(self, business_id: UUID) -> tuple[ZoneInfo, datetime, list[DisplayEvent]]:
         zone = await self._reminders.zone(business_id)
@@ -95,6 +107,9 @@ class HouseholdMorning:
         due = await self._due(business_id, zone, today)
         if due:
             lines.append("To-dos due: " + ", ".join(due) + ".")
+        house = await self._house.open_this_week(business_id, today)
+        if house:
+            lines.append("House this week: " + ", ".join(j.name for j in house) + ".")
         weather = await self._weather.now(business_id, zone.key) if self._weather else None
         day = next((d for d in weather.days if d.day == today), None) if weather else None
         if day is not None:
@@ -173,11 +188,18 @@ class HouseholdMorning:
             )
 
     async def _text(
-        self, texter: ReminderTexter | None, business_id: UUID, text: str, key: str
+        self,
+        texter: ReminderTexter | None,
+        business_id: UUID,
+        text: str,
+        key: str,
+        only: UUID | None = None,
     ) -> None:
         if texter is None:
             return
         for recipient in await self._reminders.recipients(business_id):
+            if only is not None and recipient.member_id != only:
+                continue
             await texter.send(business_id, recipient.phone, text, key=f"{key}:{recipient.phone}")
 
     async def _households(self) -> list[UUID]:
@@ -246,13 +268,38 @@ class HouseholdMorning:
             if open_due and await self.claim(business_id, key, today, counts=True):
                 text = "Still to do today: " + ", ".join(open_due) + "."
                 sent += await self._send(texter, business_id, text, [key])
+        if HOUSE_AT <= now.time() < HOUSE_UNTIL:
+            sent += await self._house_week(texter, business_id, today)
+        return sent
+
+    async def _house_week(
+        self, texter: ReminderTexter | None, business_id: UUID, today: date
+    ) -> int:
+        """This week's house jobs, to Cam's phone only."""
+
+        try:
+            cam = await self._reminders.member_id(business_id, "Cam")
+        except ReminderError:
+            return 0
+        plan = await self._house.plan(business_id, today, cam)
+        if plan is None or not await self.claim(
+            business_id, plan.key, today, counts=True, text=plan.text
+        ):
+            return 0
+        sent = await self._send(texter, business_id, plan.text, [plan.key], only=cam)
+        await self._house.sent(business_id, plan, today)
         return sent
 
     async def _send(
-        self, texter: ReminderTexter | None, business_id: UUID, text: str, keys: list[str]
+        self,
+        texter: ReminderTexter | None,
+        business_id: UUID,
+        text: str,
+        keys: list[str],
+        only: UUID | None = None,
     ) -> int:
         try:
-            await self._text(texter, business_id, text, f"household.{keys[0]}")
+            await self._text(texter, business_id, text, f"household.{keys[0]}", only)
         except Exception:
             await self._unclaim(business_id, keys)
             raise

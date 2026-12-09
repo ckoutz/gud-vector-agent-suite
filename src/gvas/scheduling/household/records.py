@@ -2,6 +2,7 @@
 whole family) with how the counter display shows it."""
 
 from datetime import date, datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
@@ -256,6 +257,17 @@ class HouseholdSettingsRecord(Base):
     morning_texts: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
     )
+    #: Whether Oma picks house jobs each week (On unless turned off).
+    house_on: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    #: The weekday the weekly house text goes out (Monday 0 ... Sunday 6).
+    house_day: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=5, server_default=text("5")
+    )
+    #: The last weekly house text: {"sent": "YYYY-MM-DD", "items": [{"n", "key",
+    #: "kind"}]}; null until the first one is sent.
+    house_week: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -701,3 +713,30 @@ class HouseholdDayStickerRecord(Base):
         JSON().with_variant(JSONB, "postgresql"), nullable=False, server_default=text("'{}'")
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class HouseholdHouseItemRecord(Base):
+    """What the household changed about one house job from Oma's list (a
+    null keeps the list's own value)."""
+
+    __tablename__ = "household_house_items"
+
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), primary_key=True
+    )
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    on: Mapped[bool | None] = mapped_column(Boolean)
+    every_months: Mapped[int | None] = mapped_column(Integer)
+    last_done: Mapped[date | None] = mapped_column(Date)
+    done_by: Mapped[str] = mapped_column(String(80), nullable=False, default="", server_default="")
+    #: A one-time fix: True done, False not yet, None not asked.
+    fixed: Mapped[bool | None] = mapped_column(Boolean)
+    #: last_done before a tick on the screen, so a second tick puts it back.
+    prev_done: Mapped[date | None] = mapped_column(Date)
+    snoozed_until: Mapped[date | None] = mapped_column(Date)
+    asked_on: Mapped[date | None] = mapped_column(Date)
+    picked_on: Mapped[date | None] = mapped_column(Date)
+    not_sure: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
