@@ -1213,18 +1213,20 @@ class StickerCategories(_Small, _Change):
         moved = await self._pictures.in_category(household, tab)
         try:
             if action == "add":
-                said = f"Added {await self._pictures.add_category(household, tab)} to Ours."
+                made = await self._pictures.add_category(household, tab)
+                said = f"Added {made} to Ours."
             elif action == "rename":
-                done = await self._pictures.rename_category(
+                made = await self._pictures.rename_category(
                     household, tab, str(arguments["new_name"])
                 )
-                said = f"Renamed it {done} in Ours."
+                said = f"Renamed it {made} in Ours."
             else:
                 done = await self._pictures.drop_category(household, tab)
+                made = ""
                 said = f"Dropped {done} from Ours; its stickers are in Other now."
         except PictureError as error:
             raise OwnerChangeRefusedError(str(error)) from error
-        return said, {"list": list(listed), "moved": dict(moved)}
+        return said, {"list": list(listed), "moved": dict(moved), "made": made}
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
         if not isinstance(made, dict) or not isinstance(made.get("list"), list):
@@ -1234,6 +1236,7 @@ class StickerCategories(_Small, _Change):
             UUID(str(business.business_id)),
             [str(c) for c in made["list"]],  # type: ignore[union-attr]
             {str(k): str(v) for k, v in moved.items()} if isinstance(moved, dict) else {},
+            str(made.get("made") or ""),
         )
         return "Put Ours' categories back as they were."
 

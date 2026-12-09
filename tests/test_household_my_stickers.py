@@ -468,3 +468,10 @@ async def test_ours_categories_named_moved_renamed_and_dropped(
     await pictures.restore_categories(business_id, before, moved)
     assert await pictures.categories(business_id) == before
     assert (await pictures.find_sticker(business_id, "pizza")).category == "Pizza night"
+
+    # Undoing an add takes away just that tab; one added since by someone else stays.
+    listed = await pictures.categories(business_id)
+    assert await pictures.add_category(business_id, "Trips") == "Trips"
+    assert await pictures.add_category(business_id, "Baseball") == "Baseball"
+    await pictures.restore_categories(business_id, listed, {}, "Trips")
+    assert await pictures.categories(business_id) == [*listed[:-1], "Baseball", "Other"]

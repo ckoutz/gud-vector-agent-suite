@@ -1224,11 +1224,26 @@ class HouseholdPictures:
         return was
 
     async def restore_categories(
-        self, business_id: UUID, listed: Sequence[str], moved: dict[str, str]
+        self,
+        business_id: UUID,
+        listed: Sequence[str],
+        moved: dict[str, str],
+        made: str = "",
     ) -> None:
-        """Undoes a category change: the tabs as they were, and each moved sticker back."""
+        """Undoes one category change: ``made`` (the tab it created) goes, the tabs it
+        took away come back where they were, and each moved sticker goes back. Tabs
+        added since by anyone else stay."""
 
-        await self._save_categories(business_id, listed)
+        now = await self.categories(business_id)
+        if made and made not in listed and made in now:
+            now.remove(made)
+            await self._move_all(business_id, made, OTHER)
+        for i, tab in enumerate(listed):
+            if tab in now:
+                continue
+            after = next((t for t in listed[i + 1 :] if t in now), OTHER)
+            now.insert(now.index(after) if after in now else len(now), tab)
+        await self._save_categories(business_id, now)
         async with self._sessions() as session, session.begin():
             for raw, tab in moved.items():
                 row = await session.get(HouseholdStickerRecord, UUID(raw), with_for_update=True)
