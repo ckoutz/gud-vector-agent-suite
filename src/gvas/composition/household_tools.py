@@ -77,8 +77,9 @@ from gvas.scheduling.household.house_pros import (
     FindPros,
     HouseholdHousePros,
     ProLookupError,
+    draft,
     needs_pro,
-    pros_text,
+    pros_sms,
 )
 from gvas.scheduling.household.pictures import (
     PICTURE_PREFIX,
@@ -208,7 +209,8 @@ If anyone asks your name, you are Oma.
   only and hired; say they're rough 2026 estimates, not quotes), who does it,
   and the lead note when `lead` is true. Keep it short.
 - "pros 1", "find a plumber for the tub drain", "who can fix the roof": call
-  house_pros with the job's key and pass on its `text` as written. Oma never
+  house_pros with the job's key and pass on its `text` as written; "draft"
+  after that passes on its `draft` as written. Oma never
   contacts, books, calls, emails or pays any business, and never texts anyone
   but the person texting: if asked to send the request, book or call, say
   the draft is for them to send themselves.
@@ -415,7 +417,8 @@ class MomBotReadTools:
             found = await self._pros.find(household, key, profile, again=again)
         except (HouseError, ProLookupError) as error:
             return {"error": str(error)}
-        return {"text": pros_text(item, found, profile)}
+        return {"text": pros_sms(item, found, profile), "draft": draft(item, profile),
+                "on_house_page": "the full list, why each is listed and the checks"}  # fmt: skip
 
     async def _read_house(self, household: UUID, zone: ZoneInfo, search: str) -> Any:
         today = self._now().astimezone(zone).date()
@@ -1777,6 +1780,10 @@ class ChangeHouse(_Small, _Change):
         return "Nothing to put back."
 
 
+def _plain_field(value: Any) -> JsonValue:
+    return list(value) if isinstance(value, tuple) else value
+
+
 class ChangeHouseProfile(_Small, _Change):
     spec = OwnerAssistantTool(
         "change_house_profile",
@@ -1831,19 +1838,29 @@ class ChangeHouseProfile(_Small, _Change):
             before = await self._house.set_profile(household, **dict(arguments))
         except HouseError as error:
             raise OwnerChangeRefusedError(str(error)) from error
-        was: dict[str, JsonValue] = {k: v for k, v in before.__dict__.items()
-                                     if k != "appliances"}  # fmt: skip
-        was["appliances"] = [*before.appliances]
-        return "Kept that about the house; it's on the House page.", was
+        was: dict[str, JsonValue] = {k: _plain_field(getattr(before, k)) for k in arguments}
+        made: dict[str, JsonValue] = {"was": was, "set": dict(arguments), "saved": before.saved}
+        return "Kept that about the house; it's on the House page.", made
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        """Puts back only the fields this text changed, and only those still as
+        it left them; a later House page save is kept."""
+
         if not isinstance(made, Mapping):
             return "Nothing to put back."
-        fields: dict[str, Any] = dict(made)
-        things = fields.pop("appliances", None)
-        kept = HouseProfile(**fields, appliances=tuple(
-            str(a) for a in (things if isinstance(things, list) else [])))  # fmt: skip
-        await self._house.restore_profile(UUID(str(business.business_id)), kept)
+        was, set_ = made.get("was"), made.get("set")
+        if not isinstance(was, Mapping) or not isinstance(set_, Mapping):
+            return "Nothing to put back."
+        household = UUID(str(business.business_id))
+        now = await self._house.profile(household)
+        back = {k: v for k, v in was.items()
+                if k in set_ and _plain_field(getattr(now, k, None)) == set_[k]}  # fmt: skip
+        if not back:
+            return "The house details were changed since, so I left them."
+        if not made.get("saved") and len(back) == len(set_):
+            await self._house.restore_profile(household, HouseProfile())
+        else:
+            await self._house.set_profile(household, **back)
         return "Put the house details back as they were."
 
 

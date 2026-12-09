@@ -1865,7 +1865,7 @@ def create_household_display_router(
             jobs=[HouseJobOut.of(j, profile)
                   for j in await house.jobs(household, clock().astimezone(zone).date())],
             profile=HouseProfileIO.of(profile), can_find_pros=pros is not None and pros.ready,
-            pros={k: ProsOut.of(v) for k, v in (await pros.kept(household)).items()}
+            pros={k: ProsOut.of(v) for k, v in (await pros.kept(household, profile.near)).items()}
             if pros else {},
         )  # fmt: skip
 

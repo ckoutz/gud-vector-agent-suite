@@ -149,6 +149,27 @@ def pros_text(item: HouseItem, found: ProList, profile: HouseProfile) -> str:
     return "\n".join(lines)
 
 
+def pros_sms(item: HouseItem, found: ProList, profile: HouseProfile) -> str:
+    """``pros_text`` sized for one text (under 640 characters): why each is
+    listed is cut short, and the draft comes when he asks for it."""
+
+    trade = found.trade
+    lines = [f'{trade.name}s near {profile.zip or "Concord"} for "{item.name[:50]}":']
+    if not found.pros:
+        lines.append("I couldn't find any with a license shown. Ask neighbours or Nextdoor.")
+    for n, p in enumerate(found.pros, 1):
+        bits = [b for b in (p.phone, f"lic {p.license}" if p.license else "") if b]
+        why = p.why if len(p.why) <= 50 else p.why[:49].rstrip() + "…"
+        lines.append(f"{n}. {p.name[:40]}" + (f" ({', '.join(bits)})" if bits else "")
+                     + (f": {why}" if why else ""))  # fmt: skip
+    rrp = ", lead-safe (RRP)" if lead_flag(item, profile.built) else ""
+    lines.append(f"Check the {trade.license.split(' (')[0]} license at cslb.ca.gov; "
+                 f"ask for insurance{rrp} and a written quote.")  # fmt: skip
+    lines.append("Names to check, not recommendations; license, insurance and reviews unconfirmed.")
+    lines.append('Reply "draft" for a request to send yourself.')
+    return "\n".join(lines)
+
+
 class HouseholdHousePros:
     def __init__(
         self,
@@ -166,8 +187,8 @@ class HouseholdHousePros:
     def ready(self) -> bool:
         return self._finder is not None
 
-    async def kept(self, business_id: UUID) -> dict[str, ProList]:
-        """Each trade's last lookup still kept."""
+    async def kept(self, business_id: UUID, near: str) -> dict[str, ProList]:
+        """Each trade's last lookup still kept, for where the house is now."""
 
         now = self._clock()
         zone = await self._reminders.zone(business_id)
@@ -176,6 +197,7 @@ class HouseholdHousePros:
                 select(HouseholdHouseProsRecord).where(
                     HouseholdHouseProsRecord.business_id == business_id,
                     HouseholdHouseProsRecord.found_at > now - KEEP,
+                    HouseholdHouseProsRecord.near == near,
                 )
             )
             return {

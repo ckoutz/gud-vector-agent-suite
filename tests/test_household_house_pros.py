@@ -31,6 +31,7 @@ from gvas.scheduling.household.house_pros import (
     Pro,
     clean_pros,
     draft,
+    pros_sms,
     pros_text,
 )
 from gvas.scheduling.household.reminders import HouseholdReminders
@@ -107,6 +108,11 @@ def test_found_pros_are_cleaned_and_the_reply_is_honest() -> None:
     assert RELIABILITY in text and "cslb.ca.gov" in text and "C-36" in text
     assert "written, itemized quote" in text and "lead-safe (RRP)" in text
     assert "I won't send it" in text and text.endswith("Thanks, Cameron")
+    longest = tuple(Pro("N" * 80, "https://x.example/" + "p" * 150, "9" * 30, "12345678", "w" * 160)
+                    for _ in range(3))  # fmt: skip
+    sms = pros_sms(BY_KEY["exterior_paint"], ProList(TRADES["painter"], CAMS.near,
+                   date(2026, 12, 9), longest), CAMS)  # fmt: skip
+    assert len(sms) < 640 and "lead-safe (RRP)" in sms
     assert "Concord, CA 94518" in draft(item, CAMS) and "1-story ranch" in draft(item, CAMS)
 
 
@@ -143,11 +149,12 @@ async def test_profile_fixed_button_and_pros_on_the_house_page(
         filt = next(j for j in body["jobs"] if j["key"] == "hvac_filter")
         assert filt["trade"] == "" and filt["draft"] == "" and filt["who"] == "DIY"
 
-        saved = await api.put(url + "/profile", headers=key, json={
+        saved_body = {
             "zip": "94518", "kind": "1-story ranch", "built": 1950, "basement": False,
             "garage": "1-car garage", "appliances": ["central AC", " gas  range ", ""],
             "diy": "some", "costs": "both",
-        })  # fmt: skip
+        }  # fmt: skip
+        saved = await api.put(url + "/profile", headers=key, json=saved_body)
         assert saved.status_code == 200
         profile = saved.json()["profile"]
         assert profile["saved"] and profile["appliances"] == ["central AC", "gas range"]
@@ -160,7 +167,8 @@ async def test_profile_fixed_button_and_pros_on_the_house_page(
         assert jobs["sewer_replace"]["fixed"] is True and jobs["sewer_replace"]["state"] == "fixed"
         assert jobs["sewer_replace"]["last_done"] is None and not jobs["sewer_clear"]["on"]
         undone = await api.put(url + "/sewer_replace", headers=key, json={"fixed": False})
-        assert {j["key"]: j for j in undone.json()["jobs"]}["sewer_replace"]["fixed"] is False
+        jobs = {j["key"]: j for j in undone.json()["jobs"]}
+        assert jobs["sewer_replace"]["fixed"] is False and jobs["sewer_clear"]["on"]
         assert (await api.put(url + "/hvac_filter", headers=key, json={"fixed": True})
                 ).status_code == 422  # fmt: skip
 
@@ -179,11 +187,17 @@ async def test_profile_fixed_button_and_pros_on_the_house_page(
         assert len(finder.calls) == 2
         diy = await api.post(url + "/hvac_filter/pros", headers=key)
         assert diy.status_code == 422 and "DIY" in diy.json()["detail"]
+        # Names found for another zip aren't shown once the house moves.
+        moved = {**saved_body, "zip": "94520"}
+        assert (await api.put(url + "/profile", headers=key, json=moved)).json()["pros"] == {}
+        await api.put(url + "/profile", headers=key, json=saved_body)
 
     business = type("B", (), {"business_id": business_id})()
     tools = MomBotReadTools(factory, now=clock, pros=finder)
     read = await tools.run(business, "house_pros", {"job": "roof_check", "again": False})
-    assert "Roofer" in read["text"] and RELIABILITY in read["text"]
+    assert "Roofer" in read["text"] and "Names to check" in read["text"]
+    assert len(read["text"]) < 640 and "I won't send it" not in read["text"]
+    assert read["draft"].startswith("Hi, I'm looking for a quote")
     assert finder.calls[-1] == ("roofer", "Concord, CA 94518")
     shown = await tools.run(business, "house", {"search": "tub drain"})
     assert "1-story ranch" in shown["house"]
@@ -198,8 +212,17 @@ async def test_profile_fixed_button_and_pros_on_the_house_page(
     after = await house.profile(business_id)
     assert after.diy == "handy" and after.appliances == ("central AC", "new water heater")
     assert after.zip == "94518"
+    # A later House page save of another field survives the text's undo.
+    await house.set_profile(business_id, garage="2-car garage")
     await change.undo(business, before)
-    assert (await house.profile(business_id)).appliances == ("central AC", "gas range")
+    back = await house.profile(business_id)
+    assert back.appliances == ("central AC", "gas range") and back.diy == "some"
+    assert back.garage == "2-car garage"
+    # Undo leaves a field alone that was changed again since.
+    _, again = await change.apply_now(business, {"diy": "handy"})
+    await house.set_profile(business_id, diy="none")
+    assert "left them" in await change.undo(business, again)
+    assert (await house.profile(business_id)).diy == "none"
 
 
 @pytest.mark.asyncio

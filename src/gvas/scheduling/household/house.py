@@ -571,13 +571,15 @@ class HouseholdHouse:
             if fixed is not None:
                 if item.kind != FIX:
                     raise HouseError("Only a one-time fix can be marked fixed.")
+                was_fixed = row.fixed
                 row.fixed = fixed
                 row.snoozed_until = None
                 row.asked_on = row.asked_on or today
-                if fixed:
+                # Fixed ends the checks it replaces; reopened, they come back.
+                if fixed or was_fixed:
                     for k in item.ends:
                         if k in BY_KEY:
-                            (await self._row(session, business_id, k)).on = False
+                            (await self._row(session, business_id, k)).on = False if fixed else None
 
     async def answer(
         self,
