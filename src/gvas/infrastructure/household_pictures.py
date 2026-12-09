@@ -646,6 +646,20 @@ def _without_specks(alpha: Image.Image) -> Image.Image:
     return ImageChops.subtract(alpha, mask.filter(ImageFilter.MaxFilter(5)))
 
 
+def _sticker_outline(alpha: Image.Image, radius: int) -> Image.Image:
+    """Take the square maximum as two line maxima to avoid ranking a square per pixel."""
+    w, h = alpha.size
+    horizontal = alpha
+    for dx in range(-radius, radius + 1):
+        if dx:
+            horizontal = ImageChops.lighter(horizontal, alpha.crop((dx, 0, w + dx, h)))
+    outline = horizontal
+    for dy in range(-radius, radius + 1):
+        if dy:
+            outline = ImageChops.lighter(outline, horizontal.crop((0, dy, w, h + dy)))
+    return outline
+
+
 class PillowPictureCleaner:
     def thumb_sticker(self, board: bytes) -> bytes:
         small = _opened(board).convert("RGBA")
@@ -664,8 +678,8 @@ class PillowPictureCleaner:
         alpha = Image.new("L", size, 0)
         alpha.paste(subject.getchannel("A"), (mx, my))
         # Sized to the sticker, so they look the same at any size on the board.
-        ring = max(2, round(side * 0.012)) * 2 + 1
-        outline = alpha.filter(ImageFilter.MaxFilter(ring)).filter(ImageFilter.GaussianBlur(0.8))
+        radius = max(2, round(side * 0.012))
+        outline = _sticker_outline(alpha, radius).filter(ImageFilter.GaussianBlur(0.8))
         shadow = Image.new("L", size, 0)
         shadow.paste(outline, (0, round(side * 0.03)))
         shadow = shadow.filter(ImageFilter.GaussianBlur(side * 0.02)).point(lambda v: v * 35 // 100)

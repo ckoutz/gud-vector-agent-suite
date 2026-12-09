@@ -4,11 +4,11 @@ from typing import cast
 from zoneinfo import ZoneInfo
 
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.application.owner_assistant import NOTHING_CHANGED_REPLY, _unconfirmed
-from gvas.infrastructure.household_pictures import PillowPictureCleaner
+from gvas.infrastructure.household_pictures import PillowPictureCleaner, _sticker_outline
 from gvas.scheduling.household.pictures import MINE_MAX, NO_LIFT, PictureError, PictureReading
 from gvas.scheduling.household.records import HouseholdStickerRecord
 from gvas.scheduling.household.screen import HouseholdScreen
@@ -18,6 +18,17 @@ from test_household_reminders import _household
 
 LA = ZoneInfo("America/Los_Angeles")
 KEPT = "Saved it in Ours, kept in {}; text me to change it."
+
+
+@pytest.mark.parametrize("size", [(33, 47), (3, 17), (11, 2)])
+@pytest.mark.parametrize("radius", range(2, 7))
+def test_sticker_outline_matches_square_max_filter(size: tuple[int, int], radius: int) -> None:
+    w, h = size
+    mask = Image.frombytes(
+        "L", size, bytes((x * 111 + y * 43 + x * y * 9) % 256 for y in range(h) for x in range(w))
+    )
+    expected = mask.filter(ImageFilter.MaxFilter(2 * radius + 1))
+    assert _sticker_outline(mask, radius).tobytes() == expected.tobytes()
 
 
 def _alpha(picture: Image.Image, xy: tuple[int, int]) -> int:
