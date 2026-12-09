@@ -598,6 +598,18 @@ class MyStickerOut(BaseModel):
     title: str
     width: int
     height: int
+    #: Its Ours tab (one of ``sticker_categories``).
+    category: str = "Other"
+
+
+class StickerCategoryIn(BaseModel):
+    category: str = Field(min_length=1, max_length=40)
+
+
+class StickerCategoriesIn(BaseModel):
+    action: Literal["add", "rename", "drop"]
+    category: str = Field(min_length=1, max_length=40)
+    new_name: str = Field(default="", max_length=40)
 
 
 class YearlyOut(BaseModel):
@@ -694,6 +706,8 @@ class DisplayOut(BaseModel):
     day_stickers: list[DayStickerOut] = []
     #: Stickers texted in, kept in the tray's Ours tab (newest first).
     my_stickers: list[MyStickerOut] = []
+    #: Ours' category tabs in order (Other always among them).
+    sticker_categories: list[str] = []
     time_zone: str
     members: list[MemberOut]
     events: list[EventOut]
@@ -897,11 +911,14 @@ def create_household_display_router(
             if pictures
             else [],
             my_stickers=[
-                MyStickerOut(id=s.id, title=s.title, width=s.width, height=s.height)
+                MyStickerOut(
+                    id=s.id, title=s.title, width=s.width, height=s.height, category=s.category
+                )
                 for s in await pictures.my_stickers(household)
             ]
             if pictures
             else [],
+            sticker_categories=await pictures.categories(household) if pictures else [],
             synced_at=view.synced_at,
             stale=view.stale,
             needs_reconnect=view.needs_reconnect,
@@ -1496,6 +1513,40 @@ def create_household_display_router(
         except PictureError as error:
             raise HTTPException(404, str(error), headers=_NO_STORE) from error
         return Response(status_code=204, headers=_NO_STORE)
+
+    @router.put(path + "/stickers/{sticker_id}/category", status_code=204)
+    async def my_sticker_category(
+        sticker_id: UUID, body: StickerCategoryIn, authorization: Annotated[str, Header()] = ""
+    ) -> Response:
+        """Moves an Ours sticker to another tab (a new name adds that tab)."""
+
+        household, _ = await opened(authorization)
+        try:
+            await _pictures().set_category(household, sticker_id, body.category)
+        except PictureError as error:
+            raise HTTPException(400, str(error), headers=_NO_STORE) from error
+        return Response(status_code=204, headers=_NO_STORE)
+
+    @router.put(path + "/sticker-categories", response_model=list[str])
+    async def sticker_categories(
+        body: StickerCategoriesIn, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> list[str]:
+        """Adds, renames or drops one of Ours' tabs (a dropped tab's stickers
+        go to Other); returns the tabs as they are now."""
+
+        response.headers.update(_NO_STORE)
+        household, _ = await opened(authorization)
+        pictures = _pictures()
+        try:
+            if body.action == "add":
+                await pictures.add_category(household, body.category)
+            elif body.action == "rename":
+                await pictures.rename_category(household, body.category, body.new_name)
+            else:
+                await pictures.drop_category(household, body.category)
+        except PictureError as error:
+            raise HTTPException(400, str(error), headers=_NO_STORE) from error
+        return await pictures.categories(household)
 
     @router.post(path + "/pictures/{picture_id}/{action}", response_model=CardOut)
     async def card_action(

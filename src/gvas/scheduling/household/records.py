@@ -270,6 +270,10 @@ class HouseholdSettingsRecord(Base):
     house_week: Mapped[dict[str, Any] | None] = mapped_column(
         JSON().with_variant(JSONB, "postgresql")
     )
+    #: Ours' category tabs in order; null for the starting ones.
+    sticker_categories: Mapped[list[str] | None] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql")
+    )
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -656,6 +660,12 @@ class HouseholdStickerRecord(Base):
     #: The cut-out's look, so the same picture texted twice is kept once.
     digest: Mapped[str] = mapped_column(String(64), nullable=False)
     title: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    #: Its Ours tab ("" until it has one: shown under Other).
+    category: Mapped[str] = mapped_column(String(40), nullable=False, default="", server_default="")
+    #: Who texted it in; kept, never shown.
+    added_by: Mapped[UUID | None] = mapped_column(
+        ForeignKey("scheduling_resources.id", ondelete="SET NULL")
+    )
     width: Mapped[int] = mapped_column(Integer, nullable=False)
     height: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

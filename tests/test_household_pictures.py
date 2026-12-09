@@ -51,11 +51,20 @@ class Reader:
     def __init__(self) -> None:
         self.next: list[PictureReading] = []
         self.captions: list[str] = []
+        self.categories: list[str] = []
 
     async def read(
-        self, image: bytes, media_type: str, *, caption: str, people: Sequence[str], today: date
+        self,
+        image: bytes,
+        media_type: str,
+        *,
+        caption: str,
+        people: Sequence[str],
+        today: date,
+        categories: Sequence[str] = (),
     ) -> PictureReading:
         self.captions.append(caption)
+        self.categories = list(categories)
         return self.next.pop(0) if self.next else PictureReading("photo", "Murphy at the park")
 
 
