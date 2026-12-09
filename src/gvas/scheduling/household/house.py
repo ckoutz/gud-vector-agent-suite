@@ -320,6 +320,9 @@ class HouseholdHouse:
         if self._working is not None:
             working, _ = await self._working(business_id, start, today + timedelta(days=1))
         away = {day for day, people in working.items() if cam in people}
+        # Or by the two days after a text a trip pushed late, so two never come back to back.
+        if settings.sent is not None:
+            away |= {settings.sent + timedelta(days=n) for n in range(3)}
         if today in away or any(
             start + timedelta(days=n) not in away for n in range((today - start).days)
         ):

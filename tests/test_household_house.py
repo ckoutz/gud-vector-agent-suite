@@ -118,6 +118,36 @@ async def test_a_work_trip_moves_the_house_text_to_the_first_day_home(
     [(_, _, _, key)] = [t for t in texter.sent if "house" in t[3]]
     assert key.startswith("household.house:2026-12-12")
     assert (await HouseholdHouse(factory).settings(business_id)).sent == date(2026, 12, 14)
+    # The next one waits for the following Saturday, a week on.
+    for day in (16, 17, 18):
+        morning, cam = _morning(factory, _at(day))
+        cam.append(ids["Cam"])
+        await morning.send_due(texter)
+    assert len([t for t in texter.sent if "house" in t[3]]) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_text_pushed_to_friday_skips_to_monday_not_saturday(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    business_id, ids = await _ready(factory, 12)
+    texter = Texter()
+    away = frozenset(date(2026, 12, d) for d in range(12, 18))
+    for day in range(12, 19):
+        morning, cam = _morning(factory, _at(day), away)
+        cam.append(ids["Cam"])
+        await morning.send_due(texter)
+    assert (await HouseholdHouse(factory).settings(business_id)).sent == date(2026, 12, 18)
+    for day in (19, 20):
+        morning, cam = _morning(factory, _at(day))
+        cam.append(ids["Cam"])
+        await morning.send_due(texter)
+    assert len([t for t in texter.sent if "house" in t[3]]) == 1
+    morning, cam = _morning(factory, _at(21))
+    cam.append(ids["Cam"])
+    await morning.send_due(texter)
+    assert len([t for t in texter.sent if "house" in t[3]]) == 2
 
 
 @pytest.mark.asyncio
