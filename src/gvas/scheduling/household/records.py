@@ -354,6 +354,8 @@ class HouseholdPictureRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     shelved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Put back on the board from the shelf by hand: it counts as new there.
+    boarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_by: Mapped[str | None] = mapped_column(String(80))
     purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

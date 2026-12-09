@@ -161,6 +161,12 @@ async def test_board_cap_pins_shelf_and_delete_undo(
     cards = await pictures.cards(business_id)
     assert [c.id for c in cards if c.on_shelf] == [made[0]]
 
+    # Put on board counts as the newest, so the oldest other unpinned card makes room.
+    await pictures.to_board(business_id, made[0])
+    assert [c.id for c in await pictures.cards(business_id) if c.on_shelf] == [made[5]]
+    await pictures.shelve(business_id, made[0])
+    assert {c.id for c in await pictures.cards(business_id) if c.on_shelf} == {made[0], made[5]}
+
     deleted = await pictures.delete(business_id, made[1], by="Kitchen")
     assert deleted.id not in [c.id for c in await pictures.cards(business_id)]
     clock.advance(timedelta(days=29))
@@ -201,6 +207,14 @@ async def test_invites_go_to_the_shelf_the_day_after_unless_pinned(
     await pictures.sweep()
     shelf = {c.title: c.on_shelf for c in await pictures.cards(business_id)}
     assert shelf == {"Party": True, "Recital": False}
+
+    # Put on board by hand: it stays up after its event; Move to shelf takes the pin off.
+    await pictures.to_board(business_id, invites[0])
+    await pictures.shelve(business_id, invites[1])
+    clock.advance(timedelta(days=1))
+    await pictures.sweep()
+    cards = {c.title: (c.on_shelf, c.pinned) for c in await pictures.cards(business_id)}
+    assert cards == {"Party": (False, False), "Recital": (True, False)}
 
 
 def test_cleaner_covers_boxes_and_reader_parses_strictly() -> None:

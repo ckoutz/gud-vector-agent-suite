@@ -1563,6 +1563,10 @@ def create_household_display_router(
                 card = await service.pin(household, picture_id)
             elif action == "unpin":
                 card = await service.unpin(household, picture_id)
+            elif action == "shelve":
+                card = await service.shelve(household, picture_id)
+            elif action == "board":
+                card = await service.to_board(household, picture_id)
             elif action == "delete":
                 card = await service.delete(household, picture_id, by=label)
             elif action == "undelete":

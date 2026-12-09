@@ -4,9 +4,11 @@ Only the household's authorized phone can send them. The board shows at most
 BOARD_CARDS; when one more arrives the oldest unpinned card slides to the
 shelf (nothing is deleted). At most MAX_PINS cards are pinned; a pinned card
 never goes to the shelf. An invitation moves to the shelf the day after its
-event. A card is deleted only by text or a tap on the screen, and can be
-brought back for UNDO_FOR (the screen's Recently removed); after that the
-original and the cleaned copies are deleted from storage.
+event. Move to shelf and Put on board move a card by hand; one put on board
+counts as the newest, and stays even after its event. A card is deleted only
+by text or a tap on the screen, and can be brought back for UNDO_FOR (the
+screen's Recently removed); after that the original and the cleaned copies
+are deleted from storage.
 """
 
 import hashlib
@@ -632,7 +634,7 @@ class HouseholdPictures:
         async with self._sessions() as session, session.begin():
             rows = await self._live(session, business_id, "board")
             over = len(rows) - BOARD_CARDS
-            for row in sorted(rows, key=lambda r: r.created_at):
+            for row in sorted(rows, key=lambda r: r.boarded_at or r.created_at):
                 if over <= 0:
                     break
                 if row.pinned_at is None:
@@ -750,6 +752,35 @@ class HouseholdPictures:
             row.paper = cleaned.paper
             row.note = ""
             return _card(row)
+
+    async def shelve(self, business_id: UUID, picture_id: UUID) -> Card:
+        """Move to shelf: off the board into storage (a pin comes off with it)."""
+
+        async with self._sessions() as session, session.begin():
+            row = await self._row(session, business_id, picture_id, lock=True)
+            if row.deleted_at is not None:
+                raise PictureError("That card isn't on the board.")
+            if row.state != "shelf":
+                row.state = "shelf"
+                row.shelved_at = self._clock()
+            row.pinned_at = None
+            return _card(row)
+
+    async def to_board(self, business_id: UUID, picture_id: UUID) -> Card:
+        """Put on board: back from the shelf as the newest card (the oldest
+        unpinned one makes room), and kept there even after its event."""
+
+        async with self._sessions() as session, session.begin():
+            row = await self._row(session, business_id, picture_id, lock=True)
+            if row.deleted_at is not None:
+                raise PictureError("That card isn't on the shelf.")
+            if row.state == "shelf":
+                row.state = "board"
+                row.shelved_at = None
+                row.boarded_at = self._clock()
+            card = _card(row)
+        await self._make_room(business_id)
+        return card
 
     async def unpin(self, business_id: UUID, picture_id: UUID) -> Card:
         async with self._sessions() as session, session.begin():
@@ -1358,7 +1389,8 @@ class HouseholdPictures:
                 if business_id not in zones:
                     zone = await self._reminders.zone(business_id)
                     zones[business_id] = now.astimezone(zone).date()
-                if row.event_day < zones[business_id]:
+                put_back = row.boarded_at and row.boarded_at.date() >= row.event_day
+                if row.event_day < zones[business_id] and not put_back:
                     async with self._sessions() as session, session.begin():
                         fresh = await session.get(HouseholdPictureRecord, row.id)
                         if fresh is not None and fresh.pinned_at is None:
