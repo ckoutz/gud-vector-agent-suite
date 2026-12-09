@@ -291,6 +291,36 @@ class ObjectStorageSettings(BaseSettings):
         )
 
 
+class BackupSettings(BaseSettings):
+    """The daily copy of the database and pictures. By default it goes in the
+    pictures' own bucket under ``backups/``; a bucket set here keeps it apart."""
+
+    model_config = SettingsConfigDict(env_prefix="GVAS_BACKUP_", env_file=".env", extra="ignore")
+
+    enabled: bool = True
+    #: Local hour (in ``time_zone``) from which the day's copy is made.
+    hour: int = Field(default=3, ge=0, le=23)
+    keep_days: int = Field(default=30, ge=1)
+    time_zone: str = "America/Los_Angeles"
+    account_id: str = ""
+    bucket: str = ""
+    access_key_id: str = ""
+    secret_access_key: str = ""
+
+    def into(self, storage: ObjectStorageSettings) -> ObjectStorageSettings:
+        """Where copies go: this bucket when one is set, else the pictures' bucket."""
+
+        if not self.bucket:
+            return storage
+        return ObjectStorageSettings(
+            account_id=self.account_id or storage.account_id,
+            bucket=self.bucket,
+            access_key_id=self.access_key_id or storage.access_key_id,
+            secret_access_key=self.secret_access_key or storage.secret_access_key,
+            region=storage.region,
+        )
+
+
 class DemoSettings(BaseSettings):
     """A demo deployment: a fictional business, and nothing leaves the process.
 

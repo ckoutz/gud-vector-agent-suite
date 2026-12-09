@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import FastAPI
@@ -38,6 +39,7 @@ from gvas.composition import Application, ApplicationPorts, build_application
 from gvas.composition.household_tools import plain_text, without_name
 from gvas.composition.report_publication import ReportArtifactAccess
 from gvas.config import (
+    BackupSettings,
     CostCeilingSettings,
     DatabaseUrlError,
     DemoSettings,
@@ -64,6 +66,7 @@ from gvas.domain.ports import (
 from gvas.domain.usage import UsageCeilingGuard, UsageCeilings
 from gvas.infrastructure.adsb import first_answer, readsb
 from gvas.infrastructure.aeroapi import AeroApi
+from gvas.infrastructure.backups import Backups, R2BackupStore
 from gvas.infrastructure.calendar import IcsCalendarFeed
 from gvas.infrastructure.calendar_credentials import CalendarTokenCipher, StoredRefreshTokens
 from gvas.infrastructure.calendly.api import CalendlyAppointmentLookup
@@ -228,6 +231,7 @@ class ProductionSettings:
     resend: ResendSettings
     worker: WorkerSettings
     storage: ObjectStorageSettings = field(default_factory=ObjectStorageSettings)
+    backup: BackupSettings = field(default_factory=BackupSettings)
     telnyx: TelnyxSettings = field(default_factory=TelnyxSettings)
     calendly: CalendlySettings = field(default_factory=CalendlySettings)
     portal: PortalSettings = field(default_factory=PortalSettings)
@@ -254,6 +258,7 @@ def load_production_settings() -> ProductionSettings:
         resend=ResendSettings(),
         worker=WorkerSettings(),
         storage=ObjectStorageSettings(),
+        backup=BackupSettings(),
         telnyx=TelnyxSettings(),
         calendly=CalendlySettings(),
         portal=PortalSettings(),
@@ -707,6 +712,21 @@ def household_pictures(
         R2PictureStore(settings.storage),
         OpenAIPictureReader(settings.openai, client),
         PillowPictureCleaner(),
+    )
+
+
+def household_backups(runtime: "ProductionRuntime") -> Backups | None:
+    """The daily copy needs the private picture storage it reads and writes to."""
+
+    settings = runtime.settings
+    if not (settings.storage.is_configured and settings.backup.enabled):
+        return None
+    return Backups(
+        runtime.engine,
+        R2BackupStore(settings.storage, settings.backup.into(settings.storage)),
+        zone=ZoneInfo(settings.backup.time_zone),
+        hour=settings.backup.hour,
+        keep_days=settings.backup.keep_days,
     )
 
 

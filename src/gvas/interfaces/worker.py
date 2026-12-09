@@ -22,9 +22,11 @@ from gvas.composition.dispatcher import OutboxWorker, WorkerBatchReport
 from gvas.composition.production import (
     ProductionRuntime,
     build_production_runtime,
+    household_backups,
     household_pictures,
     worker_identity,
 )
+from gvas.infrastructure.backups import Backups
 from gvas.infrastructure.calendar_credentials import CalendarTokenCipher, StoredRefreshTokens
 from gvas.infrastructure.db import create_session_factory
 from gvas.infrastructure.delivery_ledger import SqlChannelDeliveryLedger
@@ -224,6 +226,13 @@ async def _sweep_pictures(pictures: HouseholdPictures) -> None:
         logger.info("household pictures: %d deleted for good", purged)
 
 
+async def _back_up(backups: Backups) -> None:
+    try:
+        await backups.run_due()
+    except Exception:
+        logger.exception("daily backup failed; retrying next round")
+
+
 async def run_worker(runtime: ProductionRuntime, stopping: asyncio.Event) -> int:
     worker = build_worker(runtime)
     schedule_sessions = create_session_factory(runtime.engine)
@@ -248,6 +257,7 @@ async def run_worker(runtime: ProductionRuntime, stopping: asyncio.Event) -> int
     morning = HouseholdMorning(
         schedule_sessions, HouseholdWeather(schedule_sessions, open_meteo(runtime.http_client))
     )
+    backups = household_backups(runtime)
     poll_seconds = runtime.settings.worker.poll_seconds
     sweep_every = runtime.settings.demo.sandbox_sweep_minutes * 60
     next_sweep = time.monotonic()
@@ -269,6 +279,8 @@ async def run_worker(runtime: ProductionRuntime, stopping: asyncio.Event) -> int
             await _decide_chores(chore_rules)
             if pictures is not None:
                 await _sweep_pictures(pictures)
+            if backups is not None:
+                await _back_up(backups)
             next_schedule_sweep = time.monotonic() + SCHEDULE_SWEEP_SECONDS
         report: WorkerBatchReport = await worker.run_once()
         batches += 1
