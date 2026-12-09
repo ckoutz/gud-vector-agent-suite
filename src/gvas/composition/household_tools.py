@@ -1065,7 +1065,7 @@ class MakeSticker(_Small, _Change):
         "change_make_sticker",
         "Turn a picture texted in into a free-standing sticker (\"that's a sticker\", "
         "\"make that a sticker\", \"add it as a sticker\"): the framed photo comes down, "
-        "the cut-out goes up on the Pinboard and is kept in Mine.",
+        "the cut-out goes up on the Pinboard and is kept in Ours.",
         {"which": {"type": ["string", "null"],
                    "description": "Words naming the picture card, only if they named one; "
                                   "empty means the picture just texted in."}},

@@ -685,7 +685,7 @@ class DisplayOut(BaseModel):
     yearly: list[YearlyOut] = []
     #: Stickers on calendar days, at most two a day.
     day_stickers: list[DayStickerOut] = []
-    #: Stickers texted in, kept in the tray's Mine tab (newest first).
+    #: Stickers texted in, kept in the tray's Ours tab (newest first).
     my_stickers: list[MyStickerOut] = []
     time_zone: str
     members: list[MemberOut]

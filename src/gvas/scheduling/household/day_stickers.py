@@ -37,7 +37,7 @@ BUILT_IN: dict[str, str] = {
 DAY_MAX = 1
 MINE = "mine:"
 _MINE_KIND = re.compile(r"mine:[0-9a-f]{32}")
-_FILLER = {"the", "a", "an", "my", "our", "mine", "sticker", "stickers", "one", "of"}
+_FILLER = {"the", "a", "an", "my", "our", "ours", "mine", "sticker", "stickers", "one", "of"}
 
 
 class DayStickerError(ValueError):
@@ -208,10 +208,10 @@ class HouseholdDayStickers:
             row = await session.get(HouseholdStickerRecord, UUID(kind[len(MINE) :]))
             if row is not None and row.business_id == business_id:
                 return kind
-            raise DayStickerError("That sticker isn't in Mine.")
+            raise DayStickerError("That sticker isn't in Ours.")
         if emoji := emoji_of(kind):
             return emoji
-        raise DayStickerError("Pick a sticker from Stickers or Mine.")
+        raise DayStickerError("Pick a sticker from Stickers or Ours.")
 
     async def add(
         self,
@@ -490,7 +490,7 @@ class HouseholdDayStickers:
         wanted = words_of(name)
         if not wanted:
             raise DayStickerError("Say which sticker, like: put the tree sticker on Dec 24.")
-        mine_first = bool(re.search(r"\b(my|mine|our)\b", name, re.IGNORECASE))
+        mine_first = bool(re.search(r"\b(my|mine|our|ours)\b", name, re.IGNORECASE))
         built = [
             (key, title.lower())
             for key, title in BUILT_IN.items()
@@ -517,6 +517,6 @@ class HouseholdDayStickers:
                 names = " or ".join(f'"{n}"' for _, n in found[:3])
                 raise DayStickerError(f"Which sticker: {names}?")
         raise DayStickerError(
-            f'I don\'t see a "{name.strip()}" sticker. Pick one from Stickers or Mine on '
+            f'I don\'t see a "{name.strip()}" sticker. Pick one from Stickers or Ours on '
             "the screen, or text it as an emoji."
         )

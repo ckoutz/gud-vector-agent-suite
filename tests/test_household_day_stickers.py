@@ -80,7 +80,7 @@ async def test_a_day_holds_one_sticker_and_every_year_counts_on_each_year(
     with pytest.raises(DayStickerError, match="Pick a sticker"):
         await days.add(business_id, eve, "hello", every_year=False)
     theirs = await _mine(factory, other_id, "Paper rose sticker")
-    with pytest.raises(DayStickerError, match="isn't in Mine"):
+    with pytest.raises(DayStickerError, match="isn't in Ours"):
         await days.add(business_id, date(2027, 8, 17), "mine:" + theirs.hex, every_year=False)
 
 

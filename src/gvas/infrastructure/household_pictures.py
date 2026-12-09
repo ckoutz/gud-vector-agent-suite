@@ -602,7 +602,7 @@ def _plain_background(picture: Image.Image) -> Image.Image | None:
         return None
     if not wide:
         return outside
-    # Only on the wider lift, so stickers already in Mine still match exactly.
+    # Only on the wider lift, so stickers already in Ours still match exactly.
     return ImageOps.invert(_without_specks(ImageOps.invert(outside)))
 
 
