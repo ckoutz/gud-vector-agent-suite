@@ -44,6 +44,8 @@ from gvas.scheduling.household.display_events import (
 from gvas.scheduling.household.flight_route import HouseholdFlightRoutes
 from gvas.scheduling.household.flights import FlightError, HouseholdFlights, searched_for
 from gvas.scheduling.household.groceries import Grocery, GroceryError, HouseholdGroceries
+from gvas.scheduling.household.house import DAYS, HouseError, HouseholdHouse, HouseJob
+from gvas.scheduling.household.house_jobs import CAVEAT, FIX, GROUP_NAMES, OLD_HOUSE_NOTE
 from gvas.scheduling.household.morning import HouseholdMorning
 from gvas.scheduling.household.pictures import Card, HouseholdPictures, PictureError
 from gvas.scheduling.household.reminders import HouseholdReminders, may_write_calendar
@@ -513,6 +515,72 @@ class DinnerPersonIn(BaseModel):
     minutes: int = Field(default=45, ge=10, le=240)
 
 
+class HouseRowOut(BaseModel):
+    key: str
+    name: str
+    due_on: date
+    done: bool
+
+
+class HouseJobOut(BaseModel):
+    key: str
+    name: str
+    group: str
+    on: bool
+    every_months: int
+    usual_months: int
+    typical: str
+    reason: str
+    source: str
+    one_time_fix: bool
+    hint: str
+    last_done: date | None
+    done_by: str
+    fixed: bool | None
+    due_on: date | None
+    snoozed_until: date | None
+    state: str
+
+    @classmethod
+    def of(cls, job: HouseJob) -> "HouseJobOut":
+        item = job.item
+        return cls(
+            key=item.key, name=item.name, group=item.group, on=job.on, every_months=job.every,
+            usual_months=item.every, typical=item.typical, reason=item.reason,
+            source=item.source, one_time_fix=item.kind == FIX, hint=item.hint,
+            last_done=job.last_done, done_by=job.done_by, fixed=job.fixed, due_on=job.due_on,
+            snoozed_until=job.snoozed_until, state=job.state,
+        )  # fmt: skip
+
+
+class HouseOut(BaseModel):
+    on: bool
+    #: Monday 0 ... Sunday 6.
+    day: int
+    days: list[str]
+    caveat: str
+    old_house: str
+    groups: dict[str, str]
+    jobs: list[HouseJobOut]
+
+
+class HouseSettingsIn(BaseModel):
+    on: bool | None = None
+    day: int | None = Field(default=None, ge=0, le=6)
+
+
+class HouseJobIn(BaseModel):
+    on: bool | None = None
+    every_months: int | None = Field(default=None, ge=1, le=240)
+    last_done: date | None = None
+    #: True clears when it was last done.
+    clear_done: bool = False
+
+
+class HouseTickIn(BaseModel):
+    done: bool
+
+
 class DinnerSetupIO(BaseModel):
     people: list[DinnerPersonIn]
     #: Weekday "0" (Monday) to "6" -> member id of who cooks.
@@ -644,6 +712,8 @@ class DisplayOut(BaseModel):
     morning: str | None = None
     #: Today's dinner vote, or what's for dinner once decided.
     dinner: DinnerOut | None = None
+    #: House jobs for Due soon: this week's, then safety and watch-list ones due.
+    house: list[HouseRowOut] = []
 
 
 def create_household_display_router(
@@ -669,6 +739,7 @@ def create_household_display_router(
     voice: HouseholdVoice | None = None,
     reminders: HouseholdReminders | None = None,
     day_stickers: HouseholdDayStickers | None = None,
+    house: HouseholdHouse | None = None,
     changes_per_hour: int = 120,
     layout_saves_per_hour: int = 1200,
     editable_members: frozenset[str] = frozenset(),
@@ -834,6 +905,14 @@ def create_household_display_router(
             timers=[TimerOut.of(t) for t in await timers.running(household)] if timers else [],
             groceries=[GroceryOut.of(g) for g in await groceries.items(household)]
             if groceries
+            else [],
+            house=[
+                HouseRowOut(key=r.key, name=r.name, due_on=r.due_on, done=r.done)
+                for r in await house.screen_rows(
+                    household, clock().astimezone(ZoneInfo(view.time_zone)).date()
+                )
+            ]
+            if house
             else [],
             flight=FlightOut(callsign=f.callsign, day=f.day)
             if flights
@@ -1598,6 +1677,79 @@ def create_household_display_router(
             raise HTTPException(404, "Settings aren't on yet.", headers=_NO_STORE)
         await reminders.set_morning_texts(household, on=body.on)
         return await settings_out(household, link_id)
+
+    async def house_out(household: UUID) -> HouseOut:
+        if house is None:
+            raise HTTPException(404, "House jobs aren't on yet.", headers=_NO_STORE)
+        zone = await reminders.zone(household) if reminders else ZoneInfo("America/Los_Angeles")
+        settings = await house.settings(household)
+        return HouseOut(
+            on=settings.on, day=settings.day, days=list(DAYS), caveat=CAVEAT,
+            old_house=OLD_HOUSE_NOTE, groups=GROUP_NAMES,
+            jobs=[HouseJobOut.of(j)
+                  for j in await house.jobs(household, clock().astimezone(zone).date())],
+        )  # fmt: skip
+
+    @router.get(path + "/house", response_model=HouseOut)
+    async def house_jobs(
+        response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> HouseOut:
+        response.headers.update(_NO_STORE)
+        household, _, _ = await opened_screen(authorization)
+        return await house_out(household)
+
+    @router.put(path + "/house", response_model=HouseOut)
+    async def save_house(
+        body: HouseSettingsIn, response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> HouseOut:
+        response.headers.update(_NO_STORE)
+        household, _, _ = await opened_screen(authorization)
+        settings_allowed(household)
+        if house is None:
+            raise HTTPException(404, "House jobs aren't on yet.", headers=_NO_STORE)
+        await house.set_settings(household, on=body.on, day=body.day)
+        return await house_out(household)
+
+    @router.put(path + "/house/{key}", response_model=HouseOut)
+    async def save_house_job(
+        key: str,
+        body: HouseJobIn,
+        response: Response,
+        authorization: Annotated[str, Header()] = "",
+    ) -> HouseOut:
+        response.headers.update(_NO_STORE)
+        household, _, _ = await opened_screen(authorization)
+        settings_allowed(household)
+        if house is None:
+            raise HTTPException(404, "House jobs aren't on yet.", headers=_NO_STORE)
+        try:
+            await house.edit(
+                household, key, on=body.on, every=body.every_months,
+                last_done=body.last_done, clear_done=body.clear_done,
+            )  # fmt: skip
+        except HouseError as error:
+            raise HTTPException(422, str(error), headers=_NO_STORE) from error
+        return await house_out(household)
+
+    @router.post(path + "/house/{key}/done", response_model=HouseRowOut)
+    async def tick_house_job(
+        key: str,
+        body: HouseTickIn,
+        response: Response,
+        authorization: Annotated[str, Header()] = "",
+    ) -> HouseRowOut:
+        response.headers.update(_NO_STORE)
+        household, _, _ = await opened_screen(authorization)
+        if house is None:
+            raise HTTPException(404, "House jobs aren't on yet.", headers=_NO_STORE)
+        try:
+            job = await house.tick(household, key, done=body.done)
+        except HouseError as error:
+            raise HTTPException(404, str(error), headers=_NO_STORE) from error
+        today = await house.today(household)
+        return HouseRowOut(
+            key=job.key, name=job.name, due_on=job.due_on or today, done=job.last_done == today
+        )
 
     @router.put(path + "/board/layout", response_model=BoardLayout)
     async def save_layout(
