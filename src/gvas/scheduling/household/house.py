@@ -143,7 +143,8 @@ def _job(item: HouseItem, row: HouseholdHouseItemRecord | None, today: date) -> 
     elif last is None:
         due = None
     elif item.season:
-        due = in_season(add_months(last, max(every - 4, 1)), item.season)
+        # Its next season, at most a third of the interval early.
+        due = in_season(add_months(last, max(every - min(4, every // 3), 1)), item.season)
     else:
         due = add_months(last, every)
     if not on:
