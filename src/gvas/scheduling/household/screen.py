@@ -10,7 +10,7 @@ import random
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -124,6 +124,9 @@ BOARD_ITEMS = 60
 #: Stickers on the Pinboard at once.
 STICKERS_MAX = 30
 STICKER_KEY = re.compile(r"k-[A-Za-z0-9-]{1,40}")
+#: A sticker taken down stays in Recently removed this long, to put back.
+REMOVED_FOR = timedelta(days=30)
+REMOVED_MAX = 60
 
 
 class Sticker(BaseModel):
@@ -134,6 +137,23 @@ class Sticker(BaseModel):
     #: A drawing's name, an emoji, or "mine:<id>" for one texted in.
     kind: str = Field(min_length=1, max_length=40)
     turn: float = 0.0
+
+
+class RemovedSticker(BaseModel):
+    """A sticker taken off the Pinboard, kept to put back where it was."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: str = Field(min_length=1, max_length=40)
+    turn: float = 0.0
+    box: tuple[float, float, float, float]
+    at: datetime
+
+
+def _still_kept(
+    removed: dict[str, RemovedSticker] | None, now: datetime
+) -> dict[str, RemovedSticker]:
+    kept = {k: v for k, v in (removed or {}).items() if now - v.at < REMOVED_FOR}
+    return dict(sorted(kept.items(), key=lambda kv: kv[1].at)[-REMOVED_MAX:])
 
 
 class BoardLayout(BaseModel):
@@ -150,6 +170,9 @@ class BoardLayout(BaseModel):
     #: Stickers this screen took down. Any other saved sticker it didn't send
     #: (one texted in since it last loaded) stays. Not stored.
     gone: list[str] | None = Field(default=None, exclude=True)
+    #: Recently removed: stickers taken down here in the last REMOVED_FOR, to put
+    #: back. Kept by the server only; a screen's own copy is ignored.
+    removed: dict[str, RemovedSticker] = Field(default_factory=dict)
 
     def checked(self) -> "BoardLayout":
         decorations = sum(1 for key in self.boxes if key.startswith("k-"))
@@ -391,7 +414,11 @@ class HouseholdScreen:
         except (ValueError, ValidationError):
             return BoardLayout(order=[], stickers={})
         return layout.model_copy(
-            update={"order": layout.order or [], "stickers": layout.stickers or {}}
+            update={
+                "order": layout.order or [],
+                "stickers": layout.stickers or {},
+                "removed": _still_kept(layout.removed, self._clock()),
+            }
         )
 
     async def save_layout(self, business_id: UUID, layout: BoardLayout) -> BoardLayout:
@@ -411,8 +438,16 @@ class HouseholdScreen:
                 stored = BoardLayout()
             if layout.order is None:
                 layout = layout.model_copy(update={"order": stored.order or []})
+            removed = _still_kept(stored.removed, self._clock())
             if layout.stickers is not None:
                 gone = set(layout.gone or [])
+                for k in gone:
+                    st = (stored.stickers or {}).get(k)
+                    if st is not None and k not in layout.stickers and k in stored.boxes:
+                        removed[k] = RemovedSticker(
+                            kind=st.kind, turn=st.turn, box=stored.boxes[k], at=self._clock()
+                        )
+                removed = _still_kept(removed, self._clock())
                 newer = {
                     k: v
                     for k, v in (stored.stickers or {}).items()
@@ -438,7 +473,7 @@ class HouseholdScreen:
                         },
                     }
                 )
-            layout = layout.model_copy(update={"gone": None})
+            layout = layout.model_copy(update={"gone": None, "removed": removed})
             row.boxes = layout.model_dump_json()
             row.updated_at = self._clock()
         return layout
@@ -481,8 +516,10 @@ class HouseholdScreen:
             row.updated_at = self._clock()
         return key
 
-    async def remove_sticker(self, business_id: UUID, key: str) -> bool:
-        """Takes one sticker off the Pinboard (an undo); False if it's gone already."""
+    async def remove_sticker(self, business_id: UUID, key: str, *, keep: bool = False) -> bool:
+        """Takes one sticker off the Pinboard; False if it's gone already. With
+        ``keep`` (a take-down on the screen) it goes to Recently removed; without
+        (an undo of putting it up) it's just gone."""
 
         async with self._sessions() as session, session.begin():
             row = await session.get(HouseholdBoardLayoutRecord, business_id, with_for_update=True)
@@ -493,14 +530,72 @@ class HouseholdScreen:
             except (ValueError, ValidationError):
                 return False
             stickers = dict(layout.stickers or {})
-            if stickers.pop(key, None) is None:
+            st = stickers.pop(key, None)
+            if st is None:
                 return False
+            removed = _still_kept(layout.removed, self._clock())
+            if keep and key in layout.boxes:
+                removed[key] = RemovedSticker(
+                    kind=st.kind, turn=st.turn, box=layout.boxes[key], at=self._clock()
+                )
             boxes = {k: v for k, v in layout.boxes.items() if k != key}
             row.boxes = layout.model_copy(
-                update={"boxes": boxes, "stickers": stickers}
+                update={
+                    "boxes": boxes,
+                    "stickers": stickers,
+                    "removed": _still_kept(removed, self._clock()),
+                }
             ).model_dump_json()
             row.updated_at = self._clock()
         return True
+
+    async def put_back_sticker(self, business_id: UUID, key: str) -> bool:
+        """A sticker from Recently removed goes back where it was; False if it
+        isn't there (put back already, or emptied)."""
+
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdBoardLayoutRecord, business_id, with_for_update=True)
+            if row is None:
+                return False
+            try:
+                layout = BoardLayout.model_validate(json.loads(row.boxes))
+            except (ValueError, ValidationError):
+                return False
+            removed = _still_kept(layout.removed, self._clock())
+            back = removed.pop(key, None)
+            if back is None:
+                return False
+            stickers = dict(layout.stickers or {})
+            if len(stickers) >= STICKERS_MAX:
+                raise ScreenError(
+                    f"The Pinboard has {STICKERS_MAX} stickers already; take one down first."
+                )
+            stickers[key] = Sticker(kind=back.kind, turn=back.turn)
+            row.boxes = layout.model_copy(
+                update={
+                    "boxes": {**layout.boxes, key: back.box},
+                    "stickers": stickers,
+                    "removed": removed,
+                }
+            ).model_dump_json()
+            row.updated_at = self._clock()
+        return True
+
+    async def empty_removed(self, business_id: UUID) -> int:
+        """Empties the stickers out of Recently removed for good; how many."""
+
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdBoardLayoutRecord, business_id, with_for_update=True)
+            if row is None:
+                return 0
+            try:
+                layout = BoardLayout.model_validate(json.loads(row.boxes))
+            except (ValueError, ValidationError):
+                return 0
+            count = len(_still_kept(layout.removed, self._clock()))
+            row.boxes = layout.model_copy(update={"removed": {}}).model_dump_json()
+            row.updated_at = self._clock()
+        return count
 
     async def changes(self, business_id: UUID, limit: int = 50) -> list[tuple[datetime, str, str]]:
         async with self._sessions() as session:

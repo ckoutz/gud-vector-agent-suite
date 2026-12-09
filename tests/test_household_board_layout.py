@@ -42,7 +42,7 @@ async def test_moved_cards_keep_their_spot_on_every_screen_of_the_household(
     ) as api:
         assert (await api.put(PATH, json={"boxes": {}})).status_code == 401
         first = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
-        assert first.json()["layout"] == {"boxes": {}, "order": [], "stickers": {}}
+        assert first.json()["layout"] == {"boxes": {}, "order": [], "stickers": {}, "removed": {}}
 
         boxes = {"s-abc-0": [0.1, 0.2, 0.3, 0.3], "c-1f2e": [0.95, -0.2, 0.2, 0.4]}
         saved = await api.put(PATH, json={"boxes": boxes}, headers=key(kitchen))
@@ -56,7 +56,12 @@ async def test_moved_cards_keep_their_spot_on_every_screen_of_the_household(
         hall_view = await api.get("/v1/household/display", params=WEEK, headers=key(hall))
         assert hall_view.json()["layout"] == saved.json()
         their_view = await api.get("/v1/household/display", params=WEEK, headers=key(theirs))
-        assert their_view.json()["layout"] == {"boxes": {}, "order": [], "stickers": {}}
+        assert their_view.json()["layout"] == {
+            "boxes": {},
+            "order": [],
+            "stickers": {},
+            "removed": {},
+        }
 
         for bad in (
             {"boxes": {"<script>": [0, 0, 0.1, 0.1]}},
@@ -77,6 +82,7 @@ async def test_moved_cards_keep_their_spot_on_every_screen_of_the_household(
             "boxes": {"s-abc-0": [0.0, 0.0, 0.5, 0.5]},
             "order": [],
             "stickers": {},
+            "removed": {},
         }
 
         # Tapped to the front: the stacking is kept for every screen, a repeat counting once.
@@ -87,6 +93,7 @@ async def test_moved_cards_keep_their_spot_on_every_screen_of_the_household(
             "boxes": {},
             "order": ["s-abc-0", "c-1f2e"],
             "stickers": {},
+            "removed": {},
         }
         # An older screen saves spots without a stacking: the stacking stays.
         await api.put(PATH, json={"boxes": {"s-abc-0": [0, 0, 0.5, 0.5]}}, headers=key(hall))
@@ -95,7 +102,7 @@ async def test_moved_cards_keep_their_spot_on_every_screen_of_the_household(
         # Put everything back sends an empty stacking.
         await api.put(PATH, json={"boxes": {}, "order": []}, headers=key(hall))
         back = await api.get("/v1/household/display", params=WEEK, headers=key(kitchen))
-        assert back.json()["layout"] == {"boxes": {}, "order": [], "stickers": {}}
+        assert back.json()["layout"] == {"boxes": {}, "order": [], "stickers": {}, "removed": {}}
 
 
 @pytest.mark.asyncio
@@ -258,3 +265,73 @@ async def test_a_take_down_sent_on_its_own_leaves_the_rest_of_the_board(
     kept = await screen.layout(business_id)
     assert set(kept.stickers or {}) == {owl}
     assert kept.boxes[owl] == moved and boat not in kept.boxes
+
+
+@pytest.mark.asyncio
+async def test_a_take_down_goes_to_recently_removed_for_30_days(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from datetime import timedelta
+
+    factory, clock = postgres_session_factory, Clock()
+    business_id, _ = await household(factory, clock)
+    links = HouseholdDisplayLinks(factory, clock=clock)
+    kitchen = await links.issue(business_id, "Kitchen")
+    screen = HouseholdScreen(factory, clock=clock)
+    app = FastAPI()
+    app.include_router(
+        create_household_display_router(
+            links, HouseholdCalendar(factory, clock=clock), HouseholdChores(factory, clock=clock),
+            screen=screen,
+        )
+    )  # fmt: skip
+    headers = {"Authorization": f"Bearer {kitchen.token}"}
+    owl = await screen.add_sticker(business_id, "owl")
+    boat = await screen.add_sticker(business_id, "boat")
+    spot = (await screen.layout(business_id)).boxes[boat]
+    owl_box = list((await screen.layout(business_id)).boxes[owl])
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as api:
+        down = await api.put(
+            PATH,
+            json={"boxes": {owl: owl_box}, "stickers": {owl: {"kind": "owl", "turn": 0}},
+                  "gone": [boat]},
+            headers=headers,
+        )  # fmt: skip
+        assert down.status_code == 200
+        view = await api.get("/v1/household/display", params=WEEK, headers=headers)
+        removed = view.json()["layout"]["removed"]
+        assert set(removed) == {boat} and removed[boat]["kind"] == "boat"
+        # A screen's own copy of Recently removed changes nothing.
+        await api.put(
+            PATH,
+            json={"boxes": {owl: owl_box}, "stickers": {owl: {"kind": "owl", "turn": 0}}},
+            headers=headers,
+        )
+        back = await api.post(f"/v1/household/display/board/stickers/{boat}/back",
+                              headers=headers)  # fmt: skip
+        assert back.status_code == 204
+        layout = await screen.layout(business_id)
+        assert set(layout.stickers or {}) == {owl, boat} and layout.boxes[boat] == spot
+        assert layout.removed == {}
+        again = await api.post(f"/v1/household/display/board/stickers/{boat}/back",
+                               headers=headers)  # fmt: skip
+        assert again.status_code == 404
+
+        # The take-down sent on its own keeps it too; emptying ends it.
+        await api.delete(f"/v1/household/display/board/stickers/{owl}", headers=headers)
+        assert set((await screen.layout(business_id)).removed or {}) == {owl}
+        emptied = await api.delete("/v1/household/display/board/removed", headers=headers)
+        assert emptied.status_code == 204
+        assert (await screen.layout(business_id)).removed == {}
+
+    # An undo of putting one up isn't kept; one removed 30 days ago is gone.
+    await screen.remove_sticker(business_id, boat)
+    assert (await screen.layout(business_id)).removed == {}
+    texted = await screen.add_sticker(business_id, "star")
+    await screen.remove_sticker(business_id, texted, keep=True)
+    clock.advance(timedelta(days=30))
+    assert (await screen.layout(business_id)).removed == {}
+    assert not await screen.put_back_sticker(business_id, texted)

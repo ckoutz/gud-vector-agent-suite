@@ -1963,7 +1963,7 @@ class _CardChange(_Change):
         try:
             if self.action == "down":
                 await self._pictures.delete(household, card, by="text")
-                return f'Took down {name}. Text "put it back" within a day to undo.'
+                return f'Took down {name}. Text "put it back" within 30 days to undo.'
             if self.action == "pin":
                 await self._pictures.pin(household, card)
                 return f"Pinned {name}."
