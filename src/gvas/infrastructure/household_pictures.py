@@ -22,6 +22,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 from gvas.config import OpenAISettings
 from gvas.infrastructure.object_storage import R2PictureStore, picture_key
 from gvas.scheduling.household.pictures import (
+    CATEGORIES,
     KINDS,
     Box,
     CleanedPicture,
@@ -761,13 +762,26 @@ Return JSON only.
 - cover: always empty. Nothing on any picture is ever covered.
 - unsure: always false.
 - summary: one short line for a text-only card, like "Dentist: cleaning
-  Tue Jan 6, 9 AM". No private details."""
+  Tue Jan 6, 9 AM". No private details.
+- category: the one of these sticker categories it fits best, exactly as
+  written: {categories}. The family's dog is Murphy. "Other" when none
+  fits."""
 
 _TEXT = {"type": "string"}
 SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["kind", "title", "about", "event", "card", "cover", "unsure", "summary"],
+    "required": [
+        "kind",
+        "title",
+        "about",
+        "event",
+        "card",
+        "cover",
+        "unsure",
+        "summary",
+        "category",
+    ],
     "properties": {
         "kind": {"type": "string", "enum": list(KINDS)},
         "title": _TEXT,
@@ -795,6 +809,7 @@ SCHEMA: dict[str, Any] = {
         },
         "unsure": {"type": "boolean"},
         "summary": _TEXT,
+        "category": _TEXT,
     },
 }
 
@@ -847,6 +862,7 @@ def reading_of(payload: dict[str, Any]) -> PictureReading:
         unsure=bool(payload.get("unsure")),
         summary=str(payload.get("summary") or ""),
         crop=_box(payload.get("card")),
+        category=" ".join(str(payload.get("category") or "").split())[:40],
     )
 
 
@@ -865,12 +881,21 @@ class OpenAIPictureReader:
         self._client = client
 
     async def read(
-        self, image: bytes, media_type: str, *, caption: str, people: Sequence[str], today: date
+        self,
+        image: bytes,
+        media_type: str,
+        *,
+        caption: str,
+        people: Sequence[str],
+        today: date,
+        categories: Sequence[str] = CATEGORIES,
     ) -> PictureReading:
         picture = await asyncio.to_thread(_jpeg, _upright(image), READ_SIZE)
         data = base64.b64encode(picture[0]).decode()
-        prompt = READER_PROMPT.replace("{people}", ", ".join(people) or "none").replace(
-            "{today}", today.isoformat()
+        prompt = (
+            READER_PROMPT.replace("{people}", ", ".join(people) or "none")
+            .replace("{today}", today.isoformat())
+            .replace("{categories}", ", ".join(f'"{c}"' for c in categories))
         )
         body = {
             "model": self._settings.review_model,

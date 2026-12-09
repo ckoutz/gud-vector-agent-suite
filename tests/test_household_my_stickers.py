@@ -17,6 +17,7 @@ from test_household_pictures import _jpeg, _service
 from test_household_reminders import _household
 
 LA = ZoneInfo("America/Los_Angeles")
+KEPT = "Saved it in Ours, kept in {}; text me to change it."
 
 
 def _alpha(picture: Image.Image, xy: tuple[int, int]) -> int:
@@ -213,7 +214,7 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
     sent = _cut_out_jpeg()
     [first] = await pictures.intake(business_id, [(sent, "image/jpeg")])
     done = await pictures.process(business_id, [first], "Add sticker to pinboard")
-    assert done.reply == "Put the Dog sticker up on the board. Saved it in Ours too."
+    assert done.reply == "Put the Dog sticker up on the board. " + KEPT.format("Murphy and pets")
     assert await pictures.cards(business_id) == []
     [mine] = await pictures.my_stickers(business_id)
     assert mine.title == "Dog sticker"
@@ -274,7 +275,9 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
         business_id, [(_cut_out_jpeg(plate="Just Married"), "image/jpeg")]
     )
     done = await pictures.process(business_id, [boat], "sticker")
-    assert done.reply == "Put the Just Married boat sticker up on the board. Saved it in Ours too."
+    assert done.reply == "Put the Just Married boat sticker up on the board. " + KEPT.format(
+        "Other"
+    )
     assert len(await pictures.my_stickers(business_id)) == 2
     [boat_mine] = [s for s in await pictures.my_stickers(business_id) if s.id != mine.id]
     await pictures.remove_sticker(business_id, boat_mine.id)
@@ -288,7 +291,7 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
     reader.next.append(PictureReading("photo", "Orange ball"))
     [ball] = await pictures.intake(business_id, [(_cut_out_png(), "image/png")])
     done = await pictures.process(business_id, [ball], "")
-    assert done.reply == "Put the Orange ball sticker up on the board. Saved it in Ours too."
+    assert done.reply == "Put the Orange ball sticker up on the board. " + KEPT.format("Other")
 
     # Out of Ours; the board copies stay and still show.
     await pictures.remove_sticker(business_id, mine.id)
@@ -301,7 +304,7 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
     reader.next.append(PictureReading("photo", "Dog"))
     [third] = await pictures.intake(business_id, [(sent, "image/jpeg")])
     done = await pictures.process(business_id, [third], "sticker please")
-    assert done.reply == "Put the Dog sticker up on the board. Saved it in Ours too."
+    assert done.reply == "Put the Dog sticker up on the board. " + KEPT.format("Murphy and pets")
     assert len(await pictures.my_stickers(business_id)) == 2
     assert len((await screen.layout(business_id)).stickers or {}) == 3
     assert MINE_MAX == 500
@@ -357,7 +360,7 @@ async def test_a_picture_pinned_then_called_a_sticker_becomes_one_and_undo_puts_
     said, made = await pictures.make_sticker(business_id, child)
     assert said == (
         "Took down the framed photo. Put the Child in suspenders sticker up on the board. "
-        "Saved it in Ours too."
+        + KEPT.format("Other")
     )
     assert await pictures.cards(business_id) == []
     [mine] = await pictures.my_stickers(business_id)
@@ -377,7 +380,7 @@ async def test_a_picture_pinned_then_called_a_sticker_becomes_one_and_undo_puts_
 
     # Made again: still one in Ours; an ordinary photo can't be lifted.
     said, _ = await pictures.make_sticker(business_id, child)
-    assert said.endswith("Saved it in Ours too.")
+    assert said.endswith(KEPT.format("Other"))
     assert len(await pictures.my_stickers(business_id)) == 1
     reader.next.append(PictureReading("photo", "Murphy at the park"))
     [photo] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
@@ -411,3 +414,64 @@ async def test_a_picture_pinned_then_called_a_sticker_becomes_one_and_undo_puts_
 )
 def test_no_confirmation_without_a_change(said: str, passed_on: str) -> None:
     assert _unconfirmed(said) == passed_on
+
+
+@pytest.mark.asyncio
+async def test_ours_categories_named_moved_renamed_and_dropped(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock(datetime(2026, 12, 7, 9, 50, tzinfo=LA))
+    business_id, _ = await _household(postgres_session_factory, clock)
+    pictures, _, reader = _service(postgres_session_factory, clock)
+    [member, *_] = (await pictures._reminders.names(business_id)).keys()
+
+    # The reader's pick is kept, and the reply says where (and who texted it is kept).
+    reader.next.append(PictureReading("photo", "Pizza sticker", category="food"))
+    [first] = await pictures.intake(business_id, [(_cut_out_jpeg(), "image/jpeg")])
+    done = await pictures.process(business_id, [first], "sticker", added_by=member)
+    assert done.reply == "Put the Pizza sticker up on the board. " + KEPT.format("Food")
+    assert reader.categories == [
+        "Family", "Murphy and pets", "Food", "Holidays", "Places", "Funny", "Other"
+    ]  # fmt: skip
+    [pizza] = await pictures.my_stickers(business_id)
+    assert pizza.category == "Food"
+    async with postgres_session_factory() as session:
+        row = await session.get(HouseholdStickerRecord, pizza.id)
+        assert row is not None and row.added_by == member
+
+    # A guess that isn't a tab falls back to the name, then Other.
+    clock.advance(timedelta(minutes=1))
+    reader.next.append(PictureReading("photo", "Murphy sticker", category="Dogs"))
+    [second] = await pictures.intake(business_id, [(_cut_out_png(), "image/png")])
+    done = await pictures.process(business_id, [second], "sticker")
+    assert done.reply.endswith(KEPT.format("Murphy and pets"))
+
+    # Moved by name; "pets" means Murphy and pets; a new name adds a tab before Other.
+    assert (await pictures.find_sticker(business_id, "")).title == "Murphy sticker"
+    assert (await pictures.find_sticker(business_id, "the pizza")).id == pizza.id
+    assert await pictures.set_category(business_id, pizza.id, "Funny") == "Food"
+    assert await pictures.set_category(business_id, pizza.id, "pizza night") == "Funny"
+    assert (await pictures.categories(business_id))[-2:] == ["Pizza night", "Other"]
+
+    # Renamed with its stickers; dropped moves them to Other; Other stays.
+    moved = await pictures.in_category(business_id, "Pizza night")
+    before = await pictures.categories(business_id)
+    assert await pictures.rename_category(business_id, "pizza night", "Dinners") == "Dinners"
+    assert (await pictures.find_sticker(business_id, "pizza")).category == "Dinners"
+    assert await pictures.drop_category(business_id, "Dinners") == "Dinners"
+    assert (await pictures.find_sticker(business_id, "pizza")).category == "Other"
+    assert len(await pictures.my_stickers(business_id)) == 2
+    with pytest.raises(PictureError, match="Other stays"):
+        await pictures.drop_category(business_id, "other")
+
+    # Undo puts the tabs and the stickers back.
+    await pictures.restore_categories(business_id, before, moved)
+    assert await pictures.categories(business_id) == before
+    assert (await pictures.find_sticker(business_id, "pizza")).category == "Pizza night"
+
+    # Undoing an add takes away just that tab; one added since by someone else stays.
+    listed = await pictures.categories(business_id)
+    assert await pictures.add_category(business_id, "Trips") == "Trips"
+    assert await pictures.add_category(business_id, "Baseball") == "Baseball"
+    await pictures.restore_categories(business_id, listed, {}, "Trips")
+    assert await pictures.categories(business_id) == [*listed[:-1], "Baseball", "Other"]

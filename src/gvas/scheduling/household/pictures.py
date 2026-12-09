@@ -20,7 +20,11 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.scheduling.household.records import HouseholdPictureRecord, HouseholdStickerRecord
+from gvas.scheduling.household.records import (
+    HouseholdPictureRecord,
+    HouseholdSettingsRecord,
+    HouseholdStickerRecord,
+)
 from gvas.scheduling.household.reminders import HouseholdReminders, ReminderError, fold_name
 from gvas.scheduling.household.screen import HouseholdScreen, ScreenError
 
@@ -42,6 +46,19 @@ NO_LIFT = NO_LIFT_TIP.replace(" picture.", " picture, so I didn't put it up.", 1
 IMAGE_NAMES = ("original", "small", "large")
 #: Stickers kept in the tray's Ours tab (the board itself holds 30 of any kind).
 MINE_MAX = 500
+#: Ours' starting tabs; the household can rename, add and drop its own (Other stays).
+CATEGORIES = ("Family", "Murphy and pets", "Food", "Holidays", "Places", "Funny", "Other")
+OTHER = "Other"
+CATEGORIES_MAX = 20
+CATEGORY_LONGEST = 30
+#: A first guess from a sticker's name when the reader gave none.
+_GUESS = (
+    ("Murphy and pets", ("murphy", "dog", "puppy", "pup", "cat", "kitten", "pet", "paw")),
+    ("Holidays", ("christmas", "xmas", "santa", "halloween", "pumpkin", "thanksgiving",
+                  "easter", "hanukkah", "valentine", "tree", "ornament", "reindeer")),
+    ("Food", ("cake", "pizza", "cookie", "taco", "burger", "coffee", "pie", "donut", "food")),
+    ("Places", ("beach", "park", "lake", "mountain", "trip", "city", "bridge", "house")),
+)  # fmt: skip
 MINE_KIND = "mine:"
 # "sticker" in the text: a cut-out whose see-through part the phone sent as a plain colour.
 STICKER_WORD = re.compile(r"\bstickers?\b", re.IGNORECASE)
@@ -95,6 +112,8 @@ class PictureReading:
     summary: str = ""
     # The card or paper's edges when it's held or lying on something.
     crop: Box | None = None
+    # Its best-fitting Ours tab, for a cut-out (a sticker); "" otherwise.
+    category: str = ""
 
 
 @dataclass(frozen=True)
@@ -115,6 +134,7 @@ class MySticker:
     title: str
     width: int
     height: int
+    category: str = OTHER
 
 
 @dataclass(frozen=True)
@@ -152,7 +172,14 @@ class PictureStore(Protocol):
 
 class PictureReader(Protocol):
     async def read(
-        self, image: bytes, media_type: str, *, caption: str, people: Sequence[str], today: date
+        self,
+        image: bytes,
+        media_type: str,
+        *,
+        caption: str,
+        people: Sequence[str],
+        today: date,
+        categories: Sequence[str] = CATEGORIES,
     ) -> PictureReading: ...
 
 
@@ -300,10 +327,19 @@ class HouseholdPictures:
             ids.append(picture_id)
         return ids
 
-    async def process(self, business_id: UUID, ids: Sequence[UUID], caption: str) -> Processed:
-        """Reads new pictures, cleans them and puts them on the board."""
+    async def process(
+        self,
+        business_id: UUID,
+        ids: Sequence[UUID],
+        caption: str,
+        *,
+        added_by: UUID | None = None,
+    ) -> Processed:
+        """Reads new pictures, cleans them and puts them on the board; a sticker
+        quietly keeps ``added_by``, the member who texted it."""
 
         zone = await self._reminders.zone(business_id)
+        categories = await self.categories(business_id)
         today = self._clock().astimezone(zone).date()
         names = await self._reminders.names(business_id)
         pinned: list[str] = []
@@ -344,6 +380,7 @@ class HouseholdPictures:
                     caption=caption,
                     people=sorted(names.values()),
                     today=today,
+                    categories=categories,
                 )
             except PictureError:
                 # Often a passing outage: keep the original (it stays unused
@@ -362,7 +399,8 @@ class HouseholdPictures:
                 continue
             if cut is not None:
                 up = await self._stick_up(business_id, original, row.media_type, cut,
-                                          " ".join(reading.title.split())[:120])  # fmt: skip
+                                          " ".join(reading.title.split())[:120],
+                                          category=reading.category, added_by=added_by)  # fmt: skip
                 stuck.append(up.reply)
                 if up.sticker_id is None:
                     # Ours was full: the original stays (unused) for NEW_KEPT_FOR.
@@ -852,8 +890,12 @@ class HouseholdPictures:
         media_type: str,
         cut: CutOut,
         title: str,
+        *,
+        category: str = "",
+        added_by: UUID | None = None,
     ) -> StuckUp:
-        """Keeps a texted-in sticker in Ours (once, however often it's sent)
+        """Keeps a texted-in sticker in Ours (once, however often it's sent),
+        in ``category`` (its best guess when that isn't one of Ours' tabs),
         and puts it up on the board."""
 
         name = title or "sticker"
@@ -874,6 +916,14 @@ class HouseholdPictures:
         again = kept is not None and kept.removed_at is None
         if kept is not None and kept.title:
             name = kept.title
+        categories = await self.categories(business_id)
+        tab = (
+            kept.category
+            if kept is not None and kept.category in categories
+            else _fit(category, categories) or guess_category(name, categories)
+        )
+        # Oma says where it went, so a wrong guess is one text to fix.
+        kept_in = f"Saved it in Ours, kept in {tab}; text me to change it."
         if again and kept is not None:
             # Only a tap in Ours (or asking) puts a sticker up again; one taken down stays down.
             return StuckUp(
@@ -903,6 +953,8 @@ class HouseholdPictures:
                         business_id=business_id,
                         digest=cut.digest,
                         title=name[:120],
+                        category=tab,
+                        added_by=added_by,
                         width=cut.width,
                         height=cut.height,
                         created_at=now,
@@ -915,15 +967,14 @@ class HouseholdPictures:
                     fresh = await session.get(HouseholdStickerRecord, sticker_id)
                     if fresh is not None:
                         fresh.removed_at = None
+                        fresh.category = tab
         try:
             key = await HouseholdScreen(self._sessions, clock=self._clock).add_sticker(
                 business_id, MINE_KIND + sticker_id.hex
             )
         except ScreenError as error:
-            return StuckUp(f"{error} Saved the {name} in Ours.", sticker_id, None, True)
-        return StuckUp(
-            f"Put the {name} up on the board. Saved it in Ours too.", sticker_id, key, True
-        )
+            return StuckUp(f"{error} {kept_in}", sticker_id, None, True)
+        return StuckUp(f"Put the {name} up on the board. {kept_in}", sticker_id, key, True)
 
     async def _exact_digests(
         self, business_id: UUID, rows: list[HouseholdStickerRecord]
@@ -1008,7 +1059,9 @@ class HouseholdPictures:
             cut = None
         if cut is None:
             raise PictureError(NO_LIFT_TIP)
-        up = await self._stick_up(business_id, original, row.media_type, cut, row.title)
+        up = await self._stick_up(
+            business_id, original, row.media_type, cut, row.title, added_by=row.member_id
+        )
         if up.sticker_id is None or up.kept_already:
             raise PictureError(up.reply)
         made: dict[str, JsonLike] = {
@@ -1070,7 +1123,150 @@ class HouseholdPictures:
                 )
                 .order_by(HouseholdStickerRecord.created_at.desc())
             )
-            return [MySticker(UUID(str(r.id)), r.title, r.width, r.height) for r in rows]
+            listed = list(rows)
+        categories = await self.categories(business_id)
+        return [
+            MySticker(
+                UUID(str(r.id)),
+                r.title,
+                r.width,
+                r.height,
+                r.category if r.category in categories else OTHER,
+            )
+            for r in listed
+        ]
+
+    async def categories(self, business_id: UUID) -> list[str]:
+        """Ours' tabs in order; Other is always there, last unless moved."""
+
+        async with self._sessions() as session:
+            row = await session.get(HouseholdSettingsRecord, business_id)
+        saved = [c for c in (row.sticker_categories or []) if isinstance(c, str)] if row else []
+        listed = saved or list(CATEGORIES)
+        return listed if OTHER in listed else [*listed, OTHER]
+
+    async def _save_categories(self, business_id: UUID, listed: Sequence[str]) -> None:
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdSettingsRecord, business_id, with_for_update=True)
+            if row is None:
+                row = HouseholdSettingsRecord(business_id=business_id, place="")
+                session.add(row)
+            row.sticker_categories = list(listed)
+            row.updated_at = self._clock()
+
+    async def find_sticker(self, business_id: UUID, words: str) -> MySticker:
+        """The Ours sticker ``words`` names; none named means the newest one."""
+
+        kept = await self.my_stickers(business_id)
+        if not kept:
+            raise PictureError("Ours has no stickers yet.")
+        said = [w for w in _words(words) if w not in FILLER and w != "sticker"]
+        if not said or said in (["last"], ["that"], ["it"], ["new"], ["newest"]):
+            return kept[0]
+        best = [s for s in kept if all(w in fold_name(s.title) for w in said)]
+        if not best:
+            raise PictureError(f'I don\'t see a "{words.strip()}" sticker in Ours.')
+        return best[0]
+
+    async def set_category(self, business_id: UUID, sticker_id: UUID, category: str) -> str:
+        """Moves an Ours sticker to ``category`` (a new name adds that tab).
+        Returns the tab it was in."""
+
+        categories = await self.categories(business_id)
+        tab = _fit(category, categories) or await self.add_category(business_id, category)
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdStickerRecord, sticker_id, with_for_update=True)
+            if row is None or row.business_id != business_id or row.removed_at is not None:
+                raise PictureError("That sticker isn't in Ours.")
+            before = row.category if row.category in categories else OTHER
+            row.category = tab
+        return before
+
+    async def add_category(self, business_id: UUID, name: str) -> str:
+        """Adds a tab to Ours (before Other); an existing one is just returned."""
+
+        categories = await self.categories(business_id)
+        tab = category_name(name)
+        if found := _fit(tab, categories):
+            return found
+        if len(categories) >= CATEGORIES_MAX:
+            raise PictureError(f"Ours holds {CATEGORIES_MAX} categories; drop one first.")
+        at = categories.index(OTHER)
+        await self._save_categories(business_id, [*categories[:at], tab, *categories[at:]])
+        return tab
+
+    async def rename_category(self, business_id: UUID, old: str, new: str) -> str:
+        """Renames a tab, its stickers with it; renaming onto another tab merges them."""
+
+        categories = await self.categories(business_id)
+        was = _fit(old, categories)
+        if was is None:
+            raise PictureError(f'Ours has no "{old.strip()}" category.')
+        if was == OTHER:
+            raise PictureError("Other stays as it is; it holds whatever fits nowhere else.")
+        tab = _fit(new, categories) or category_name(new)
+        listed = [tab if c == was else c for c in categories]
+        await self._save_categories(business_id, list(dict.fromkeys(listed)))
+        await self._move_all(business_id, was, tab)
+        return tab
+
+    async def drop_category(self, business_id: UUID, name: str) -> str:
+        """Drops a tab; its stickers move to Other (none is removed)."""
+
+        categories = await self.categories(business_id)
+        was = _fit(name, categories)
+        if was is None:
+            raise PictureError(f'Ours has no "{name.strip()}" category.')
+        if was == OTHER:
+            raise PictureError("Other stays; it holds whatever fits nowhere else.")
+        await self._save_categories(business_id, [c for c in categories if c != was])
+        await self._move_all(business_id, was, OTHER)
+        return was
+
+    async def restore_categories(
+        self,
+        business_id: UUID,
+        listed: Sequence[str],
+        moved: dict[str, str],
+        made: str = "",
+    ) -> None:
+        """Undoes one category change: ``made`` (the tab it created) goes, the tabs it
+        took away come back where they were, and each moved sticker goes back. Tabs
+        added since by anyone else stay."""
+
+        now = await self.categories(business_id)
+        if made and made not in listed and made in now:
+            now.remove(made)
+            await self._move_all(business_id, made, OTHER)
+        for i, tab in enumerate(listed):
+            if tab in now:
+                continue
+            after = next((t for t in listed[i + 1 :] if t in now), OTHER)
+            now.insert(now.index(after) if after in now else len(now), tab)
+        await self._save_categories(business_id, now)
+        async with self._sessions() as session, session.begin():
+            for raw, tab in moved.items():
+                row = await session.get(HouseholdStickerRecord, UUID(raw), with_for_update=True)
+                if row is not None and row.business_id == business_id:
+                    row.category = tab
+
+    async def in_category(self, business_id: UUID, name: str) -> dict[str, str]:
+        """Sticker id -> tab for the stickers in tab ``name`` (to undo a change)."""
+
+        tab = _fit(name, await self.categories(business_id))
+        kept = await self.my_stickers(business_id)
+        return {str(s.id): s.category for s in kept if s.category == tab}
+
+    async def _move_all(self, business_id: UUID, was: str, tab: str) -> None:
+        async with self._sessions() as session, session.begin():
+            rows = await session.scalars(
+                select(HouseholdStickerRecord).where(
+                    HouseholdStickerRecord.business_id == business_id
+                )
+            )
+            for row in rows:
+                if row.category == was or (was == OTHER and not row.category):
+                    row.category = tab
 
     async def sticker_image(self, business_id: UUID, sticker_id: UUID, size: str = "full") -> bytes:
         """A texted-in sticker's PNG, also once removed from Ours (copies on the board
@@ -1169,3 +1365,40 @@ class HouseholdPictures:
                             fresh.state = "shelf"
                             fresh.shelved_at = now
         return purged
+
+
+def category_name(name: str) -> str:
+    """A tab's name as kept: one line, at most CATEGORY_LONGEST, first letter capital."""
+
+    tab = " ".join(name.split())[:CATEGORY_LONGEST].strip()
+    if not tab:
+        raise PictureError("Give the category a name.")
+    return tab[0].upper() + tab[1:]
+
+
+def _fit(name: str, categories: Sequence[str]) -> str | None:
+    """The tab ``name`` means (any case, "pets" for "Murphy and pets"), if any."""
+
+    said = fold_name(name)
+    if not said:
+        return None
+    exact = next((c for c in categories if fold_name(c) == said), None)
+    if exact is not None:
+        return exact
+    words = set(_words(name)) - FILLER - {"and", "category", "tab"}
+    loose = [c for c in categories if words and words <= set(_words(c))]
+    return loose[0] if len(loose) == 1 else None
+
+
+def guess_category(title: str, categories: Sequence[str]) -> str:
+    """A first tab for a sticker from its name alone; Other when nothing fits."""
+
+    words = set(_words(title))
+    for tab, hints in _GUESS:
+        if tab in categories and words & set(hints):
+            return tab
+    return OTHER
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", text.casefold())

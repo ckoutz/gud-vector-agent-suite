@@ -57,6 +57,7 @@ from gvas.scheduling.household.pictures import (
     HouseholdPictures,
     PictureError,
     Processed,
+    category_name,
 )
 from gvas.scheduling.household.records import HouseholdReminderRecord, HouseholdReminderSendRecord
 from gvas.scheduling.household.reminders import (
@@ -156,6 +157,14 @@ If anyone asks your name, you are Oma.
   "make that a sticker", "add it as a sticker", "add to stickers", or just
   "sticker" after a picture), call change_make_sticker. Never say you can't
   make a picture a sticker.
+- Ours (the household's kept stickers) has category tabs (Family, Murphy
+  and pets, Food, Holidays, Places, Funny, Other, and any they add). A
+  sticker texted in is kept in the tab Oma's reply names. "put it in Food",
+  "the pizza sticker goes in Funny" or "that's a Christmas one": call
+  change_sticker_category (empty sticker means the newest; a new name adds
+  that tab). Adding, renaming or dropping a tab ("rename Places to Trips",
+  "add a Baseball category", "drop Funny"; its stickers move to Other):
+  change_sticker_categories.
 - House jobs (upkeep of Cam and Emily's house): Oma texts Cam one or two a
   week, numbered, sometimes with numbered setup questions. `house` has every
   job's key and this week's numbered list. When a text answers it ("1 done",
@@ -1103,6 +1112,133 @@ class MakeSticker(_Small, _Change):
             return "That sticker is gone already."
         kept = {k: v for k, v in made.items() if v is None or isinstance(v, str | bool)}
         return await self._pictures.unmake_sticker(UUID(str(business.business_id)), kept)
+
+
+class StickerCategory(_Small, _Change):
+    """Moves an Ours sticker to another tab ("put it in Food")."""
+
+    spec = OwnerAssistantTool(
+        "change_sticker_category",
+        "Move a sticker kept in Ours to another category tab (a new name adds that tab).",
+        {"sticker": {"type": ["string", "null"],
+                     "description": "Words naming the sticker; empty means the one just saved."},
+         "category": {"type": "string", "description": "The tab, like 'Food'."}},
+    )  # fmt: skip
+
+    def __init__(self, reminders: HouseholdReminders, pictures: HouseholdPictures) -> None:
+        super().__init__(reminders)
+        self._pictures = pictures
+
+    async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
+        household, _ = await self.household(business)
+        tab = " ".join(str(args.get("category") or "").split())
+        try:
+            found = await self._pictures.find_sticker(household, str(args.get("sticker") or ""))
+            tab = category_name(tab)
+        except PictureError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+        name = found.title or "sticker"
+        return OwnerChangePlan(
+            summary=f"Keep the {name} in {tab} in Ours?",
+            arguments={"sticker": str(found.id), "name": name, "category": tab},
+        )
+
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
+        household, _ = await self.household(business)
+        tab = str(arguments["category"])
+        try:
+            before = await self._pictures.set_category(
+                household, UUID(str(arguments["sticker"])), tab
+            )
+        except PictureError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+        return f"Moved the {arguments['name']} to {tab} in Ours.", {
+            "sticker": str(arguments["sticker"]),
+            "before": before,
+        }
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        if not isinstance(made, dict):
+            return "That sticker is gone already."
+        try:
+            await self._pictures.set_category(
+                UUID(str(business.business_id)), UUID(str(made["sticker"])), str(made["before"])
+            )
+        except PictureError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+        return f"Put it back in {made['before']}."
+
+
+class StickerCategories(_Small, _Change):
+    """Adds, renames or drops one of Ours' tabs; no sticker is ever removed."""
+
+    spec = OwnerAssistantTool(
+        "change_sticker_categories",
+        "Add, rename or drop a category tab in Ours (a dropped tab's stickers move to Other).",
+        {"action": {"type": "string", "enum": ["add", "rename", "drop"]},
+         "category": {"type": "string", "description": "The tab to add, rename or drop."},
+         "new_name": {"type": ["string", "null"], "description": "Only for rename."}},
+    )  # fmt: skip
+
+    def __init__(self, reminders: HouseholdReminders, pictures: HouseholdPictures) -> None:
+        super().__init__(reminders)
+        self._pictures = pictures
+
+    async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
+        action = str(args.get("action") or "")
+        try:
+            tab = category_name(str(args.get("category") or ""))
+            new = category_name(str(args.get("new_name") or "")) if action == "rename" else ""
+        except PictureError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+        summary = {
+            "add": f"Add a {tab} category to Ours?",
+            "rename": f"Rename {tab} to {new} in Ours?",
+            "drop": f"Drop the {tab} category from Ours? Its stickers move to Other.",
+        }.get(action)
+        if summary is None:
+            raise OwnerChangeRefusedError("Say add, rename or drop.")
+        return OwnerChangePlan(
+            summary=summary, arguments={"action": action, "category": tab, "new_name": new}
+        )
+
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
+        household, _ = await self.household(business)
+        action, tab = str(arguments["action"]), str(arguments["category"])
+        listed = await self._pictures.categories(household)
+        moved = await self._pictures.in_category(household, tab)
+        try:
+            if action == "add":
+                made = await self._pictures.add_category(household, tab)
+                said = f"Added {made} to Ours."
+            elif action == "rename":
+                made = await self._pictures.rename_category(
+                    household, tab, str(arguments["new_name"])
+                )
+                said = f"Renamed it {made} in Ours."
+            else:
+                done = await self._pictures.drop_category(household, tab)
+                made = ""
+                said = f"Dropped {done} from Ours; its stickers are in Other now."
+        except PictureError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+        return said, {"list": list(listed), "moved": dict(moved), "made": made}
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        if not isinstance(made, dict) or not isinstance(made.get("list"), list):
+            return "Nothing to undo."
+        moved = made.get("moved")
+        await self._pictures.restore_categories(
+            UUID(str(business.business_id)),
+            [str(c) for c in made["list"]],  # type: ignore[union-attr]
+            {str(k): str(v) for k, v in moved.items()} if isinstance(moved, dict) else {},
+            str(made.get("made") or ""),
+        )
+        return "Put Ours' categories back as they were."
 
 
 class CheckGroceries(_Change):
@@ -2293,6 +2429,8 @@ def mom_bot_change_tools(
                 UncoverCard,
                 PairCard,
                 MakeSticker,
+                StickerCategory,
+                StickerCategories,
             )
             if pictures is not None
         ),
@@ -2415,7 +2553,12 @@ class HouseholdAwareAnswering:
             except ValueError:
                 continue
         try:
-            done = await self._pictures.process(UUID(str(business_id)), ids, caption.strip())
+            done = await self._pictures.process(
+                UUID(str(business_id)),
+                ids,
+                caption.strip(),
+                added_by=await self._sender(UUID(str(business_id)), conversation_ref),
+            )
         except PictureError as error:
             return str(error)
         if done.pair_request is not None:
