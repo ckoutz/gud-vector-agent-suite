@@ -142,7 +142,17 @@ async def test_settings_are_per_screen_logged_and_only_change_the_screen(
         assert kitchen_view.json()["screen"]["boxes"]["oma"] is False
 
         # Nothing but how the screen looks: unknown keys and odd values are refused.
-        for bad in ({"pairing": "x"}, {"night": "dusk"}, {"volume": 300}):
+        hours = values | {"night": "auto", "night_from": "22:30", "night_to": "05:45"}
+        saved = await api.put("/v1/household/display/settings", json=hours, headers=key(kitchen))
+        assert saved.status_code == 200 and saved.json()["values"]["night_from"] == "22:30"
+        assert ScreenValues().night_from == "21:00" and ScreenValues().night_to == "06:00"
+        for bad in (
+            {"pairing": "x"},
+            {"night": "dusk"},
+            {"volume": 300},
+            {"night_from": "25:00"},
+            {"night_to": "6am"},
+        ):
             refused = await api.put(
                 "/v1/household/display/settings", json=values | bad, headers=key(kitchen)
             )

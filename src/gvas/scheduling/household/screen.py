@@ -81,7 +81,11 @@ class ScreenValues(BaseModel):
     """One screen's own choices. Unknown keys are refused."""
 
     model_config = ConfigDict(extra="forbid")
-    night: Literal["auto", "on", "off"] = "auto"
+    #: auto: night between ``night_from`` and ``night_to``; sunset: sunset to sunrise.
+    night: Literal["auto", "sunset", "on", "off"] = "auto"
+    night_from: str = Field("21:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    night_to: str = Field("06:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    #: Dimmer and warmer while it is night.
     dim: bool = True
     text: Literal["s", "m", "l"] = "m"
     boxes: Boxes = Boxes()
