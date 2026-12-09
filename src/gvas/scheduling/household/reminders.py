@@ -135,6 +135,15 @@ def may_text(name: str) -> bool:
     return fold_name(name) in TEXTS_ONLY
 
 
+#: People whose own calendars Oma never writes to, whatever is on file: their
+#: events go on the Family calendar.
+NO_CALENDAR_WRITES = frozenset({"emily"})
+
+
+def may_write_calendar(name: str) -> bool:
+    return fold_name(name) not in NO_CALENDAR_WRITES
+
+
 class ReminderTexter(Protocol):
     async def send(self, business_id: UUID, phone: str, text: str, *, key: str) -> None:
         """Texts ``phone`` for the household; the same ``key`` is sent at most once."""
@@ -496,7 +505,7 @@ class HouseholdReminders:
             names = await self._names(session, business_id)
         if row is None or row.is_group:
             return None, "the Family calendar"
-        if not row.text_events:
+        if not row.text_events or not may_write_calendar(names[member]):
             return None, f"the Family calendar ({names[member]}'s isn't connected yet)"
         return member, f"{names[member]}'s calendar"
 

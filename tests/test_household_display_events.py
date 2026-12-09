@@ -14,7 +14,6 @@ from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import HouseholdDisplayEvents
 from gvas.scheduling.household.records import HouseholdDisplayEventRecord
-from gvas.scheduling.household.reminders import HouseholdReminders
 from scheduling_fixtures import Clock
 from test_household_reminders import _household
 
@@ -49,9 +48,7 @@ async def test_screen_adds_events_and_undoes_only_its_own_within_five_minutes(
     clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
     business_id, ids = await _household(factory, clock)
     _, other_ids = await _household(factory, clock)
-    await HouseholdReminders(factory, clock=clock).set_text_events(
-        business_id, ids["Emily"], on=False
-    )
+    # Emily's own calendar is never written to, even with it on in her settings.
     writer = Writer()
     events = HouseholdDisplayEvents(factory, writer, clock=clock)
     links = HouseholdDisplayLinks(factory, clock=clock)

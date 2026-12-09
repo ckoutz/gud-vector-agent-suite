@@ -160,9 +160,10 @@ async def test_add_event_for_a_person_goes_on_their_calendar(
     assert "the Family calendar (Emily's isn't connected yet)" in plan.summary
     assert await tool.apply(business, plan.arguments) == 'Added "Dentist" to the Family calendar.'
     assert events.added[-1]["member_id"] is None
+    # Never Emily's own calendar, even with it on in her settings.
     await reminders.set_text_events(business_id, emily, on=True)
     plan = await tool.prepare(business, {**dentist, "about": "Emily"})
-    assert "to Emily's calendar," in plan.summary
+    assert "the Family calendar (Emily's isn't connected yet)" in plan.summary
 
     chores = HouseholdChores(factory, clock=clock)
     flyer = AddEvent(events, pacific, reminders.event_calendar, todo=AddChore(reminders, chores))
