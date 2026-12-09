@@ -164,15 +164,18 @@ def _job(item: HouseItem, row: HouseholdHouseItemRecord | None, today: date) -> 
                     picked, bool(row and row.not_sure), due, state)  # fmt: skip
 
 
+def _rested(job: HouseJob, today: date) -> bool:
+    return bool(job.picked_on and job.picked_on > today - REST)
+
+
 def _rank(job: HouseJob, today: date) -> tuple[int, int, int, int]:
     group = job.item.group
     rank = (
         0 if group == "safety" else 1 if group == "watch"
         else 4 if group == "cleaning" else 2 if job.item.season else 3
     )  # fmt: skip
-    rested = bool(job.picked_on and job.picked_on > today - REST)
     late = (today - job.due_on).days if job.due_on else 0
-    return int(rested), rank, -late, ITEMS.index(job.item)
+    return int(_rested(job, today)), rank, -late, ITEMS.index(job.item)
 
 
 def _pickable(job: HouseJob, today: date) -> bool:
@@ -312,7 +315,10 @@ class HouseholdHouse:
         ):
             return None
         jobs = await self.jobs(business_id, today)
-        picks = sorted((j for j in jobs if _pickable(j, today)), key=lambda j: _rank(j, today))
+        picks = sorted(
+            (j for j in jobs if _pickable(j, today) and not _rested(j, today)),
+            key=lambda j: _rank(j, today),
+        )
         picks = picks[:PICKS]
         chosen = {j.key for j in picks}
         questions = [j for j in sorted(jobs, key=lambda j: (GROUPS.index(j.item.group),
