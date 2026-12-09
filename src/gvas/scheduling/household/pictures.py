@@ -811,7 +811,14 @@ class HouseholdPictures:
                 HouseholdPictureRecord.purged_at.is_(None),
             )
             rows = list(await session.scalars(query))
-        rows = [r for r in rows if (r.deleted_at is not None) == deleted and r.id != besides]
+        # A picture turned into a sticker isn't in Recently removed, so it isn't put back by text.
+        rows = [
+            r
+            for r in rows
+            if (r.deleted_at is not None) == deleted
+            and r.id != besides
+            and not (deleted and r.deleted_by == "sticker")
+        ]
         # Taken down: the latest taken down first (kept 30 days, so "put it back" means
         # the one just removed, not an older upload removed weeks ago).
         rows.sort(key=lambda r: (deleted and r.deleted_at) or r.created_at, reverse=True)
