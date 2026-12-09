@@ -474,8 +474,8 @@ class HouseholdHouse:
                 row.asked_on = row.asked_on or today
                 if item.kind == FIX:
                     row.fixed = False
-                else:
-                    row.last_done, row.not_sure = None, True
+                elif row.last_done is None:
+                    row.not_sure = True
             elif what == "not_sure":
                 row.asked_on = row.asked_on or today
                 if item.kind == FIX:
