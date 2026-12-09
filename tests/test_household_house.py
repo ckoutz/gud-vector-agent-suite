@@ -51,14 +51,16 @@ async def _ready(
     return business_id, ids
 
 
-def _morning(factory: async_sessionmaker[AsyncSession], at: datetime, away: set[date] = set()):  # noqa: B006
+def _morning(
+    factory: async_sessionmaker[AsyncSession], at: datetime, away: frozenset[date] = frozenset()
+) -> tuple[HouseholdMorning, list[UUID]]:
     morning = HouseholdMorning(factory, clock=lambda: at)
     cam: list[UUID] = []
 
     async def working(business_id: UUID, start: date, end: date):  # type: ignore[no-untyped-def]
         return {d: set(cam) for d in away if start <= d < end}, False
 
-    morning._house._working = working  # type: ignore[attr-defined]
+    morning._house._working = working
     return morning, cam
 
 
