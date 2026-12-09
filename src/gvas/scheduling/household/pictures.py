@@ -40,7 +40,7 @@ NO_LIFT_TIP = (
 )
 NO_LIFT = NO_LIFT_TIP.replace(" picture.", " picture, so I didn't put it up.", 1)
 IMAGE_NAMES = ("original", "small", "large")
-#: Stickers kept in the tray's Mine tab (the board itself holds 30 of any kind).
+#: Stickers kept in the tray's Ours tab (the board itself holds 30 of any kind).
 MINE_MAX = 40
 MINE_KIND = "mine:"
 # "sticker" in the text: a cut-out whose see-through part the phone sent as a plain colour.
@@ -123,11 +123,11 @@ class StuckUp:
 
     reply: str
     sticker_id: UUID | None
-    #: Its key on the board; None when the board was full (or Mine, so nothing was kept).
+    #: Its key on the board; None when the board was full (or Ours, so nothing was kept).
     key: str | None
-    #: It wasn't in Mine before (new, or back after a remove).
+    #: It wasn't in Ours before (new, or back after a remove).
     added: bool
-    #: It was in Mine already, so it wasn't put up again.
+    #: It was in Ours already, so it wasn't put up again.
     kept_already: bool = False
 
 
@@ -361,9 +361,9 @@ class HouseholdPictures:
                                           " ".join(reading.title.split())[:120])  # fmt: skip
                 stuck.append(up.reply)
                 if up.sticker_id is None:
-                    # Mine was full: the original stays (unused) for NEW_KEPT_FOR.
+                    # Ours was full: the original stays (unused) for NEW_KEPT_FOR.
                     continue
-                # The picture itself never becomes a card (Mine keeps the original).
+                # The picture itself never becomes a card (Ours keeps the original).
                 async with self._sessions() as session, session.begin():
                     fresh_picture = await session.get(HouseholdPictureRecord, picture_id)
                     if fresh_picture is not None and fresh_picture.deleted_at is None:
@@ -849,7 +849,7 @@ class HouseholdPictures:
         cut: CutOut,
         title: str,
     ) -> StuckUp:
-        """Keeps a texted-in sticker in Mine (once, however often it's sent)
+        """Keeps a texted-in sticker in Ours (once, however often it's sent)
         and puts it up on the board."""
 
         name = title or "sticker"
@@ -871,10 +871,10 @@ class HouseholdPictures:
         if kept is not None and kept.title:
             name = kept.title
         if again and kept is not None:
-            # Only a tap in Mine (or asking) puts a sticker up again; one taken down stays down.
+            # Only a tap in Ours (or asking) puts a sticker up again; one taken down stays down.
             return StuckUp(
-                f"The {name} is already in Mine, so I didn't put up another. "
-                "Tap it in Stickers, then Mine, to put it up.",
+                f"The {name} is already in Ours, so I didn't put up another. "
+                "Tap it in Stickers, then Ours, to put it up.",
                 UUID(str(kept.id)),
                 None,
                 False,
@@ -882,7 +882,7 @@ class HouseholdPictures:
             )
         if not again and mine >= MINE_MAX:
             return StuckUp(
-                f"Mine already holds {MINE_MAX} stickers, so I didn't keep the {name}; "
+                f"Ours already holds {MINE_MAX} stickers, so I didn't keep the {name}; "
                 "remove one in the sticker tray first.",
                 None,
                 None,
@@ -916,15 +916,15 @@ class HouseholdPictures:
                 business_id, MINE_KIND + sticker_id.hex
             )
         except ScreenError as error:
-            return StuckUp(f"{error} Saved the {name} in Mine.", sticker_id, None, True)
+            return StuckUp(f"{error} Saved the {name} in Ours.", sticker_id, None, True)
         return StuckUp(
-            f"Put the {name} up on the board. Saved it in Mine too.", sticker_id, key, True
+            f"Put the {name} up on the board. Saved it in Ours too.", sticker_id, key, True
         )
 
     async def _exact_digests(
         self, business_id: UUID, rows: list[HouseholdStickerRecord]
     ) -> list[HouseholdStickerRecord]:
-        """Mine stickers kept before exact digests get theirs, from the kept original
+        """Ours stickers kept before exact digests get theirs, from the kept original
         (one that can't be lifted again, or a copy of another, gets a digest of its own)."""
 
         old = [r for r in rows if len(r.digest) != 64]
@@ -981,7 +981,7 @@ class HouseholdPictures:
         self, business_id: UUID, picture_id: UUID
     ) -> tuple[str, dict[str, JsonLike]]:
         """Turns a pinned picture into a sticker: the cut-out goes up and into
-        Mine, and the framed photo comes down. What Oma says, and what undo needs."""
+        Ours, and the framed photo comes down. What Oma says, and what undo needs."""
 
         async with self._sessions() as session:
             row = await session.get(HouseholdPictureRecord, picture_id)
@@ -1027,7 +1027,7 @@ class HouseholdPictures:
         return (f"Took down the framed photo. {up.reply}" if was_up else up.reply), made
 
     async def unmake_sticker(self, business_id: UUID, made: dict[str, JsonLike]) -> str:
-        """Undoes make_sticker: the sticker comes down (and out of Mine if it
+        """Undoes make_sticker: the sticker comes down (and out of Ours if it
         was added), and the framed photo goes back as it was."""
 
         if isinstance(key := made.get("key"), str):
@@ -1055,7 +1055,7 @@ class HouseholdPictures:
         return "Took the sticker down."
 
     async def my_stickers(self, business_id: UUID) -> list[MySticker]:
-        """The stickers in Mine, newest first."""
+        """The stickers in Ours, newest first."""
 
         async with self._sessions() as session:
             rows = await session.scalars(
@@ -1069,7 +1069,7 @@ class HouseholdPictures:
             return [MySticker(UUID(str(r.id)), r.title, r.width, r.height) for r in rows]
 
     async def sticker_image(self, business_id: UUID, sticker_id: UUID, size: str = "full") -> bytes:
-        """A texted-in sticker's PNG, also once removed from Mine (copies on the board
+        """A texted-in sticker's PNG, also once removed from Ours (copies on the board
         stay); ``board`` is its small copy with outline and shadow, made the first time."""
 
         if size not in ("full", "board"):
@@ -1090,12 +1090,12 @@ class HouseholdPictures:
         return small
 
     async def remove_sticker(self, business_id: UUID, sticker_id: UUID) -> None:
-        """Takes a sticker out of Mine; any copy on the board stays up."""
+        """Takes a sticker out of Ours; any copy on the board stays up."""
 
         async with self._sessions() as session, session.begin():
             row = await session.get(HouseholdStickerRecord, sticker_id, with_for_update=True)
             if row is None or row.business_id != business_id or row.removed_at is not None:
-                raise PictureError("That sticker isn't in Mine.")
+                raise PictureError("That sticker isn't in Ours.")
             row.removed_at = self._clock()
 
     async def image(self, business_id: UUID, picture_id: UUID, size: str) -> bytes:

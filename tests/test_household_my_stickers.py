@@ -213,7 +213,7 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
     sent = _cut_out_jpeg()
     [first] = await pictures.intake(business_id, [(sent, "image/jpeg")])
     done = await pictures.process(business_id, [first], "Add sticker to pinboard")
-    assert done.reply == "Put the Dog sticker up on the board. Saved it in Mine too."
+    assert done.reply == "Put the Dog sticker up on the board. Saved it in Ours too."
     assert await pictures.cards(business_id) == []
     [mine] = await pictures.my_stickers(business_id)
     assert mine.title == "Dog sticker"
@@ -234,14 +234,14 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
     layout = await screen.layout(business_id)
     assert [s.kind for s in (layout.stickers or {}).values()] == ["mine:" + mine.id.hex]
 
-    # Texted again: still one in Mine, and no second copy goes up.
+    # Texted again: still one in Ours, and no second copy goes up.
     clock.advance(timedelta(minutes=5))
     reader.next.append(PictureReading("photo", "Murphy"))
     [second] = await pictures.intake(business_id, [(sent, "image/jpeg")])
     done = await pictures.process(business_id, [second], "sticker")
     assert done.reply == (
-        "The Dog sticker is already in Mine, so I didn't put up another. "
-        "Tap it in Stickers, then Mine, to put it up."
+        "The Dog sticker is already in Ours, so I didn't put up another. "
+        "Tap it in Stickers, then Ours, to put it up."
     )
     assert [s.id for s in await pictures.my_stickers(business_id)] == [mine.id]
     assert len((await screen.layout(business_id)).stickers or {}) == 1
@@ -253,7 +253,7 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
     reader.next.append(PictureReading("photo", "Dog"))
     [legacy_copy] = await pictures.intake(business_id, [(sent, "image/jpeg")])
     done = await pictures.process(business_id, [legacy_copy], "sticker")
-    assert done.reply.startswith("The Dog sticker is already in Mine")
+    assert done.reply.startswith("The Dog sticker is already in Ours")
     assert len((await screen.layout(business_id)).stickers or {}) == 1
     # Taken down, then texted again: it stays down.
     [up_key] = (await screen.layout(business_id)).stickers or {}
@@ -269,7 +269,7 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
         business_id, [(_cut_out_jpeg(plate="Just Married"), "image/jpeg")]
     )
     done = await pictures.process(business_id, [boat], "sticker")
-    assert done.reply == "Put the Just Married boat sticker up on the board. Saved it in Mine too."
+    assert done.reply == "Put the Just Married boat sticker up on the board. Saved it in Ours too."
     assert len(await pictures.my_stickers(business_id)) == 2
     [boat_mine] = [s for s in await pictures.my_stickers(business_id) if s.id != mine.id]
     await pictures.remove_sticker(business_id, boat_mine.id)
@@ -283,20 +283,20 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
     reader.next.append(PictureReading("photo", "Orange ball"))
     [ball] = await pictures.intake(business_id, [(_cut_out_png(), "image/png")])
     done = await pictures.process(business_id, [ball], "")
-    assert done.reply == "Put the Orange ball sticker up on the board. Saved it in Mine too."
+    assert done.reply == "Put the Orange ball sticker up on the board. Saved it in Ours too."
 
-    # Out of Mine; the board copies stay and still show.
+    # Out of Ours; the board copies stay and still show.
     await pictures.remove_sticker(business_id, mine.id)
     assert [s.title for s in await pictures.my_stickers(business_id)] == ["Orange ball sticker"]
     assert len((await screen.layout(business_id)).stickers or {}) == 2
     assert await pictures.sticker_image(business_id, mine.id)
     with pytest.raises(PictureError):
         await pictures.remove_sticker(business_id, mine.id)
-    # Texting it once more brings it back to Mine.
+    # Texting it once more brings it back to Ours.
     reader.next.append(PictureReading("photo", "Dog"))
     [third] = await pictures.intake(business_id, [(sent, "image/jpeg")])
     done = await pictures.process(business_id, [third], "sticker please")
-    assert done.reply == "Put the Dog sticker up on the board. Saved it in Mine too."
+    assert done.reply == "Put the Dog sticker up on the board. Saved it in Ours too."
     assert len(await pictures.my_stickers(business_id)) == 2
     assert len((await screen.layout(business_id)).stickers or {}) == 3
     assert MINE_MAX == 40
@@ -352,7 +352,7 @@ async def test_a_picture_pinned_then_called_a_sticker_becomes_one_and_undo_puts_
     said, made = await pictures.make_sticker(business_id, child)
     assert said == (
         "Took down the framed photo. Put the Child in suspenders sticker up on the board. "
-        "Saved it in Mine too."
+        "Saved it in Ours too."
     )
     assert await pictures.cards(business_id) == []
     [mine] = await pictures.my_stickers(business_id)
@@ -362,7 +362,7 @@ async def test_a_picture_pinned_then_called_a_sticker_becomes_one_and_undo_puts_
     with pytest.raises(PictureError, match="a sticker already"):
         await pictures.sticker_candidate(business_id)
 
-    # Undo: the sticker comes down and out of Mine, and the photo is back.
+    # Undo: the sticker comes down and out of Ours, and the photo is back.
     assert await pictures.unmake_sticker(business_id, made) == (
         "Took the sticker down and put the photo back up."
     )
@@ -370,9 +370,9 @@ async def test_a_picture_pinned_then_called_a_sticker_becomes_one_and_undo_puts_
     assert await pictures.my_stickers(business_id) == []
     assert not (await screen.layout(business_id)).stickers
 
-    # Made again: still one in Mine; an ordinary photo can't be lifted.
+    # Made again: still one in Ours; an ordinary photo can't be lifted.
     said, _ = await pictures.make_sticker(business_id, child)
-    assert said.endswith("Saved it in Mine too.")
+    assert said.endswith("Saved it in Ours too.")
     assert len(await pictures.my_stickers(business_id)) == 1
     reader.next.append(PictureReading("photo", "Murphy at the park"))
     [photo] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])

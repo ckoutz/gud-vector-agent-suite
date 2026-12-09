@@ -642,7 +642,7 @@ class HouseholdDinnerRoundRecord(Base):
 
 class HouseholdStickerRecord(Base):
     """A sticker the household texted in (a cut-out picture), kept in the
-    tray's Mine tab so it can go up again. Bytes live in object storage under
+    tray's Ours tab so it can go up again. Bytes live in object storage under
     its id ("original" as sent, "sticker" the transparent PNG); a removed one
     keeps its bytes, so copies still on the board keep showing."""
 

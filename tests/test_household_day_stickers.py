@@ -80,7 +80,7 @@ async def test_a_day_holds_one_sticker_and_every_year_counts_on_each_year(
     with pytest.raises(DayStickerError, match="Pick a sticker"):
         await days.add(business_id, eve, "hello", every_year=False)
     theirs = await _mine(factory, other_id, "Paper rose sticker")
-    with pytest.raises(DayStickerError, match="isn't in Mine"):
+    with pytest.raises(DayStickerError, match="isn't in Ours"):
         await days.add(business_id, date(2027, 8, 17), "mine:" + theirs.hex, every_year=False)
 
 
@@ -97,6 +97,10 @@ async def test_a_text_names_a_sticker_from_the_drawings_or_mine(
     assert await days.find(business_id, "tree") == ("tree", "tree")
     assert await days.find(business_id, "the cake sticker") == ("cake", "birthday cake")
     assert await days.find(business_id, "rose") == ("mine:" + rose.hex, "Paper rose")
+    assert await days.find(business_id, "the rose sticker from Ours") == (
+        "mine:" + rose.hex,
+        "Paper rose",
+    )
     assert await days.find(business_id, "🎂") == ("🎂", "🎂")
     # The drawing first, unless they say it's theirs.
     assert await days.find(business_id, "gold star") == ("star", "gold star")
