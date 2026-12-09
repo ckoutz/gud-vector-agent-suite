@@ -110,7 +110,7 @@ async def test_a_work_trip_moves_the_house_text_to_the_first_day_home(
     factory = postgres_session_factory
     business_id, ids = await _ready(factory, 12)
     texter = Texter()
-    away = {date(2026, 12, 12), date(2026, 12, 13)}
+    away = frozenset({date(2026, 12, 12), date(2026, 12, 13)})
     for day in (12, 13, 14, 15):
         morning, cam = _morning(factory, _at(day), away)
         cam.append(ids["Cam"])
