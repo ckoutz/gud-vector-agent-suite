@@ -306,7 +306,7 @@ class HouseholdHouse:
         start = today - timedelta(days=(today.weekday() - settings.day) % 7)
         # Once a week, even when the house day was just moved.
         if settings.sent is not None and (
-            settings.sent >= start or (today - settings.sent).days < 4
+            settings.sent >= start or (today - settings.sent).days < 2
         ):
             return None
         # Pushed past the house day only by days Cam was working.
