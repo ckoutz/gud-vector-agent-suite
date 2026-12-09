@@ -229,6 +229,11 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
     assert _alpha(board, (0, 0)) == 0
     assert await store.get(business_id, mine.id, "board") == small
     assert await pictures.sticker_image(business_id, mine.id, "board") == small
+    # The picker's copy: the board's, smaller still, made once and kept.
+    thumb = await pictures.sticker_image(business_id, mine.id, "thumb")
+    tiny = Image.open(io.BytesIO(thumb))
+    assert tiny.format == "WEBP" and max(tiny.size) <= 160
+    assert await store.get(business_id, mine.id, "thumb") == thumb
     with pytest.raises(PictureError):
         await pictures.sticker_image(business_id, mine.id, "huge")
     layout = await screen.layout(business_id)
@@ -299,7 +304,7 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
     assert done.reply == "Put the Dog sticker up on the board. Saved it in Ours too."
     assert len(await pictures.my_stickers(business_id)) == 2
     assert len((await screen.layout(business_id)).stickers or {}) == 3
-    assert MINE_MAX == 40
+    assert MINE_MAX == 500
 
 
 def _flag(top: tuple[int, int, int], bottom: tuple[int, int, int]) -> bytes:
