@@ -183,7 +183,10 @@ def _pickable(job: HouseJob, today: date) -> bool:
     if job.state in ("off", "fixed", "snoozed", "ok"):
         return False
     if job.state in ("due", "soon"):
-        return job.due_on is not None and job.due_on <= today + timedelta(days=7)
+        if job.due_on is None or job.due_on > today + timedelta(days=7):
+            return False
+        # A seasonal job comes up from a week before its season until it ends.
+        return not item.season or today.month in item.season or job.due_on > today
     # Not known yet: only small regular jobs with no setup question of their own
     # (or one asked already), in season.
     return (
