@@ -210,7 +210,12 @@ async def test_not_done_keeps_history_and_a_moved_day_sends_no_second_text(
     cam.append(ids["Cam"])
     await morning.send_due(texter)
     await house.set_settings(business_id, day=6)
-    morning, cam = _morning(factory, _at(13))
+    for day in (13, 14, 18):
+        morning, cam = _morning(factory, _at(day))
+        cam.append(ids["Cam"])
+        await morning.send_due(texter)
+    assert len([t for t in texter.sent if "house" in t[3]]) == 1
+    morning, cam = _morning(factory, _at(20))
     cam.append(ids["Cam"])
     await morning.send_due(texter)
-    assert len([t for t in texter.sent if "house" in t[3]]) == 1
+    assert len([t for t in texter.sent if "house" in t[3]]) == 2

@@ -106,6 +106,8 @@ class HouseSettings:
     #: The last weekly text: when it went and its numbered jobs and questions.
     sent: date | None
     week: tuple[tuple[int, str, str], ...]
+    #: The house day was changed since the last text.
+    moved: bool = False
 
 
 @dataclass(frozen=True)
@@ -257,7 +259,9 @@ class HouseholdHouse:
         )  # fmt: skip
         if row is None:
             return HouseSettings(True, 5, None, ())
-        return HouseSettings(row.house_on, row.house_day, sent, items)
+        return HouseSettings(
+            row.house_on, row.house_day, sent, items, bool(week and week.get("moved"))
+        )
 
     async def set_settings(
         self, business_id: UUID, *, on: bool | None = None, day: int | None = None
@@ -272,6 +276,8 @@ class HouseholdHouse:
             if on is not None:
                 row.house_on = on
             if day is not None:
+                if day != row.house_day and row.house_week:
+                    row.house_week = {**row.house_week, "moved": True}
                 row.house_day = day
             row.updated_at = self._clock()
 
@@ -306,7 +312,7 @@ class HouseholdHouse:
         start = today - timedelta(days=(today.weekday() - settings.day) % 7)
         # Once a week, even when the house day was just moved.
         if settings.sent is not None and (
-            settings.sent >= start or (today - settings.sent).days < 2
+            settings.sent >= start or (settings.moved and (today - settings.sent).days < 7)
         ):
             return None
         # Pushed past the house day only by days Cam was working.
