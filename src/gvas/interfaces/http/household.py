@@ -1471,7 +1471,7 @@ def create_household_display_router(
     @router.get(path + "/stickers/{sticker_id}")
     async def my_sticker(
         sticker_id: UUID,
-        size: Annotated[str, Query(pattern="^(full|board)$")] = "full",
+        size: Annotated[str, Query(pattern="^(full|board|thumb)$")] = "full",
         authorization: Annotated[str, Header()] = "",
     ) -> Response:
         household, _ = await opened(authorization)
@@ -1481,8 +1481,9 @@ def create_household_display_router(
             raise HTTPException(404, str(error), headers=_NO_STORE) from error
         return Response(
             content,
-            media_type="image/webp" if size == "board" else "image/png",
-            headers={"Cache-Control": "private, max-age=600", "X-Robots-Tag": "noindex"},
+            media_type="image/png" if size == "full" else "image/webp",
+            # A sticker's picture never changes, so the iPad keeps it a day.
+            headers={"Cache-Control": "private, max-age=86400", "X-Robots-Tag": "noindex"},
         )
 
     @router.delete(path + "/stickers/{sticker_id}", status_code=204)

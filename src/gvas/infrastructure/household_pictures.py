@@ -458,6 +458,8 @@ STICKER_SIDE = 600
 # (a share of each side) for the outline and shadow drawn on it.
 BOARD_STICKER_SIDE = 480
 BOARD_STICKER_MARGIN = 0.18
+#: The sticker picker's copy: the board's, this small, so a tab of Ours loads fast.
+THUMB_STICKER_SIDE = 160
 #: How far (brightness) from the plain background a pixel may be and still be background.
 PLAIN_NEAR = 18
 #: Along the edges: how near the background colour counts, the share of the edge
@@ -644,6 +646,13 @@ def _without_specks(alpha: Image.Image) -> Image.Image:
 
 
 class PillowPictureCleaner:
+    def thumb_sticker(self, board: bytes) -> bytes:
+        small = _opened(board).convert("RGBA")
+        small.thumbnail((THUMB_STICKER_SIDE, THUMB_STICKER_SIDE), Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        small.save(out, "WEBP", quality=80, method=4)
+        return out.getvalue()
+
     def board_sticker(self, png: bytes) -> bytes:
         subject = _opened(png).convert("RGBA")
         subject.thumbnail((BOARD_STICKER_SIDE, BOARD_STICKER_SIDE), Image.Resampling.LANCZOS)

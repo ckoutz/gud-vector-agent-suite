@@ -41,7 +41,7 @@ NO_LIFT_TIP = (
 NO_LIFT = NO_LIFT_TIP.replace(" picture.", " picture, so I didn't put it up.", 1)
 IMAGE_NAMES = ("original", "small", "large")
 #: Stickers kept in the tray's Ours tab (the board itself holds 30 of any kind).
-MINE_MAX = 40
+MINE_MAX = 500
 MINE_KIND = "mine:"
 # "sticker" in the text: a cut-out whose see-through part the phone sent as a plain colour.
 STICKER_WORD = re.compile(r"\bstickers?\b", re.IGNORECASE)
@@ -172,6 +172,10 @@ class PictureCleaner(Protocol):
     def board_sticker(self, png: bytes) -> bytes:
         """A sticker's small copy for the board, its white outline and soft shadow
         already drawn on (a WebP with BOARD_STICKER_MARGIN of room on every side)."""
+        ...
+
+    def thumb_sticker(self, board: bytes) -> bytes:
+        """The sticker picker's copy: the board's copy made small (a WebP)."""
         ...
 
 
@@ -1070,9 +1074,10 @@ class HouseholdPictures:
 
     async def sticker_image(self, business_id: UUID, sticker_id: UUID, size: str = "full") -> bytes:
         """A texted-in sticker's PNG, also once removed from Ours (copies on the board
-        stay); ``board`` is its small copy with outline and shadow, made the first time."""
+        stay); ``board`` is its small copy with outline and shadow, made the first time,
+        and ``thumb`` that copy smaller still, for the sticker picker."""
 
-        if size not in ("full", "board"):
+        if size not in ("full", "board", "thumb"):
             raise PictureError("No such sticker.")
         async with self._sessions() as session:
             row = await session.get(HouseholdStickerRecord, sticker_id)
@@ -1080,14 +1085,22 @@ class HouseholdPictures:
             raise PictureError("No such sticker.")
         if size == "full":
             return await self._store.get(business_id, sticker_id, "sticker")
+        if size == "thumb":
+            try:
+                return await self._store.get(business_id, sticker_id, "thumb")
+            except PictureError:
+                pass
         try:
-            return await self._store.get(business_id, sticker_id, "board")
+            board = await self._store.get(business_id, sticker_id, "board")
         except PictureError:
-            pass
-        png = await self._store.get(business_id, sticker_id, "sticker")
-        small = self._cleaner.board_sticker(png)
-        await self._store.put(business_id, sticker_id, "board", small, "image/webp")
-        return small
+            png = await self._store.get(business_id, sticker_id, "sticker")
+            board = self._cleaner.board_sticker(png)
+            await self._store.put(business_id, sticker_id, "board", board, "image/webp")
+        if size == "board":
+            return board
+        thumb = self._cleaner.thumb_sticker(board)
+        await self._store.put(business_id, sticker_id, "thumb", thumb, "image/webp")
+        return thumb
 
     async def remove_sticker(self, business_id: UUID, sticker_id: UUID) -> None:
         """Takes a sticker out of Ours; any copy on the board stays up."""
