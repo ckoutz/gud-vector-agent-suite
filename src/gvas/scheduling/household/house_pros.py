@@ -151,23 +151,34 @@ def pros_text(item: HouseItem, found: ProList, profile: HouseProfile) -> str:
 
 def pros_sms(item: HouseItem, found: ProList, profile: HouseProfile) -> str:
     """``pros_text`` sized for one text (under 640 characters): why each is
-    listed is cut short, and the draft comes when he asks for it."""
+    listed is cut short (or left out if it won't fit), and the draft comes when
+    he asks for it."""
 
     trade = found.trade
-    lines = [f'{trade.name}s near {profile.zip or "Concord"} for "{item.name[:50]}":']
-    if not found.pros:
-        lines.append("I couldn't find any with a license shown. Ask neighbours or Nextdoor.")
-    for n, p in enumerate(found.pros, 1):
-        bits = [b for b in (p.phone, f"lic {p.license}" if p.license else "") if b]
-        why = p.why if len(p.why) <= 50 else p.why[:49].rstrip() + "…"
-        lines.append(f"{n}. {p.name[:40]}" + (f" ({', '.join(bits)})" if bits else "")
-                     + (f": {why}" if why else ""))  # fmt: skip
     rrp = ", lead-safe (RRP)" if lead_flag(item, profile.built) else ""
-    lines.append(f"Check the {trade.license.split(' (')[0]} license at cslb.ca.gov; "
-                 f"ask for insurance{rrp} and a written quote.")  # fmt: skip
-    lines.append("Names to check, not recommendations; license, insurance and reviews unconfirmed.")
-    lines.append('Reply "draft" for a request to send yourself.')
-    return "\n".join(lines)
+
+    def said(why_size: int) -> str:
+        lines = [f'{trade.name}s near {profile.zip or "Concord"} for "{item.name[:50]}":']
+        if not found.pros:
+            lines.append("I couldn't find any with a license shown. Ask neighbours or Nextdoor.")
+        for n, p in enumerate(found.pros, 1):
+            bits = [b for b in (p.phone[:16], f"lic {p.license}" if p.license else "") if b]
+            why = p.why if len(p.why) <= why_size else p.why[: why_size - 1].rstrip() + "…"
+            lines.append(f"{n}. {p.name[:40]}" + (f" ({', '.join(bits)})" if bits else "")
+                         + (f": {why}" if why and why_size else ""))  # fmt: skip
+        lines.append(f"Check the {trade.license.split(' (')[0]} license at cslb.ca.gov; "
+                     f"ask for insurance{rrp} and a written quote.")  # fmt: skip
+        lines.append(
+            "Names to check, not recommendations: license, insurance, reviews unconfirmed."
+        )
+        lines.append('Reply "draft" for a request to send yourself.')
+        return "\n".join(lines)
+
+    for size in (50, 30, 0):
+        text = said(size)
+        if len(text) < 640:
+            return text
+    return text[:639]
 
 
 class HouseholdHousePros:
