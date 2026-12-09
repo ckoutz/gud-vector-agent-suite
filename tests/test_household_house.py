@@ -191,3 +191,26 @@ async def test_a_tick_on_the_screen_marks_it_done_and_a_second_puts_it_back(
     assert job.last_done == date(2026, 12, 12)
     job = await house.tick(business_id, "dryer_vent", done=False)
     assert job.last_done == date(2025, 6, 1)
+
+
+@pytest.mark.asyncio
+async def test_not_done_keeps_history_and_a_moved_day_sends_no_second_text(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    business_id, ids = await _ready(factory, 12)
+    house = HouseholdHouse(factory, clock=lambda: _at(12, 15))
+    await house.edit(business_id, "dryer_vent", last_done=date(2025, 6, 1))
+    await house.answer(business_id, "dryer_vent", "not_done")
+    assert (await house.job(business_id, "dryer_vent", date(2026, 12, 12))).last_done == date(
+        2025, 6, 1
+    )
+    texter = Texter()
+    morning, cam = _morning(factory, _at(12))
+    cam.append(ids["Cam"])
+    await morning.send_due(texter)
+    await house.set_settings(business_id, day=6)
+    morning, cam = _morning(factory, _at(13))
+    cam.append(ids["Cam"])
+    await morning.send_due(texter)
+    assert len([t for t in texter.sent if "house" in t[3]]) == 1
