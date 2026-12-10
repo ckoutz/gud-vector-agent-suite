@@ -332,8 +332,9 @@ class HouseholdDisplayEventChangeRecord(Base):
 
 class HouseholdPictureRecord(Base):
     """A picture texted to the household number, pinned on the cork board.
-    ``state``: new (not read yet), board, shelf, or back (the back of the card
-    ``back_of``, shown only with it). Bytes live in object storage;
+    ``state``: new (not read yet), ask (an invitation waiting for Cam to say
+    Pinboard, calendar or both; not shown), board, shelf, or back (the back of
+    the card ``back_of``, shown only with it). Bytes live in object storage;
     after ``deleted_at`` + 24 hours they are deleted and ``purged_at`` is set."""
 
     __tablename__ = "household_pictures"
@@ -367,6 +368,12 @@ class HouseholdPictureRecord(Base):
     back_of: Mapped[UUID | None] = mapped_column(
         ForeignKey("household_pictures.id", ondelete="CASCADE"), index=True
     )
+    #: While asking: how the question names it ("Maya's party, Sat Dec 19, 2 to 4 PM").
+    ask_said: Mapped[str | None] = mapped_column(String(200))
+    #: While asking: the add-an-event request for the calendar answer.
+    ask_event: Mapped[str | None] = mapped_column(Text)
+    #: The one re-ask the next morning (or an answer of neither): no more asking.
+    asked_again_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class HouseholdApprovalDeviceRecord(Base):

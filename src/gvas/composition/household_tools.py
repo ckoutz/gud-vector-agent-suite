@@ -87,6 +87,7 @@ from gvas.scheduling.household.pictures import (
     PictureError,
     Processed,
     category_name,
+    invite_choice,
 )
 from gvas.scheduling.household.records import HouseholdReminderRecord, HouseholdReminderSendRecord
 from gvas.scheduling.household.reminders import (
@@ -2667,6 +2668,18 @@ class HouseholdAwareAnswering:
             approved := await self._approval(UUID(str(business_id)), text, conversation_ref)
         ):
             return approved
+        if self._pictures is not None and (choice := invite_choice(text)) is not None:
+            chosen = await self._pictures.choose(UUID(str(business_id)), choice)
+            if chosen is not None:
+                reply, events, then = chosen
+                for event in events:
+                    offer = plain_text(
+                        await self._mom_bot.answer(
+                            business_id, event, (), conversation_ref=conversation_ref
+                        )
+                    )
+                    reply = f"{reply} {offer}"
+                return f"{reply} {then}" if then else reply
         sender = await self._sender(UUID(str(business_id)), conversation_ref)
         if self._dinner is not None and sender is not None:
             plan = await self._dinner.tonight(UUID(str(business_id)))
