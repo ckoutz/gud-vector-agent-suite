@@ -285,6 +285,10 @@ def load_production_settings() -> ProductionSettings:
         pilot=PilotSettings(),
         telegram=TelegramSettings(),
     )
+    if settings.demo.mode and settings.pilot.enabled:
+        raise ProductionConfigurationError(
+            "GVAS_DEMO_MODE and GVAS_PILOT_ENABLED are separate services"
+        )
     if settings.demo.mode:
         _require_demo_isolation(settings)
         return settings

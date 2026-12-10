@@ -258,6 +258,13 @@ def test_the_pilot_refuses_gud_vectors_channels_and_live_stripe(
 
 
 @pytest.mark.usefixtures("pilot_environment")
+def test_the_pilot_is_never_also_a_demo(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GVAS_DEMO_MODE", "1")
+    with pytest.raises(ProductionConfigurationError, match="separate services"):
+        load_production_settings()
+
+
+@pytest.mark.usefixtures("pilot_environment")
 def test_the_pilot_needs_the_users_its_bot_is_locked_to(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GVAS_TELEGRAM_ALLOWED_USER_IDS", "")
     with pytest.raises(ProductionConfigurationError, match="GVAS_TELEGRAM_ALLOWED_USER_IDS"):
