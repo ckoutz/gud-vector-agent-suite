@@ -317,9 +317,11 @@ class HouseholdDinner:
             return text
         if await self._nudges.claim(business_id, key, plan.day, counts=True, text=text):
             for recipient in await self._reminders.recipients(business_id):
-                # A pilot person is asked only if their vote would count.
+                # A pilot person is asked only if their vote would count;
+                # tonight's pick goes to everyone.
                 if (
-                    recipient.phone.startswith(TELEGRAM_ADDRESS_PREFIX)
+                    plan.state != DECIDED
+                    and recipient.phone.startswith(TELEGRAM_ADDRESS_PREFIX)
                     and recipient.member_id not in plan.voters
                 ):
                     continue
