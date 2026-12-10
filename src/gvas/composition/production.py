@@ -847,7 +847,10 @@ def build_production_ports(
         attachments = NoAttachments()
         owner_replies = {
             TELEGRAM_SOURCE_NAMESPACE: TelegramOwnerReplyAdapter(
-                pilot_telegram(settings, client), session_factory, ledger
+                pilot_telegram(settings, client),
+                session_factory,
+                ledger,
+                TelegramLinks(session_factory),
             )
         }
     else:

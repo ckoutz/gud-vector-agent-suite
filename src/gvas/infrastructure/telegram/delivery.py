@@ -15,6 +15,7 @@ from gvas.infrastructure.delivery_ledger import SqlChannelDeliveryLedger
 from gvas.infrastructure.models import Conversation, OwnerChannelEndpoint
 from gvas.infrastructure.telegram.api import TelegramDeliveryError, TelegramSender
 from gvas.infrastructure.telegram.ingress import TELEGRAM_SOURCE_NAMESPACE
+from gvas.infrastructure.telegram.links import TelegramLinks
 
 
 class TelegramOwnerReplyAdapter:
@@ -26,12 +27,14 @@ class TelegramOwnerReplyAdapter:
         bot: TelegramSender,
         sessions: async_sessionmaker[AsyncSession],
         ledger: SqlChannelDeliveryLedger,
+        links: TelegramLinks,
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._bot = bot
         self._sessions = sessions
         self._ledger = ledger
+        self._links = links
         self._clock = clock
 
     async def send(
@@ -47,6 +50,13 @@ class TelegramOwnerReplyAdapter:
         chat_id = await self._chat(conversation_ref)
         if chat_id is None:
             raise TelegramDeliveryError("no telegram chat for this conversation")
+        if await self._links.stopped(chat_id):
+            # A reply queued before /stop is dropped, not sent.
+            receipt = DeliveryReceipt(
+                status=DeliveryStatus.FAILED, occurred_at=self._clock(), detail="stopped"
+            )
+            await self._ledger.record(key, receipt)
+            return receipt
         text = "\n".join(part.text for part in message.parts if isinstance(part, TextPart))
         if not text:
             raise TelegramDeliveryError("reply has no text")

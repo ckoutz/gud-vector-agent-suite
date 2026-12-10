@@ -175,6 +175,7 @@ async def test_replies_go_to_the_chat_the_text_came_from_once(
         LockedTelegram(bot, TelegramLock(frozenset({CAM}))),
         factory,
         SqlChannelDeliveryLedger(factory),
+        links,
     )
     ref = ConversationRef(
         business_id=BusinessId(family), external_conversation_id=telegram_conversation(CAM)
@@ -189,6 +190,10 @@ async def test_replies_go_to_the_chat_the_text_came_from_once(
     second = await adapter.send(ref, reply)
     assert bot.sent == [(CAM, "Soccer at 9.")]
     assert first.provider_message_id == second.provider_message_id == "1"
+    await links.stop(CAM)
+    later = reply.model_copy(update={"correlation_id": "reply-2"})
+    held = await adapter.send(ref, later)
+    assert held.detail == "stopped" and bot.sent == [(CAM, "Soccer at 9.")]
 
 
 @pytest.mark.asyncio
