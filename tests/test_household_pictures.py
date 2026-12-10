@@ -14,11 +14,13 @@ from gvas.infrastructure.household_pictures import (
     reading_of,
 )
 from gvas.scheduling.household.pictures import (
+    ASK,
     Box,
     HouseholdPictures,
     PictureError,
     PictureEvent,
     PictureReading,
+    invite_choice,
 )
 from scheduling_fixtures import Clock
 from test_household_reminders import _household
@@ -105,11 +107,16 @@ async def test_photo_invite_and_mail_cards(
     [invite] = await pictures.intake(business_id, [(_jpeg(), "image/png")])
     done = await pictures.process(business_id, [invite], "party for Emily")
     assert reader.captions[-1] == "party for Emily"
-    assert done.event_request == (
+    # Asked first: not on the board, nothing offered for the calendar yet.
+    assert done == type(done)(f"Maya's birthday, Sat Dec 19, 2 to 4 PM. {ASK}", None)
+    assert invite not in {c.id for c in await pictures.cards(business_id)}
+    assert await pictures.choose(business_id, "both") == (
+        "Pinned Maya's birthday on the board.",
         'Add "Maya\'s birthday" Sat Dec 19 from 2:00 PM to 4:00 PM, '
-        "location 45 Oak Street, Concord, RSVP by 2026-12-14, for Emily"
+        "location 45 Oak Street, Concord, RSVP by 2026-12-14, for Emily",
     )
     assert (await pictures.cards(business_id))[0].member_id == ids["Emily"]
+    assert await pictures.choose(business_id, "both") is None
 
     clock.advance(timedelta(minutes=1))
     reader.next.append(PictureReading("mail", "Dentist letter", unsure=True,
@@ -199,6 +206,7 @@ async def test_invites_go_to_the_shelf_the_day_after_unless_pinned(
         reader.next.append(PictureReading("invite", title, event=PictureEvent(date(2026, 12, 6))))
         invites += await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
         await pictures.process(business_id, invites[-1:], "")
+        await pictures.choose(business_id, "both")
     await pictures.pin(business_id, invites[1])
     clock.advance(timedelta(days=1))
     await pictures.sweep()
@@ -338,8 +346,10 @@ async def test_flyers_have_a_front_and_a_back(
     ]
     front, back = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")] * 2)
     done = await pictures.process(business_id, [front, back], "")
-    assert done.reply == "Pinned Maya's birthday on the board, with its back."
-    assert done.event_request is not None and "RSVP by 2026-12-14" in done.event_request
+    assert done.reply == f"Maya's birthday, Sat Dec 19, 2 to 4 PM. {ASK}"
+    assert await pictures.cards(business_id) == []
+    chosen = await pictures.choose(business_id, "both")
+    assert chosen is not None and chosen[1] is not None and "RSVP by 2026-12-14" in chosen[1]
     [card] = await pictures.cards(business_id)
     assert (card.id, card.back) == (front, back)
     assert await pictures.image(business_id, back, "large")
@@ -351,6 +361,10 @@ async def test_flyers_have_a_front_and_a_back(
     reader.next.append(PictureReading("invite", "Soccer party", event=party))
     [soccer] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
     await pictures.process(business_id, [soccer], "")
+    assert await pictures.choose(business_id, "board") == (
+        "Pinned Soccer party on the board; nothing goes on the calendar.",
+        None,
+    )
     clock.advance(timedelta(hours=1))
     [later] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
     reader.next.append(PictureReading("mail", "", cover=()))
@@ -394,6 +408,7 @@ async def test_unsure_backs_ask_and_dont_replace_an_event_offer(
     reader.next.append(PictureReading("invite", "Maya's birthday", event=party))
     [maya] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
     await pictures.process(business_id, [maya], "")
+    await pictures.choose(business_id, "both")
     # A picture two minutes later: the event offer stays; Oma only says how.
     clock.advance(timedelta(minutes=2))
     [other] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
@@ -433,9 +448,10 @@ async def test_a_back_with_the_date_offers_the_event_and_lends_its_date(
     reader.next.append(PictureReading("invite", "Bake sale", event=sale))
     [back] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
     done = await pictures.process(business_id, [back], "this is the back of the flyer")
-    assert done.pair_request is None
-    assert done.event_request is not None and "Bake sale" in done.event_request
-    assert done.reply.endswith('text "that\'s the back of Bake sale".')
+    # A dated invitation is asked about first, even one that may be a back.
+    assert done == type(done)(f"Bake sale, Sat Dec 12, 10 AM. {ASK}", None)
+    chosen = await pictures.choose(business_id, "both")
+    assert chosen is not None and chosen[1] is not None and "Bake sale" in chosen[1]
 
     # "that's the back of the bake sale": the newest card is the back.
     newest = await pictures.newest(business_id)
@@ -460,12 +476,14 @@ async def test_paper_is_cropped_to_its_edges_and_the_original_kept(
         PictureReading("invite", "Shelby and Kyle's wedding", event=wedding, crop=held)
     )
     [invite] = await pictures.intake(business_id, [(_paper(), "image/jpeg")])
-    done = await pictures.process(business_id, [invite], "")
-    assert done.event_request == (
+    await pictures.process(business_id, [invite], "")
+    done = await pictures.choose(business_id, "calendar")
+    assert done is not None and done[1] == (
         'Add "Shelby and Kyle\'s wedding" Sat May 8 from 4:00 PM to 9:00 PM, location McGowan '
         "Family Ranch, Moss Landing, notes Dinner and dancing to follow, for family"
     )
     [card] = await pictures.cards(business_id)
+    assert card.on_shelf
     # Cut just inside the card's own edges: no table left round it.
     assert card.paper and 360 <= card.width < 400 and 430 <= card.height < 480
     original = Image.open(io.BytesIO(await store.get(business_id, invite, "original")))
@@ -528,3 +546,108 @@ def test_dark_card_with_a_photo_on_it_held_over_a_brown_table_is_cut_to_the_card
     picture.save(out, format="JPEG", quality=92)
     card = PillowPictureCleaner().clean(out.getvalue(), (), Box(0.25, 0.15, 0.5, 0.7))
     assert card.paper and 450 <= card.width < 500 and 840 <= card.height < 900
+
+
+@pytest.mark.asyncio
+async def test_an_invitation_waits_for_cam_to_say_where_it_goes(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock(datetime(2026, 12, 5, 21, tzinfo=LA))
+    business_id, _ = await _household(postgres_session_factory, clock)
+    pictures, _, reader = _service(postgres_session_factory, clock)
+    party = PictureEvent(date(2026, 12, 19), time(14))
+
+    # A photo and an invitation in one text: the photo is pinned, the invitation asked about.
+    reader.next += [PictureReading("photo", "Murphy"), PictureReading("invite", "Maya's party",
+                                                                       event=party)]  # fmt: skip
+    photo, invite = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")] * 2)
+    done = await pictures.process(business_id, [photo], "")
+    done = await pictures.process(business_id, [invite], "")
+    assert done == type(done)(f"Maya's party, Sat Dec 19, 2 PM. {ASK}", None)
+    assert [c.id for c in await pictures.cards(business_id)] == [photo]
+    with pytest.raises(PictureError):
+        await pictures.pin(business_id, invite)
+    with pytest.raises(PictureError):
+        await pictures.find(business_id, "maya's party")
+
+    # "Neither" leaves it off both; a later answer in time still places it.
+    assert await pictures.choose(business_id, "neither") == (
+        "OK, Maya's party stays off the board and the calendar.",
+        None,
+    )
+    assert [c.id for c in await pictures.cards(business_id)] == [photo]
+    clock.advance(timedelta(hours=2))
+    assert await pictures.choose(business_id, "calendar") == (
+        "Kept Maya's party on the Shelf, off the board.",
+        'Add "Maya\'s party" Sat Dec 19 from 2:00 PM, for family',
+    )
+    assert {c.id: c.on_shelf for c in await pictures.cards(business_id)} == {
+        photo: False, invite: True
+    }  # fmt: skip
+
+    # Never answered: after the question (and its re-ask) runs out, it just stays off.
+    reader.next.append(PictureReading("invite", "Recital", event=party))
+    [recital] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    await pictures.process(business_id, [recital], "")
+    clock.advance(timedelta(hours=37))
+    assert await pictures.choose(business_id, "both") is None
+    await pictures.sweep()
+    assert recital not in {c.id for c in await pictures.cards(business_id)}
+
+
+def test_short_answers_to_the_invitation_question() -> None:
+    assert invite_choice("Both") == "both"
+    assert invite_choice("pinboard and calendar please") == "both"
+    assert invite_choice("Just calendar") == "calendar"
+    assert invite_choice("put it on the calendar") == "calendar"
+    assert invite_choice("pin board only") == "board"
+    assert invite_choice("Oma, just the Pinboard.") == "board"
+    assert invite_choice("neither") == "neither"
+    for other in ("yes", "no", "2", "what's on the calendar tomorrow?", "thanks", ""):
+        assert invite_choice(other) is None
+
+
+@pytest.mark.asyncio
+async def test_a_texted_answer_places_the_invitation_and_offers_the_event(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from gvas.composition.household_tools import HouseholdAwareAnswering
+    from gvas.domain.identifiers import BusinessId
+
+    class Asked:
+        def __init__(self) -> None:
+            self.texts: list[str] = []
+
+        async def answer(self, business_id: object, text: str, history: object = (), *,
+                         conversation_ref: str = "") -> str:  # fmt: skip
+            self.texts.append(text)
+            return "Add it to the calendar? Reply YES."
+
+    clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
+    business_id, _ = await _household(postgres_session_factory, clock)
+    pictures, _, reader = _service(postgres_session_factory, clock)
+    reader.next.append(
+        PictureReading("invite", "Maya's party", event=PictureEvent(date(2026, 12, 19), time(14)))
+    )
+    [invite] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    mom_bot = Asked()
+    router = HouseholdAwareAnswering(
+        Asked(), mom_bot, postgres_session_factory, pictures=pictures, clock=clock
+    )
+    household = BusinessId(business_id)
+    asked = await router.answer(household, f"[picture:{invite}]")
+    assert asked == f"Maya's party, Sat Dec 19, 2 PM. {ASK}" and mom_bot.texts == []
+
+    # A question about the calendar still goes to Oma as usual.
+    await router.answer(household, "what's on the calendar tomorrow?")
+    assert mom_bot.texts == ["what's on the calendar tomorrow?"]
+    assert await pictures.cards(business_id) == []
+
+    assert await router.answer(household, "Both please") == (
+        "Pinned Maya's party on the board. Add it to the calendar? Reply YES."
+    )
+    assert mom_bot.texts[-1] == 'Add "Maya\'s party" Sat Dec 19 from 2:00 PM, for family'
+    assert [c.id for c in await pictures.cards(business_id)] == [invite]
+    # Nothing waiting any more: "both" is just a text to Oma.
+    await router.answer(household, "both")
+    assert mom_bot.texts[-1] == "both"

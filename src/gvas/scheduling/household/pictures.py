@@ -4,7 +4,10 @@ Only the household's authorized phone can send them. The board shows at most
 BOARD_CARDS; when one more arrives the oldest unpinned card slides to the
 shelf (nothing is deleted). At most MAX_PINS cards are pinned; a pinned card
 never goes to the shelf. An invitation moves to the shelf the day after its
-event. Move to shelf and Put on board move a card by hand; one put on board
+event. An invitation with an upcoming date first waits off the board and off
+the calendar while Oma asks Cam: Pinboard and calendar, just calendar, or
+just Pinboard; unanswered, she asks once more the next morning, then leaves
+it. Move to shelf and Put on board move a card by hand; one put on board
 counts as the newest, and stays even after its event. A card is deleted only
 by text or a tap on the screen, and can be brought back for UNDO_FOR (the
 screen's Recently removed); after that the original and the cleaned copies
@@ -76,6 +79,16 @@ SIDES = re.compile(r"\b(front|back|both sides|two sides)\b", re.IGNORECASE)
 PAIR_WINDOW = timedelta(minutes=5)
 # Words that say what a card is, not which one.
 VAGUE = {"flyer", "invitation", "invite", "party", "card", "picture", "photo", "letter", "of"}
+#: An invitation with a date waits off the board and off the calendar until Cam says.
+ASK = "Pinboard and calendar, just calendar, or just Pinboard?"
+#: How long after the question (or the one re-ask) a short answer still means it.
+ASK_FOR = timedelta(hours=36)
+CHOICES = ("both", "calendar", "board", "neither")
+_CHOICE_WORDS = {
+    "both", "pinboard", "board", "pin", "calendar", "cal", "neither", "nothing", "skip",
+    "put", "it", "them", "that", "on", "in", "the", "just", "only", "and", "please",
+    "thanks", "thank", "you", "to", "add", "a", "ok", "okay", "oma", "hey",
+}  # fmt: skip
 
 
 class PictureError(Exception):
@@ -283,6 +296,44 @@ def event_request(title: str, event: PictureEvent, who: str) -> str:
     rsvp = f", RSVP by {event.rsvp.isoformat()}" if event.rsvp else ""
     notes = f", notes {event.notes}" if event.notes else ""
     return f'Add "{title}" {when}{place}{rsvp}{notes}, for {who or "family"}'
+
+
+def invite_choice(text: str) -> str | None:
+    """A short answer to Oma's invitation question ("both", "just calendar",
+    "pinboard only", "neither"), or None for anything else."""
+
+    words = re.findall(r"[a-z]+", text.lower().replace("pin board", "pinboard"))
+    if not words or len(words) > 8 or any(w not in _CHOICE_WORDS for w in words):
+        return None
+    said = set(words)
+    board = bool(said & {"pinboard", "board", "pin"})
+    calendar = bool(said & {"calendar", "cal"})
+    if "both" in said or (board and calendar):
+        return "both"
+    if calendar:
+        return "calendar"
+    if board:
+        return "board"
+    return "neither" if said & {"neither", "nothing", "skip"} else None
+
+
+def ask_said(title: str, event: PictureEvent) -> str:
+    """How the question names an invitation: "Maya's party, Sat Dec 19, 2 to 4 PM"."""
+
+    def at(when: time) -> str:
+        return _say_time(when).replace(":00 ", " ")
+
+    said = f"{title}, {event.day.strftime('%a %b ')}{event.day.day}"
+    if event.start:
+        start = at(event.start)
+        if event.end:
+            end = at(event.end)
+            # "2 to 4 PM"; "11 AM to 1 PM" keeps both halves of the day.
+            if start[-2:] == end[-2:]:
+                start = start[:-3]
+            start += f" to {end}"
+        said += f", {start}"
+    return said[:200]
 
 
 class HouseholdPictures:
@@ -503,8 +554,26 @@ class HouseholdPictures:
                 events[picture_id] = (title or "the event", event, who)
             elif cleaned is None:
                 pinned[-1] += " (as a text card; I couldn't hide the private bits on the picture)"
+        held = [k for k in made if k in events]
+        asked = await self._hold(business_id, held, events)
+        if asked:
+            keep = [i for i, k in enumerate(made) if k not in held]
+            pinned, made = [pinned[i] for i in keep], [made[i] for i in keep]
+        question = f"{'; '.join(asked)}. {ASK}" if asked else ""
         await self._make_room(business_id)
         requests = [event_request(*events[k]) for k in events]
+        if question and not pinned:
+            # Nothing pinned and nothing on the calendar until Cam answers.
+            reply = question
+            if stuck:
+                reply += " " + " ".join(stuck)
+            if unread:
+                count = "one picture" if unread == 1 else f"{unread} pictures"
+                reply += f" I couldn't read {count} just now; please send it again in a bit."
+            if failed:
+                many = "one picture" if failed == 1 else f"{failed} pictures"
+                reply += f" I couldn't open {many}."
+            return Processed(reply)
         if stuck and not pinned and not backs:
             return Processed(" ".join(stuck))
         if backs and not pinned:
@@ -540,6 +609,9 @@ class HouseholdPictures:
             reply += f" I couldn't read {count} just now; please send it again in a bit."
         if failed:
             reply += f" I couldn't open {'one picture' if failed == 1 else f'{failed} pictures'}."
+        if question:
+            reply += " " + question
+            pair = None
         if pair is not None and requests:
             # The add-an-event offer goes first; pairing is a text away.
             reply += f" If it's the back of {pair}, text \"that's the back of {pair}\"."
@@ -548,6 +620,72 @@ class HouseholdPictures:
             # Oma asks before joining them (the usual YES step).
             return Processed(reply, None, f"Put the newest picture on the back of {pair}.")
         return Processed(reply, requests[0] if requests else None)
+
+    async def _hold(
+        self,
+        business_id: UUID,
+        ids: Sequence[UUID],
+        events: dict[UUID, tuple[str, PictureEvent, str]],
+    ) -> list[str]:
+        """Takes invitations with an upcoming date off the board until Cam says
+        where they go (``choose``); their event offers wait with them."""
+
+        said: list[str] = []
+        async with self._sessions() as session, session.begin():
+            for picture_id in ids:
+                row = await session.get(HouseholdPictureRecord, picture_id)
+                title, event, who = events.pop(picture_id)
+                if row is None or row.deleted_at is not None:
+                    continue
+                row.state = "ask"
+                row.ask_said = ask_said(title, event)
+                row.ask_event = event_request(title, event, who)
+                said.append(row.ask_said)
+        return said
+
+    async def choose(self, business_id: UUID, choice: str) -> tuple[str, str | None] | None:
+        """Cam's answer to the invitation question: the reply and, for the
+        calendar, the add-an-event request (still with YES). None when no
+        question is waiting."""
+
+        if choice not in CHOICES:
+            raise PictureError("Say Pinboard and calendar, just calendar, or just Pinboard.")
+        now = self._clock()
+        async with self._sessions() as session, session.begin():
+            rows = [
+                row
+                for row in await session.scalars(
+                    select(HouseholdPictureRecord)
+                    .where(
+                        HouseholdPictureRecord.business_id == business_id,
+                        HouseholdPictureRecord.state == "ask",
+                        HouseholdPictureRecord.deleted_at.is_(None),
+                    )
+                    .order_by(HouseholdPictureRecord.created_at)
+                    .with_for_update()
+                )
+                if now - (row.asked_again_at or row.created_at) <= ASK_FOR
+            ]
+            if not rows:
+                return None
+            titles = " and ".join(row.title or "the invitation" for row in rows)
+            event = rows[0].ask_event if choice in ("both", "calendar") else None
+            for row in rows:
+                if choice == "neither":
+                    row.asked_again_at = now
+                    continue
+                row.state = "board" if choice in ("both", "board") else "shelf"
+                row.shelved_at = now if choice == "calendar" else None
+                row.ask_said = row.ask_event = None
+        if choice in ("both", "board"):
+            await self._make_room(business_id)
+        reply = {
+            "both": f"Pinned {titles} on the board.",
+            "board": f"Pinned {titles} on the board; nothing goes on the calendar.",
+            "calendar": f"Kept {titles} on the Shelf, off the board.",
+            "neither": f"OK, {titles} stays off the board and the calendar.",
+        }[choice]
+        return reply, event
 
     async def _recent_front(self, business_id: UUID, newest: UUID) -> tuple[str, bool] | None:
         """The invitation pinned just before ``newest`` (within PAIR_WINDOW)
@@ -650,7 +788,7 @@ class HouseholdPictures:
         query = select(HouseholdPictureRecord).where(
             HouseholdPictureRecord.business_id == business_id,
             HouseholdPictureRecord.deleted_at.is_(None),
-            HouseholdPictureRecord.state.not_in(("new", "back")),
+            HouseholdPictureRecord.state.not_in(("new", "back", "ask")),
         )
         if state:
             query = query.where(HouseholdPictureRecord.state == state)
@@ -676,7 +814,7 @@ class HouseholdPictures:
         self, session: AsyncSession, business_id: UUID, picture_id: UUID, *, lock: bool = False
     ) -> HouseholdPictureRecord:
         row = await session.get(HouseholdPictureRecord, picture_id, with_for_update=lock)
-        if row is None or row.business_id != business_id or row.state in ("new", "back"):
+        if row is None or row.business_id != business_id or row.state in ("new", "back", "ask"):
             raise PictureError("That card isn't on the board.")
         return row
 
@@ -881,7 +1019,7 @@ class HouseholdPictures:
         async with self._sessions() as session:
             query = select(HouseholdPictureRecord).where(
                 HouseholdPictureRecord.business_id == business_id,
-                HouseholdPictureRecord.state.not_in(("new", "back")),
+                HouseholdPictureRecord.state.not_in(("new", "back", "ask")),
                 HouseholdPictureRecord.purged_at.is_(None),
             )
             rows = list(await session.scalars(query))

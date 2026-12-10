@@ -1,6 +1,7 @@
 """Texts Oma starts herself: the 7 AM morning summary (also kept for the
 counter screen until noon), a nudge an hour before an appointment, a 5 PM
-nudge for to-dos due and still open, and the weekly house text (to Cam only).
+nudge for to-dos due and still open, the weekly house text (to Cam only), and
+the one next-morning re-ask about an invitation he hasn't placed (to Cam only).
 Never in quiet hours, each sent once, and at most ``NUDGES_PER_DAY`` of them a
 day."""
 
@@ -21,9 +22,11 @@ from gvas.scheduling.household.calendar import DisplayEvent, HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display_events import KEPT_OFF_SCREEN
 from gvas.scheduling.household.house import HouseholdHouse
+from gvas.scheduling.household.pictures import ASK
 from gvas.scheduling.household.records import (
     HouseholdDisplayLinkRecord,
     HouseholdNudgeRecord,
+    HouseholdPictureRecord,
     HouseholdTextConsentRecord,
 )
 from gvas.scheduling.household.reminders import (
@@ -262,6 +265,8 @@ class HouseholdMorning:
                 )
                 keys = [key] + [_appointment_key(e) for e in fresh]
                 sent += await self._send(texter, business_id, text, keys)
+        if MORNING_AT <= now.time() < MORNING_UNTIL:
+            sent += await self._ask_again(texter, business_id, zone, today)
         if CHORES_AT <= now.time() < CHORES_UNTIL:
             open_due = await self._due(business_id, zone, today)
             key = f"chores:{today.isoformat()}"
@@ -288,6 +293,46 @@ class HouseholdMorning:
             return 0
         sent = await self._send(texter, business_id, plan.text, [plan.key], only=cam)
         await self._house.sent(business_id, plan, today)
+        return sent
+
+    async def _ask_again(
+        self, texter: ReminderTexter | None, business_id: UUID, zone: ZoneInfo, today: date
+    ) -> int:
+        """Invitations Cam didn't place yesterday or before: asked once more,
+        to Cam's phone only; after that Oma leaves them off the board and calendar."""
+
+        try:
+            cam = await self._reminders.member_id(business_id, "Cam")
+        except ReminderError:
+            return 0
+        async with self._sessions() as session:
+            rows = [
+                row
+                for row in await session.scalars(
+                    select(HouseholdPictureRecord)
+                    .where(
+                        HouseholdPictureRecord.business_id == business_id,
+                        HouseholdPictureRecord.state == "ask",
+                        HouseholdPictureRecord.asked_again_at.is_(None),
+                        HouseholdPictureRecord.deleted_at.is_(None),
+                    )
+                    .order_by(HouseholdPictureRecord.created_at)
+                )
+                if row.created_at.astimezone(zone).date() < today
+            ]
+        if cam is None or not rows:
+            return 0
+        key = f"invite-ask:{today.isoformat()}"
+        said = "; ".join(row.ask_said or row.title or "the invitation" for row in rows)
+        text = f"Still holding {said}. {ASK} If not, I'll leave it off both."
+        if not await self.claim(business_id, key, today, counts=True, text=text):
+            return 0
+        sent = await self._send(texter, business_id, text, [key], only=cam)
+        async with self._sessions() as session, session.begin():
+            for row in rows:
+                fresh = await session.get(HouseholdPictureRecord, row.id)
+                if fresh is not None and fresh.asked_again_at is None:
+                    fresh.asked_again_at = self._clock()
         return sent
 
     async def _send(
