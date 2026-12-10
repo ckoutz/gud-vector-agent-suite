@@ -269,9 +269,12 @@ def create_pilot_setup_router(
         async def stripe_webhook(request: Request) -> JSONResponse:
             if int(request.headers.get("content-length") or 0) > MAX_EVENT_BYTES:
                 return JSONResponse({"status": "too_large"}, status_code=413)
-            body = await request.body()
-            if len(body) > MAX_EVENT_BYTES:
-                return JSONResponse({"status": "too_large"}, status_code=413)
+            # Read with a cap: an unsigned sender may leave out Content-Length.
+            body = b""
+            async for chunk in request.stream():
+                body += chunk
+                if len(body) > MAX_EVENT_BYTES:
+                    return JSONResponse({"status": "too_large"}, status_code=413)
             try:
                 changed = await payments.handle(body, request.headers.get(SIGNATURE_HEADER))
             except StripeSignatureError:
