@@ -83,7 +83,6 @@ VAGUE = {"flyer", "invitation", "invite", "party", "card", "picture", "photo", "
 ASK = "Pinboard and calendar, just calendar, or just Pinboard?"
 #: How long after the question (or the one re-ask) a short answer still means it.
 ASK_FOR = timedelta(hours=36)
-ASKED_TOGETHER = timedelta(minutes=5)
 CHOICES = ("both", "calendar", "board", "neither")
 _CHOICE_WORDS = {
     "both", "pinboard", "board", "pin", "calendar", "cal", "neither", "nothing", "skip",
@@ -560,7 +559,12 @@ class HouseholdPictures:
         if asked:
             keep = [i for i, k in enumerate(made) if k not in held]
             pinned, made = [pinned[i] for i in keep], [made[i] for i in keep]
-        question = f"{'; '.join(asked)}. {ASK}" if asked else ""
+        # One invitation per question, newest first; the next is asked after the answer.
+        question = f"{asked[-1]}. {ASK}" if asked else ""
+        if len(asked) > 1:
+            question += " Then I'll ask about the other " + (
+                "invitation." if len(asked) == 2 else f"{len(asked) - 1} invitations."
+            )
         await self._make_room(business_id)
         requests = [event_request(*events[k]) for k in events]
         if question and not pinned:
@@ -644,10 +648,13 @@ class HouseholdPictures:
                 said.append(row.ask_said)
         return said
 
-    async def choose(self, business_id: UUID, choice: str) -> tuple[str, tuple[str, ...]] | None:
-        """Cam's answer to the latest invitation question: the reply and, for
-        the calendar, the add-an-event requests (Oma's usual add step). None
-        when no question is waiting."""
+    async def choose(
+        self, business_id: UUID, choice: str
+    ) -> tuple[str, tuple[str, ...], str] | None:
+        """Cam's answer to the latest invitation question: the reply, for the
+        calendar the add-an-event request (Oma's usual add step), and the
+        question about the next invitation waiting, if any. None when no
+        question is waiting."""
 
         if choice not in CHOICES:
             raise PictureError("Say Pinboard and calendar, just calendar, or just Pinboard.")
@@ -674,22 +681,21 @@ class HouseholdPictures:
             ]
             if not rows:
                 return None
-            # Only the invitations in the latest question (one text, or one re-ask).
-            latest = max(asked(row) for row in rows)
-            rows = [row for row in rows if latest - asked(row) <= ASKED_TOGETHER]
-            titles = " and ".join(row.title or "the invitation" for row in rows)
-            events = tuple(
-                row.ask_event for row in rows if row.ask_event and choice in ("both", "calendar")
-            )
-            for row in rows:
-                if choice == "neither":
-                    # Answered: never asked again, never placed.
-                    row.ask_said = None
-                    row.asked_again_at = row.asked_again_at or now
-                    continue
+            # The invitation in the latest question; the rest wait their turn.
+            row = max(rows, key=lambda r: (asked(r), r.created_at))
+            waiting = [other for other in rows if other is not row]
+            titles = row.title or "the invitation"
+            events = (row.ask_event,) if row.ask_event and choice in ("both", "calendar") else ()
+            if choice == "neither":
+                # Answered: never asked again, never placed.
+                row.ask_said = None
+                row.asked_again_at = row.asked_again_at or now
+            else:
                 row.state = "board" if choice in ("both", "board") else "shelf"
                 row.shelved_at = now if choice == "calendar" else None
                 row.ask_said = row.ask_event = None
+            following = max(waiting, key=lambda r: (asked(r), r.created_at), default=None)
+            then = f"Next: {following.ask_said}. {ASK}" if following else ""
         if choice in ("both", "board"):
             await self._make_room(business_id)
         reply = {
@@ -698,7 +704,7 @@ class HouseholdPictures:
             "calendar": f"Kept {titles} on the Shelf, off the board.",
             "neither": f"OK, {titles} stays off the board and the calendar.",
         }[choice]
-        return reply, events
+        return reply, events, then
 
     async def _recent_front(self, business_id: UUID, newest: UUID) -> tuple[str, bool] | None:
         """The invitation pinned just before ``newest`` (within PAIR_WINDOW)

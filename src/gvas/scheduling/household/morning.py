@@ -323,8 +323,13 @@ class HouseholdMorning:
         if cam is None or not rows:
             return 0
         key = f"invite-ask:{today.isoformat()}"
-        said = "; ".join(row.ask_said or row.title or "the invitation" for row in rows)
-        text = f"Still holding {said}. {ASK} If not, I'll leave it off both."
+        # One at a time, newest first, as when they came in.
+        newest = rows[-1]
+        said = newest.ask_said or newest.title or "the invitation"
+        more = len(rows) - 1
+        others = "invitation" if more == 1 else f"{more} invitations"
+        later = f" Then I'll ask about the other {others}." if more else ""
+        text = f"Still holding {said}. {ASK} If not, I'll leave it off both.{later}"
         if not await self.claim(business_id, key, today, counts=True, text=text):
             return 0
         sent = await self._send(texter, business_id, text, [key], only=cam)

@@ -116,6 +116,7 @@ async def test_photo_invite_and_mail_cards(
             'Add "Maya\'s birthday" Sat Dec 19 from 2:00 PM to 4:00 PM, '
             "location 45 Oak Street, Concord, RSVP by 2026-12-14, for Emily",
         ),
+        "",
     )
     assert (await pictures.cards(business_id))[0].member_id == ids["Emily"]
     assert await pictures.choose(business_id, "both") is None
@@ -366,6 +367,7 @@ async def test_flyers_have_a_front_and_a_back(
     assert await pictures.choose(business_id, "board") == (
         "Pinned Soccer party on the board; nothing goes on the calendar.",
         (),
+        "",
     )
     clock.advance(timedelta(hours=1))
     [later] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
@@ -576,6 +578,7 @@ async def test_an_invitation_waits_for_cam_to_say_where_it_goes(
     assert await pictures.choose(business_id, "neither") == (
         "OK, Maya's party stays off the board and the calendar.",
         (),
+        "",
     )
     assert [c.id for c in await pictures.cards(business_id)] == [photo]
 
@@ -591,10 +594,12 @@ async def test_an_invitation_waits_for_cam_to_say_where_it_goes(
     assert await pictures.choose(business_id, "calendar") == (
         "Kept Recital on the Shelf, off the board.",
         ('Add "Recital" Sat Dec 19 from 2:00 PM, for family',),
+        f"Next: Bake sale, Sat Dec 19, 2 PM. {ASK}",
     )
     assert await pictures.choose(business_id, "board") == (
         "Pinned Bake sale on the board; nothing goes on the calendar.",
         (),
+        "",
     )
     assert {c.id: c.on_shelf for c in await pictures.cards(business_id)} == {
         photo: False, sale: False, recital: True
@@ -666,3 +671,27 @@ async def test_a_texted_answer_places_the_invitation_and_offers_the_event(
     # Nothing waiting any more: "both" is just a text to Oma.
     await router.answer(household, "both")
     assert mom_bot.texts[-1] == "both"
+
+
+@pytest.mark.asyncio
+async def test_two_invitations_a_minute_apart_are_asked_about_one_at_a_time(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
+    business_id, _ = await _household(postgres_session_factory, clock)
+    pictures, _, reader = _service(postgres_session_factory, clock)
+    party = PictureEvent(date(2026, 12, 19), time(14))
+    asked = []
+    for title in ("Recital", "Bake sale"):
+        reader.next.append(PictureReading("invite", title, event=party))
+        [one] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+        asked.append((await pictures.process(business_id, [one], "")).reply)
+        clock.advance(timedelta(minutes=1))
+    assert asked[1] == f"Bake sale, Sat Dec 19, 2 PM. {ASK}"
+    first = await pictures.choose(business_id, "both")
+    assert first is not None and first[0] == "Pinned Bake sale on the board."
+    assert first[1] == ('Add "Bake sale" Sat Dec 19 from 2:00 PM, for family',)
+    assert first[2] == f"Next: Recital, Sat Dec 19, 2 PM. {ASK}"
+    second = await pictures.choose(business_id, "neither")
+    assert second == ("OK, Recital stays off the board and the calendar.", (), "")
+    assert [c.title for c in await pictures.cards(business_id)] == ["Bake sale"]
