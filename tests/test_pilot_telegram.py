@@ -17,6 +17,7 @@ from gvas.composition.production import (
     build_production_runtime,
     load_production_settings,
 )
+from gvas.domain.enums import DeliveryStatus
 from gvas.domain.identifiers import BusinessId
 from gvas.domain.messages import ConversationRef, OutboundOwnerMessage, TextPart
 from gvas.infrastructure.delivery_ledger import SqlChannelDeliveryLedger
@@ -193,7 +194,8 @@ async def test_replies_go_to_the_chat_the_text_came_from_once(
     await links.stop(CAM)
     later = reply.model_copy(update={"correlation_id": "reply-2"})
     held = await adapter.send(ref, later)
-    assert held.detail == "stopped" and bot.sent == [(CAM, "Soccer at 9.")]
+    assert held.status is DeliveryStatus.DELIVERED and held.detail == "stopped"
+    assert bot.sent == [(CAM, "Soccer at 9.")]
 
 
 @pytest.mark.asyncio

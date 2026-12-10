@@ -51,9 +51,10 @@ class TelegramOwnerReplyAdapter:
         if chat_id is None:
             raise TelegramDeliveryError("no telegram chat for this conversation")
         if await self._links.stopped(chat_id):
-            # A reply queued before /stop is dropped, not sent.
+            # A reply queued before /stop is settled without being sent, so
+            # the worker neither retries it nor dead-letters it.
             receipt = DeliveryReceipt(
-                status=DeliveryStatus.FAILED, occurred_at=self._clock(), detail="stopped"
+                status=DeliveryStatus.DELIVERED, occurred_at=self._clock(), detail="stopped"
             )
             await self._ledger.record(key, receipt)
             return receipt
