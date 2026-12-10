@@ -2671,15 +2671,15 @@ class HouseholdAwareAnswering:
         if self._pictures is not None and (choice := invite_choice(text)) is not None:
             chosen = await self._pictures.choose(UUID(str(business_id)), choice)
             if chosen is not None:
-                reply, event = chosen
-                if event is None:
-                    return reply
-                offer = plain_text(
-                    await self._mom_bot.answer(
-                        business_id, event, (), conversation_ref=conversation_ref
+                reply, events = chosen
+                for event in events:
+                    offer = plain_text(
+                        await self._mom_bot.answer(
+                            business_id, event, (), conversation_ref=conversation_ref
+                        )
                     )
-                )
-                return f"{reply} {offer}"
+                    reply = f"{reply} {offer}"
+                return reply
         sender = await self._sender(UUID(str(business_id)), conversation_ref)
         if self._dinner is not None and sender is not None:
             plan = await self._dinner.tonight(UUID(str(business_id)))

@@ -83,6 +83,7 @@ VAGUE = {"flyer", "invitation", "invite", "party", "card", "picture", "photo", "
 ASK = "Pinboard and calendar, just calendar, or just Pinboard?"
 #: How long after the question (or the one re-ask) a short answer still means it.
 ASK_FOR = timedelta(hours=36)
+ASKED_TOGETHER = timedelta(minutes=5)
 CHOICES = ("both", "calendar", "board", "neither")
 _CHOICE_WORDS = {
     "both", "pinboard", "board", "pin", "calendar", "cal", "neither", "nothing", "skip",
@@ -244,7 +245,7 @@ class Card:
 @dataclass(frozen=True)
 class Processed:
     reply: str
-    # A plain request for Mom Bot's usual add-an-event step (with YES).
+    # A plain request for Mom Bot's usual add-an-event step.
     event_request: str | None = None
     # A plain request to put the newest card on another card's back (with YES).
     pair_request: str | None = None
@@ -643,14 +644,18 @@ class HouseholdPictures:
                 said.append(row.ask_said)
         return said
 
-    async def choose(self, business_id: UUID, choice: str) -> tuple[str, str | None] | None:
-        """Cam's answer to the invitation question: the reply and, for the
-        calendar, the add-an-event request (still with YES). None when no
-        question is waiting."""
+    async def choose(self, business_id: UUID, choice: str) -> tuple[str, tuple[str, ...]] | None:
+        """Cam's answer to the latest invitation question: the reply and, for
+        the calendar, the add-an-event requests (Oma's usual add step). None
+        when no question is waiting."""
 
         if choice not in CHOICES:
             raise PictureError("Say Pinboard and calendar, just calendar, or just Pinboard.")
         now = self._clock()
+
+        def asked(row: HouseholdPictureRecord) -> datetime:
+            return row.asked_again_at or row.created_at
+
         async with self._sessions() as session, session.begin():
             rows = [
                 row
@@ -659,20 +664,28 @@ class HouseholdPictures:
                     .where(
                         HouseholdPictureRecord.business_id == business_id,
                         HouseholdPictureRecord.state == "ask",
+                        HouseholdPictureRecord.ask_said.is_not(None),
                         HouseholdPictureRecord.deleted_at.is_(None),
                     )
                     .order_by(HouseholdPictureRecord.created_at)
                     .with_for_update()
                 )
-                if now - (row.asked_again_at or row.created_at) <= ASK_FOR
+                if now - asked(row) <= ASK_FOR
             ]
             if not rows:
                 return None
+            # Only the invitations in the latest question (one text, or one re-ask).
+            latest = max(asked(row) for row in rows)
+            rows = [row for row in rows if latest - asked(row) <= ASKED_TOGETHER]
             titles = " and ".join(row.title or "the invitation" for row in rows)
-            event = rows[0].ask_event if choice in ("both", "calendar") else None
+            events = tuple(
+                row.ask_event for row in rows if row.ask_event and choice in ("both", "calendar")
+            )
             for row in rows:
                 if choice == "neither":
-                    row.asked_again_at = now
+                    # Answered: never asked again, never placed.
+                    row.ask_said = None
+                    row.asked_again_at = row.asked_again_at or now
                     continue
                 row.state = "board" if choice in ("both", "board") else "shelf"
                 row.shelved_at = now if choice == "calendar" else None
@@ -685,7 +698,7 @@ class HouseholdPictures:
             "calendar": f"Kept {titles} on the Shelf, off the board.",
             "neither": f"OK, {titles} stays off the board and the calendar.",
         }[choice]
-        return reply, event
+        return reply, events
 
     async def _recent_front(self, business_id: UUID, newest: UUID) -> tuple[str, bool] | None:
         """The invitation pinned just before ``newest`` (within PAIR_WINDOW)

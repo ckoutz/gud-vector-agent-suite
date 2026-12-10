@@ -112,8 +112,10 @@ async def test_photo_invite_and_mail_cards(
     assert invite not in {c.id for c in await pictures.cards(business_id)}
     assert await pictures.choose(business_id, "both") == (
         "Pinned Maya's birthday on the board.",
-        'Add "Maya\'s birthday" Sat Dec 19 from 2:00 PM to 4:00 PM, '
-        "location 45 Oak Street, Concord, RSVP by 2026-12-14, for Emily",
+        (
+            'Add "Maya\'s birthday" Sat Dec 19 from 2:00 PM to 4:00 PM, '
+            "location 45 Oak Street, Concord, RSVP by 2026-12-14, for Emily",
+        ),
     )
     assert (await pictures.cards(business_id))[0].member_id == ids["Emily"]
     assert await pictures.choose(business_id, "both") is None
@@ -349,7 +351,7 @@ async def test_flyers_have_a_front_and_a_back(
     assert done.reply == f"Maya's birthday, Sat Dec 19, 2 to 4 PM. {ASK}"
     assert await pictures.cards(business_id) == []
     chosen = await pictures.choose(business_id, "both")
-    assert chosen is not None and chosen[1] is not None and "RSVP by 2026-12-14" in chosen[1]
+    assert chosen is not None and "RSVP by 2026-12-14" in chosen[1][0]
     [card] = await pictures.cards(business_id)
     assert (card.id, card.back) == (front, back)
     assert await pictures.image(business_id, back, "large")
@@ -363,7 +365,7 @@ async def test_flyers_have_a_front_and_a_back(
     await pictures.process(business_id, [soccer], "")
     assert await pictures.choose(business_id, "board") == (
         "Pinned Soccer party on the board; nothing goes on the calendar.",
-        None,
+        (),
     )
     clock.advance(timedelta(hours=1))
     [later] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
@@ -451,7 +453,7 @@ async def test_a_back_with_the_date_offers_the_event_and_lends_its_date(
     # A dated invitation is asked about first, even one that may be a back.
     assert done == type(done)(f"Bake sale, Sat Dec 12, 10 AM. {ASK}", None)
     chosen = await pictures.choose(business_id, "both")
-    assert chosen is not None and chosen[1] is not None and "Bake sale" in chosen[1]
+    assert chosen is not None and "Bake sale" in chosen[1][0]
 
     # "that's the back of the bake sale": the newest card is the back.
     newest = await pictures.newest(business_id)
@@ -480,7 +482,7 @@ async def test_paper_is_cropped_to_its_edges_and_the_original_kept(
     done = await pictures.choose(business_id, "calendar")
     assert done is not None and done[1] == (
         'Add "Shelby and Kyle\'s wedding" Sat May 8 from 4:00 PM to 9:00 PM, location McGowan '
-        "Family Ranch, Moss Landing, notes Dinner and dancing to follow, for family"
+        "Family Ranch, Moss Landing, notes Dinner and dancing to follow, for family",
     )
     [card] = await pictures.cards(business_id)
     assert card.on_shelf
@@ -570,29 +572,42 @@ async def test_an_invitation_waits_for_cam_to_say_where_it_goes(
     with pytest.raises(PictureError):
         await pictures.find(business_id, "maya's party")
 
-    # "Neither" leaves it off both; a later answer in time still places it.
+    # "Neither" leaves it off both, for good.
     assert await pictures.choose(business_id, "neither") == (
         "OK, Maya's party stays off the board and the calendar.",
-        None,
+        (),
     )
     assert [c.id for c in await pictures.cards(business_id)] == [photo]
-    clock.advance(timedelta(hours=2))
-    assert await pictures.choose(business_id, "calendar") == (
-        "Kept Maya's party on the Shelf, off the board.",
-        'Add "Maya\'s party" Sat Dec 19 from 2:00 PM, for family',
-    )
-    assert {c.id: c.on_shelf for c in await pictures.cards(business_id)} == {
-        photo: False, invite: True
-    }  # fmt: skip
 
-    # Never answered: after the question (and its re-ask) runs out, it just stays off.
+    # An answer goes to the latest question only.
+    clock.advance(timedelta(hours=1))
+    reader.next.append(PictureReading("invite", "Bake sale", event=party))
+    [sale] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    await pictures.process(business_id, [sale], "")
+    clock.advance(timedelta(hours=2))
     reader.next.append(PictureReading("invite", "Recital", event=party))
     [recital] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
     await pictures.process(business_id, [recital], "")
+    assert await pictures.choose(business_id, "calendar") == (
+        "Kept Recital on the Shelf, off the board.",
+        ('Add "Recital" Sat Dec 19 from 2:00 PM, for family',),
+    )
+    assert await pictures.choose(business_id, "board") == (
+        "Pinned Bake sale on the board; nothing goes on the calendar.",
+        (),
+    )
+    assert {c.id: c.on_shelf for c in await pictures.cards(business_id)} == {
+        photo: False, sale: False, recital: True
+    }  # fmt: skip
+
+    # Never answered: after the question (and its re-ask) runs out, it just stays off.
+    reader.next.append(PictureReading("invite", "Play", event=party))
+    [play] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
+    await pictures.process(business_id, [play], "")
     clock.advance(timedelta(hours=37))
     assert await pictures.choose(business_id, "both") is None
     await pictures.sweep()
-    assert recital not in {c.id for c in await pictures.cards(business_id)}
+    assert not {play, invite} & {c.id for c in await pictures.cards(business_id)}
 
 
 def test_short_answers_to_the_invitation_question() -> None:
