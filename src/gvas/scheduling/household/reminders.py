@@ -44,6 +44,8 @@ class YearlyDate:
     since: int | None
     #: The sticker its label shows (None: the cake or heart).
     sticker: str | None = None
+    #: Kept off the screen (private to the household member who added it).
+    private: bool = False
 
 
 class ReminderError(ValueError):
@@ -729,7 +731,15 @@ class HouseholdReminders:
             rows = await session.scalars(query.order_by(HouseholdYearlyRecord.month,
                                                         HouseholdYearlyRecord.day))  # fmt: skip
             return [
-                YearlyDate(UUID(str(r.event_id)), r.title, r.month, r.day, r.since, r.sticker)
+                YearlyDate(
+                    UUID(str(r.event_id)),
+                    r.title,
+                    r.month,
+                    r.day,
+                    r.since,
+                    r.sticker,
+                    bool(r.private),
+                )
                 for r in rows
             ]
 
