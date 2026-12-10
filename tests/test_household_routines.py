@@ -265,3 +265,31 @@ async def test_a_chore_comes_up_the_day_before_each_working_stretch(
     assert [d for d, _, _, _ in ahead] == [date(2026, 12, 9), date(2026, 12, 14)]
     clock.advance(timedelta(days=1))
     assert await rules.today(business_id) == []
+
+
+@pytest.mark.asyncio
+async def test_today_skips_assignment_lookup_once_already_decided(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 9, 8, tzinfo=LA))
+    business_id, ids = await _household(factory, clock)
+
+    class CountingCalendar(Calendar):
+        calls: int = 0
+
+        async def __call__(
+            self, business_id: UUID, start: date, end: date
+        ) -> tuple[dict[date, set[UUID]], bool]:
+            self.calls += 1
+            return await super().__call__(business_id, start, end)
+
+    cal = CountingCalendar()
+    rules = HouseholdChoreRules(factory, working=cal, clock=clock)
+    await rules.add(business_id, "Trash", kind="fixed", people=[ids["Cam"]], weekdays=WEDNESDAY)
+
+    first = await rules.today(business_id)
+    assert cal.calls == 1
+    second = await rules.today(business_id)
+    assert cal.calls == 1
+    assert second == first

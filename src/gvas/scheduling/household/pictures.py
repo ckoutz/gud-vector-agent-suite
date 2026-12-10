@@ -1304,7 +1304,9 @@ class HouseholdPictures:
             return "Took the sticker down and put the photo back up."
         return "Took the sticker down."
 
-    async def my_stickers(self, business_id: UUID) -> list[MySticker]:
+    async def my_stickers(
+        self, business_id: UUID, *, categories: Sequence[str] | None = None
+    ) -> list[MySticker]:
         """The stickers in Ours, newest first."""
 
         async with self._sessions() as session:
@@ -1317,14 +1319,14 @@ class HouseholdPictures:
                 .order_by(HouseholdStickerRecord.created_at.desc())
             )
             listed = list(rows)
-        categories = await self.categories(business_id)
+        cats = await self.categories(business_id) if categories is None else categories
         return [
             MySticker(
                 UUID(str(r.id)),
                 r.title,
                 r.width,
                 r.height,
-                r.category if r.category in categories else OTHER,
+                r.category if r.category in cats else OTHER,
             )
             for r in listed
         ]
