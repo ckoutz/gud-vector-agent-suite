@@ -88,9 +88,12 @@ class TelegramIngress:
         self._secret = secret
         self._lock = lock
 
-    async def handle(self, *, body: bytes, secret: str | None) -> TelegramIngressOutcome:
+    def verify(self, secret: str | None) -> None:
         if not hmac.compare_digest((secret or "").encode(), self._secret.encode()):
             raise TelegramSecretError("telegram secret token does not match")
+
+    async def handle(self, *, body: bytes, secret: str | None) -> TelegramIngressOutcome:
+        self.verify(secret)
         update = _decode(body)
         message = update.get("message")
         if not isinstance(message, Mapping):

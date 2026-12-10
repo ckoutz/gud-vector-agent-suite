@@ -18,10 +18,11 @@ def create_telegram_router(
 
     @router.post(path)
     async def telegram_webhook(request: Request) -> JSONResponse:
+        secret = request.headers.get(SECRET_HEADER)
         try:
-            outcome = await ingress.handle(
-                body=await request.body(), secret=request.headers.get(SECRET_HEADER)
-            )
+            # The secret is checked before the body is read.
+            ingress.verify(secret)
+            outcome = await ingress.handle(body=await request.body(), secret=secret)
         except TelegramSecretError:
             return JSONResponse({"status": "invalid_secret"}, status_code=401)
         except TelegramPayloadError:
