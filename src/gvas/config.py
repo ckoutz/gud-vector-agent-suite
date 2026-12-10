@@ -229,6 +229,15 @@ class HouseholdPushSettings(BaseSettings):
         return bool(self.vapid_private_key)
 
 
+class PilotSettings(BaseSettings):
+    """The friends' pilot, under ``GVAS_PILOT_*``: its own deployment and
+    database. Off unless set; Cameron's household service never sets it."""
+
+    model_config = SettingsConfigDict(env_prefix="GVAS_PILOT_", env_file=".env", extra="ignore")
+
+    enabled: bool = False
+
+
 class HouseholdScreenSettings(BaseSettings):
     """The counter screen, under ``GVAS_HOUSEHOLD_SCREEN_*``."""
 

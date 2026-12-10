@@ -345,11 +345,13 @@ class HouseholdPictures:
         cleaner: PictureCleaner,
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        categories: Sequence[str] = CATEGORIES,
     ) -> None:
         self._sessions = sessions
         self._store = store
         self._reader = reader
         self._cleaner = cleaner
+        self._starting_tabs = tuple(categories)
         self._clock = clock
         self._reminders = HouseholdReminders(sessions, clock=clock)
 
@@ -1335,7 +1337,7 @@ class HouseholdPictures:
         async with self._sessions() as session:
             row = await session.get(HouseholdSettingsRecord, business_id)
         saved = [c for c in (row.sticker_categories or []) if isinstance(c, str)] if row else []
-        listed = saved or list(CATEGORIES)
+        listed = saved or list(self._starting_tabs)
         return listed if OTHER in listed else [*listed, OTHER]
 
     async def _save_categories(self, business_id: UUID, listed: Sequence[str]) -> None:

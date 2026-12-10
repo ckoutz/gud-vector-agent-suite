@@ -63,13 +63,11 @@ from gvas.composition.dispatcher import OutboxCommandDispatcher, OutboxWorker
 from gvas.composition.failure_notices import NotifyExhaustedCommandService
 from gvas.composition.field_note_workflow import FieldNoteWorkflowHandler
 from gvas.composition.household_tools import (
-    MOM_BOT_PROMPT,
     HouseholdAwareAnswering,
     HouseholdEventPort,
     MomBotReadTools,
     mom_bot_change_tools,
 )
-from gvas.composition.household_tools import READ_TOOLS as MOM_BOT_READ_TOOLS
 from gvas.composition.intents import DeterministicIntentResolver
 from gvas.composition.owner_change_tools import (
     calendar_change_tools,
@@ -80,6 +78,7 @@ from gvas.composition.owner_change_tools import (
     settings_change_tools,
 )
 from gvas.composition.owner_invoice_tools import invoice_change_tools
+from gvas.composition.pilot import oma_words
 from gvas.composition.report_delivery import DeliverFieldNotesReportService
 from gvas.composition.report_email import EmailFieldNotesReportService
 from gvas.composition.report_publication import (
@@ -190,6 +189,9 @@ class ApplicationPorts:
     # Mom Bot deletes texted-in cancellations (Family and these people's calendars).
     household_display_events: HouseholdDisplayEvents | None = None
     household_editable: frozenset[str] = frozenset({"cam"})
+    # The friends' pilot deployment: Oma without the household's names or house
+    # jobs. Always False on Cameron's household service.
+    household_pilot: bool = False
     # Mom Bot's weather answers; absent means it says there's no forecast.
     household_forecast: FetchForecast | None = None
     # Oma's read-only lookup of local licensed pros for house jobs.
@@ -409,6 +411,7 @@ def build_application(
     answering: OwnerAnswering | None = owner_assistant
     mom_bot: OwnerAssistant | None = None
     if owner_assistant is not None and ports.owner_assistant is not None:
+        words = oma_words(ports.household_pilot)
         mom_bot = OwnerAssistant(
             unit_of_work_factory,
             ports.owner_assistant,
@@ -417,16 +420,18 @@ def build_application(
             ),
             ceilings=ceiling_guard,
             alerts=ports.owner_assistant_alerts,
-            changes=mom_bot_change_tools(
-                sessions,
-                events=ports.household_events,
-                pictures=ports.household_pictures,
-                display_events=ports.household_display_events,
-                editable=ports.household_editable,
-                now=now,
+            changes=words.changes(
+                mom_bot_change_tools(
+                    sessions,
+                    events=ports.household_events,
+                    pictures=ports.household_pictures,
+                    display_events=ports.household_display_events,
+                    editable=ports.household_editable,
+                    now=now,
+                )
             ),
-            read_tools=MOM_BOT_READ_TOOLS,
-            system_prompt=MOM_BOT_PROMPT,
+            read_tools=words.read_tools,
+            system_prompt=words.prompt,
             no_false_confirms=True,
             now=now,
         )
