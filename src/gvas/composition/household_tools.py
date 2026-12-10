@@ -2632,8 +2632,11 @@ class HouseholdAwareAnswering:
         pictures: HouseholdPictures | None = None,
         approvals: HouseholdApprovals | None = None,
         dinner: HouseholdDinner | None = None,
+        senders: Callable[[UUID, str], Awaitable[UUID | None]] | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
+        # Who a conversation that isn't a phone number is with (the pilot's Telegram).
+        self._senders = senders
         self._pictures = pictures
         self._approvals = approvals
         self._dinner = dinner
@@ -2716,7 +2719,9 @@ class HouseholdAwareAnswering:
             conversation = await _conversation(session, business_id, conversation_ref)
         phone = conversation.external_conversation_id.rpartition(":")[2] if conversation else ""
         if not phone.startswith("+"):
-            return None
+            if self._senders is None or conversation is None:
+                return None
+            return await self._senders(business_id, conversation.external_conversation_id)
         return await self._approvals.member_by_phone(business_id, phone)
 
     async def _picture(self, business_id: BusinessId, text: str, conversation_ref: str) -> str:

@@ -60,6 +60,7 @@ from gvas.config import (
 )
 from gvas.domain.identifiers import BusinessId
 from gvas.domain.ports import (
+    AttachmentAccessPort,
     CustomerQuoteDeliveryPort,
     CustomerTextDeliveryPort,
     OwnerReplyPort,
@@ -155,6 +156,11 @@ from gvas.infrastructure.stripe import (
     StripeSettings,
     StripeWebhookVerifier,
 )
+from gvas.infrastructure.telegram.api import LockedTelegram, TelegramBotApi
+from gvas.infrastructure.telegram.config import TelegramSettings
+from gvas.infrastructure.telegram.delivery import TelegramOwnerReplyAdapter
+from gvas.infrastructure.telegram.ingress import TELEGRAM_SOURCE_NAMESPACE, TelegramIngress
+from gvas.infrastructure.telegram.links import TelegramLinks
 from gvas.infrastructure.telnyx.api import TelnyxMessagingApiSender
 from gvas.infrastructure.telnyx.composition import (
     build_telnyx_owner_reply_adapter,
@@ -181,6 +187,7 @@ from gvas.interfaces.http.household import (
 from gvas.interfaces.http.owner import create_owner_router
 from gvas.interfaces.http.portal import create_portal_router
 from gvas.interfaces.http.public import PerIpRateLimiter, create_public_router
+from gvas.interfaces.http.telegram import create_telegram_router
 from gvas.interfaces.http.visits import create_visit_router
 from gvas.interfaces.logging_setup import configure_logging
 from gvas.scheduling.core.engine import SchedulingEngine
@@ -246,6 +253,8 @@ class ProductionSettings:
     demo: DemoSettings = field(default_factory=DemoSettings)
     google: GoogleCalendarSettings = field(default_factory=GoogleCalendarSettings)
     household_push: HouseholdPushSettings = field(default_factory=HouseholdPushSettings)
+    pilot: PilotSettings = field(default_factory=PilotSettings)
+    telegram: TelegramSettings = field(default_factory=TelegramSettings)
 
     def usage_ceilings(self) -> UsageCeilings:
         return UsageCeilings(
@@ -273,9 +282,14 @@ def load_production_settings() -> ProductionSettings:
         demo=DemoSettings(),
         google=GoogleCalendarSettings(),
         household_push=HouseholdPushSettings(),
+        pilot=PilotSettings(),
+        telegram=TelegramSettings(),
     )
     if settings.demo.mode:
         _require_demo_isolation(settings)
+        return settings
+    if settings.pilot.enabled:
+        _require_pilot_isolation(settings)
         return settings
     missing = [
         name
@@ -378,6 +392,72 @@ def _require_demo_isolation(settings: ProductionSettings) -> None:
         # production-tagged events are production's, so the demo needs its own name.
         raise ProductionConfigurationError(
             "demo mode with Stripe needs its own GVAS_STRIPE_DEPLOYMENT (e.g. demo)"
+        )
+
+
+def _require_pilot_isolation(settings: ProductionSettings) -> None:
+    """The friends' pilot is its own service and database, reached only by
+    its Telegram bot. It must hold none of Güd Vector's channels (Slack,
+    texts, Calendly, the portal, Google) and only a Stripe test key, and
+    before launch the bot needs the users it is locked to. Names only."""
+
+    telegram = settings.telegram
+    missing = [
+        name
+        for name, present in (
+            (
+                "GVAS_DATABASE_URL or DATABASE_URL",
+                "database_url" in settings.app.model_fields_set and bool(settings.app.database_url),
+            ),
+            ("GVAS_OPENAI_API_KEY", settings.openai.is_configured),
+            # E-mail is how Cameron hears a family is near its month's texts.
+            ("GVAS_RESEND_API_KEY", bool(settings.resend.api_key)),
+            ("GVAS_RESEND_FROM_ADDRESS", bool(settings.resend.from_address)),
+            ("GVAS_TELEGRAM_BOT_TOKEN", bool(telegram.bot_token)),
+            ("GVAS_TELEGRAM_WEBHOOK_SECRET", bool(telegram.webhook_secret)),
+            (
+                "GVAS_TELEGRAM_ALLOWED_USER_IDS",
+                telegram.launched or bool(telegram.allowed_user_ids.strip()),
+            ),
+        )
+        if not present
+    ]
+    if missing:
+        raise ProductionConfigurationError(f"missing required settings: {', '.join(missing)}")
+    try:
+        telegram.lock  # noqa: B018
+    except ValueError as error:
+        raise ProductionConfigurationError(
+            "GVAS_TELEGRAM_ALLOWED_USER_IDS must be numeric Telegram user ids"
+        ) from error
+    _require_managed_database(settings.app.database_url)
+    held = [
+        name
+        for name, present in (
+            ("GVAS_DEMO_MODE", settings.demo.mode),
+            ("GVAS_SLACK_SIGNING_SECRET", bool(settings.slack.signing_secret)),
+            ("GVAS_SLACK_BOT_TOKEN", bool(settings.slack.bot_token)),
+            ("GVAS_SLACK_INSTALLATIONS", bool(settings.slack.installations)),
+            *settings.telnyx.required_settings.items(),
+            ("GVAS_TELNYX_MESSAGING_PROFILE_ID", bool(settings.telnyx.messaging_profile_id)),
+            *settings.calendly.required_settings.items(),
+            ("GVAS_CALENDLY_WEBHOOK_SIGNING_KEY", bool(settings.calendly.webhook_signing_key)),
+            *settings.portal.required_settings.items(),
+            ("GVAS_GOOGLE_OAUTH_CLIENT_ID", bool(settings.google.oauth_client_id)),
+            ("GVAS_GOOGLE_OAUTH_CLIENT_SECRET", bool(settings.google.oauth_client_secret)),
+        )
+        if present
+    ]
+    if held:
+        raise ProductionConfigurationError(
+            f"the pilot holds none of Güd Vector's channels, so these must be unset: "
+            f"{', '.join(held)}"
+        )
+    _require_complete_stripe_checkout(settings.stripe)
+    secret_key = settings.stripe.secret_key
+    if secret_key and not secret_key.startswith(STRIPE_TEST_KEY_PREFIXES):
+        raise ProductionConfigurationError(
+            "the pilot only accepts a Stripe test-mode key in GVAS_STRIPE_SECRET_KEY"
         )
 
 
@@ -592,6 +672,12 @@ def _quote_drafting(
     return quote_drafting
 
 
+def pilot_telegram(settings: ProductionSettings, client: httpx.AsyncClient) -> LockedTelegram:
+    """The pilot bot; every send is held to the allowed users until launch."""
+
+    return LockedTelegram(TelegramBotApi(settings.telegram, client), settings.telegram.lock)
+
+
 def build_demo_ports(
     settings: ProductionSettings,
     client: httpx.AsyncClient,
@@ -711,7 +797,7 @@ def household_pictures(
 
     if not (settings.storage.is_configured and settings.openai.is_configured):
         return None
-    if PilotSettings().enabled:
+    if settings.pilot.enabled:
         return HouseholdPictures(
             session_factory,
             R2PictureStore(settings.storage),
@@ -749,25 +835,36 @@ def build_production_ports(
 ) -> ApplicationPorts:
     if settings.demo.mode:
         return build_demo_ports(settings, client, session_factory)
-    poster = SlackWebApiChatPoster(settings.slack, client)
-    attachments = SlackFileAttachmentAccess(settings.slack, client)
     usage_ledger = SqlUsageLedger(session_factory)
-    report_artifacts = ReportArtifactAccess(
-        DocxReportRenderer(), SqlReportUnitOfWorkFactory(session_factory)
-    )
     object_storage = R2ObjectStorage(settings.storage) if settings.storage.is_configured else None
     if object_storage is None:
         logger.warning("object storage not configured; published reports live in Slack only")
     ledger = SqlChannelDeliveryLedger(session_factory)
-    owner_replies: dict[str, OwnerReplyPort] = {
-        SLACK_SOURCE_NAMESPACE: build_slack_owner_reply_adapter(
-            poster,
-            session_factory,
-            ledger,
-            uploader=SlackWebApiFileUploader(settings.slack, client),
-            attachments=report_artifacts,
+    attachments: AttachmentAccessPort
+    owner_replies: dict[str, OwnerReplyPort]
+    if settings.pilot.enabled:
+        # The pilot's only channel is its launch-locked Telegram bot.
+        attachments = NoAttachments()
+        owner_replies = {
+            TELEGRAM_SOURCE_NAMESPACE: TelegramOwnerReplyAdapter(
+                pilot_telegram(settings, client), session_factory, ledger
+            )
+        }
+    else:
+        poster = SlackWebApiChatPoster(settings.slack, client)
+        attachments = SlackFileAttachmentAccess(settings.slack, client)
+        report_artifacts = ReportArtifactAccess(
+            DocxReportRenderer(), SqlReportUnitOfWorkFactory(session_factory)
         )
-    }
+        owner_replies = {
+            SLACK_SOURCE_NAMESPACE: build_slack_owner_reply_adapter(
+                poster,
+                session_factory,
+                ledger,
+                uploader=SlackWebApiFileUploader(settings.slack, client),
+                attachments=report_artifacts,
+            )
+        }
     channel_policies: tuple[ChannelWorkflowPolicy, ...] = ()
     customer_text: CustomerTextDeliveryPort | None = None
     if settings.telnyx.is_configured:
@@ -850,9 +947,10 @@ def build_production_ports(
             else None
         ),
         household_editable=HouseholdScreenSettings().editable,
-        household_pilot=(pilot := PilotSettings()).enabled,
+        household_pilot=(pilot := settings.pilot).enabled,
         household_paused=pilot.paused_ids if pilot.enabled else frozenset(),
         household_messages_per_month=pilot.messages_per_month if pilot.enabled else 0,
+        household_senders=TelegramLinks(session_factory).sender if pilot.enabled else None,
         household_forecast=open_meteo(client),
         household_pros=(
             OpenAIProFinder(settings.openai, client) if settings.openai.is_configured else None
@@ -922,12 +1020,24 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
         payments_off=None if sandboxes is None else sandboxes.is_sandbox,
     )
     on_activity = None if sandboxes is None else sandboxes.touch
-    # A demo has no Slack workspace, so it mounts no Slack Request URL.
+    # A demo or the pilot has no Slack workspace, so it mounts no Slack Request URL.
     routers = (
         []
-        if resolved.demo.mode
+        if resolved.demo.mode or resolved.pilot.enabled
         else [build_slack_event_router(application.ingest_service, resolved.slack)]
     )
+    if resolved.pilot.enabled:
+        routers.append(
+            create_telegram_router(
+                TelegramIngress(
+                    application.ingest_service,
+                    TelegramLinks(session_factory),
+                    pilot_telegram(resolved, client),
+                    secret=resolved.telegram.webhook_secret,
+                    lock=resolved.telegram.lock,
+                )
+            )
+        )
     if resolved.telnyx.is_configured:
         routers.append(
             build_telnyx_webhook_router(
@@ -957,8 +1067,8 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
     routers.append(
         create_household_display_router(
             (
-                PausedLinks(session_factory, pilot.paused_ids)
-                if (pilot := PilotSettings()).enabled
+                PausedLinks(session_factory, resolved.pilot.paused_ids)
+                if resolved.pilot.enabled
                 else HouseholdDisplayLinks(session_factory)
             ),
             HouseholdCalendar(session_factory),
