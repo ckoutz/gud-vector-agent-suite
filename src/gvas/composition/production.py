@@ -480,6 +480,10 @@ def _require_pilot_isolation(settings: ProductionSettings) -> None:
             "before launch GVAS_PILOT_PAYMENT_LINK must be a test-mode link "
             "(GVAS_PILOT_PAYMENTS_LIVE stays off)"
         )
+    if pilot.payment_link and pilot.payments_live and "/test_" in pilot.payment_link:
+        raise ProductionConfigurationError(
+            "GVAS_PILOT_PAYMENTS_LIVE needs a live GVAS_PILOT_PAYMENT_LINK, not a test one"
+        )
 
 
 def _require_complete_object_storage(storage: ObjectStorageSettings) -> None:

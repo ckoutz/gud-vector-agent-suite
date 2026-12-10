@@ -399,6 +399,7 @@ def test_the_pilot_mounts_its_setup_pages_api() -> None:
         ("https://buy.stripe.com/test_abc", "whsec_x", "", False),
         ("https://buy.stripe.com/abc", "whsec_x", "", True),
         ("https://buy.stripe.com/abc", "whsec_x", "true", False),
+        ("https://buy.stripe.com/test_abc", "whsec_x", "true", True),
         ("https://buy.stripe.com/test_abc", "", "", True),
         ("https://example.com/test_pay", "whsec_x", "", True),
     ],
