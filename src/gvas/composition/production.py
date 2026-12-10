@@ -106,7 +106,7 @@ from gvas.infrastructure.household_pictures import (
     R2PictureStore,
 )
 from gvas.infrastructure.object_storage import R2ObjectStorage
-from gvas.infrastructure.open_meteo import open_meteo
+from gvas.infrastructure.open_meteo import open_meteo, open_meteo_zip
 from gvas.infrastructure.openai_checklist_evidence import OpenAIChecklistEvidenceAnnotator
 from gvas.infrastructure.openai_contradiction_guard import OpenAIContradictionGuard
 from gvas.infrastructure.openai_intake_agent import OpenAIIntakeAgent
@@ -185,11 +185,13 @@ from gvas.interfaces.http.household import (
     create_household_google_router,
 )
 from gvas.interfaces.http.owner import create_owner_router
+from gvas.interfaces.http.pilot_setup import create_pilot_setup_router
 from gvas.interfaces.http.portal import create_portal_router
 from gvas.interfaces.http.public import PerIpRateLimiter, create_public_router
 from gvas.interfaces.http.telegram import create_telegram_router
 from gvas.interfaces.http.visits import create_visit_router
 from gvas.interfaces.logging_setup import configure_logging
+from gvas.pilot.families import PilotFamilies
 from gvas.scheduling.core.engine import SchedulingEngine
 from gvas.scheduling.field_service.booking import FieldServiceScheduling
 from gvas.scheduling.household.approvals import HouseholdApprovals
@@ -419,6 +421,7 @@ def _require_pilot_isolation(settings: ProductionSettings) -> None:
             ("GVAS_RESEND_FROM_ADDRESS", bool(settings.resend.from_address)),
             ("GVAS_TELEGRAM_BOT_TOKEN", bool(telegram.bot_token)),
             ("GVAS_TELEGRAM_WEBHOOK_SECRET", bool(telegram.webhook_secret)),
+            ("GVAS_TELEGRAM_BOT_USERNAME", bool(telegram.bot_username)),
             (
                 "GVAS_TELEGRAM_ALLOWED_USER_IDS",
                 telegram.launched or bool(telegram.allowed_user_ids.strip()),
@@ -1043,6 +1046,18 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
                     secret=resolved.telegram.webhook_secret,
                     lock=resolved.telegram.lock,
                 )
+            )
+        )
+        routers.append(
+            create_pilot_setup_router(
+                PilotFamilies(session_factory),
+                HouseholdCalendar(session_factory),
+                HouseholdChoreRules(session_factory),
+                HouseholdWeather(session_factory, None),
+                TelegramLinks(session_factory),
+                HouseholdDisplayLinks(session_factory),
+                open_meteo_zip(client),
+                telegram_bot=resolved.telegram.bot_username,
             )
         )
     if resolved.telnyx.is_configured:
