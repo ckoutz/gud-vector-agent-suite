@@ -22,9 +22,10 @@ from gvas.domain.identifiers import BusinessId
 from gvas.domain.messages import ConversationRef, OutboundOwnerMessage, TextPart
 from gvas.infrastructure.delivery_ledger import SqlChannelDeliveryLedger
 from gvas.infrastructure.models import InboundMessage
-from gvas.infrastructure.telegram.api import LockedTelegram
+from gvas.infrastructure.telegram.api import LockedTelegram, TelegramDeliveryError
 from gvas.infrastructure.telegram.config import TelegramLock
 from gvas.infrastructure.telegram.delivery import TelegramOwnerReplyAdapter
+from gvas.infrastructure.telegram.household_text import TelegramHouseholdTexter
 from gvas.infrastructure.telegram.ingress import (
     BAD_CODE_REPLY,
     NOT_LINKED_REPLY,
@@ -34,9 +35,14 @@ from gvas.infrastructure.telegram.ingress import (
     TelegramIngressResult,
     TelegramSecretError,
 )
-from gvas.infrastructure.telegram.links import TelegramLinks, telegram_conversation
+from gvas.infrastructure.telegram.links import (
+    TelegramLinks,
+    telegram_address,
+    telegram_conversation,
+)
 from gvas.infrastructure.unit_of_work import SqlUnitOfWorkFactory
 from gvas.scheduling.household.calendar import HouseholdCalendar
+from gvas.scheduling.household.reminders import HouseholdReminders
 from scheduling_fixtures import seed_business
 
 CAM, FRIEND, STRANGER = 1001, 2002, 3003
@@ -274,3 +280,80 @@ def test_the_pilot_needs_the_users_its_bot_is_locked_to(monkeypatch: pytest.Monk
     monkeypatch.setenv("GVAS_TELEGRAM_ALLOWED_USER_IDS", "cameron")
     with pytest.raises(ProductionConfigurationError, match="numeric"):
         load_production_settings()
+
+
+@pytest.mark.asyncio
+async def test_a_linked_telegram_gets_reminders_until_stop(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    ingress, links, _, family, member = await setup(factory, allowed=frozenset({CAM}))
+    reminders = HouseholdReminders(factory)
+    assert await reminders.recipients(family) == []
+    await ingress.handle(body=update(CAM, f"/start {await links.invite(family, member)}"),
+                         secret=SECRET)  # fmt: skip
+    assert [r.phone for r in await reminders.recipients(family)] == [telegram_address(CAM)]
+    await ingress.handle(body=update(CAM, "/stop", message_id=2), secret=SECRET)
+    assert await reminders.recipients(family) == []
+    await ingress.handle(body=update(CAM, "/start", message_id=3), secret=SECRET)
+    assert [r.phone for r in await reminders.recipients(family)] == [telegram_address(CAM)]
+
+
+@pytest.mark.asyncio
+async def test_reminders_go_once_to_a_linked_telegram_of_that_family_only(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    ingress, links, _, family, member = await setup(factory, allowed=frozenset({CAM, FRIEND}))
+    await ingress.handle(body=update(CAM, f"/start {await links.invite(family, member)}"),
+                         secret=SECRET)  # fmt: skip
+    bot = Bot()
+    texter = TelegramHouseholdTexter(
+        LockedTelegram(bot, TelegramLock(frozenset({CAM}))),
+        links,
+        SqlChannelDeliveryLedger(factory),
+    )
+    await texter.send(family, telegram_address(CAM), "Reminder: trash", key="r1")
+    await texter.send(family, telegram_address(CAM), "Reminder: trash", key="r1")
+    other = await seed_business(factory, "other-family")
+    await texter.send(other, telegram_address(CAM), "Reminder: other", key="r2")
+    await texter.send(family, telegram_address(FRIEND), "Reminder: unlinked", key="r3")
+    assert bot.sent == [(CAM, "Reminder: trash")]
+    with pytest.raises(TelegramDeliveryError):
+        await texter.send(family, "+15555550100", "Reminder: sms", key="r4")
+
+
+@pytest.mark.asyncio
+async def test_before_launch_a_linked_friend_gets_no_reminder(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    ingress, links, _, family, member = await setup(factory, allowed=frozenset({FRIEND}))
+    await ingress.handle(body=update(FRIEND, f"/start {await links.invite(family, member)}"),
+                         secret=SECRET)  # fmt: skip
+    bot = Bot()
+    texter = TelegramHouseholdTexter(
+        LockedTelegram(bot, TelegramLock(frozenset({CAM}))),
+        links,
+        SqlChannelDeliveryLedger(factory),
+    )
+    await texter.send(family, telegram_address(FRIEND), "Good morning", key="m1")
+    assert bot.sent == []
+
+
+@pytest.mark.usefixtures("pilot_environment")
+def test_the_pilot_worker_sends_household_messages_over_telegram() -> None:
+    from gvas.interfaces.worker import build_household_texter
+
+    runtime = build_production_runtime(load_production_settings())
+    texter = build_household_texter(runtime, async_sessionmaker())
+    assert isinstance(texter, TelegramHouseholdTexter)
+
+
+def test_the_households_texting_stays_cam_only() -> None:
+    from gvas.scheduling.household.reminders import may_text
+
+    assert may_text("Cam", "+15555550100")
+    assert not may_text("Emily", "+15555550101")
+    assert not may_text("Emily")
+    assert may_text("Alex", telegram_address(CAM))
