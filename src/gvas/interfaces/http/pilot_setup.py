@@ -52,7 +52,7 @@ class MemberOut(BaseModel):
 
 class ChoreIn(BaseModel):
     text: str = Field(min_length=1, max_length=120)
-    kind: str = "rotate"
+    kind: str = "fixed"
     people: list[UUID] = Field(min_length=1, max_length=10)
     weekdays: int = Field(ge=1, le=127)
 
