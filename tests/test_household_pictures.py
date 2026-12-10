@@ -692,6 +692,7 @@ async def test_two_invitations_a_minute_apart_are_asked_about_one_at_a_time(
     assert first is not None and first[0] == "Pinned Bake sale on the board."
     assert first[1] == ('Add "Bake sale" Sat Dec 19 from 2:00 PM, for family',)
     assert first[2] == f"Next: Recital, Sat Dec 19, 2 PM. {ASK}"
+    clock.advance(timedelta(hours=35))
     second = await pictures.choose(business_id, "neither")
     assert second == ("OK, Recital stays off the board and the calendar.", (), "")
     assert [c.title for c in await pictures.cards(business_id)] == ["Bake sale"]

@@ -695,7 +695,11 @@ class HouseholdPictures:
                 row.shelved_at = now if choice == "calendar" else None
                 row.ask_said = row.ask_event = None
             following = max(waiting, key=lambda r: (asked(r), r.created_at), default=None)
-            then = f"Next: {following.ask_said}. {ASK}" if following else ""
+            then = ""
+            if following is not None:
+                # Asked now: its answer window starts now (and it counts as asked again).
+                following.asked_again_at = now
+                then = f"Next: {following.ask_said}. {ASK}"
         if choice in ("both", "board"):
             await self._make_room(business_id)
         reply = {
