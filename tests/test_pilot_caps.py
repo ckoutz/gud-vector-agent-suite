@@ -179,21 +179,22 @@ async def test_a_paused_familys_screen_stops_opening(
 
 
 @pytest.mark.asyncio
-async def test_a_business_on_the_pilot_is_never_paused_or_capped() -> None:
+async def test_a_business_on_the_pilot_is_never_capped_and_a_listed_one_is_paused() -> None:
     async def business(business_id: UUID) -> bool:
         return False
 
-    oma, gus = Says(), BusinessId(uuid4())
+    oma, gus, listed = Says(), BusinessId(uuid4()), BusinessId(uuid4())
     gate = PilotGate(
         oma,
         Ledger(),
         is_family=business,
-        paused=frozenset({UUID(str(gus))}),
+        paused=frozenset({UUID(str(listed))}),
         per_month=1,
         alerts=None,
         now=lambda: NOW,
     )
     assert [await gate.answer(gus, "hi") for _ in range(3)] == ["ok"] * 3
+    assert await gate.answer(listed, "hi") == PAUSED_REPLY
 
 
 class Booking:

@@ -177,8 +177,8 @@ class PilotIntents:
 
 class PilotGate:
     """A pilot family's texts: a paused family gets only the paused note, and
-    past the month's cap only the cap note; neither reaches the AI. A
-    business's texts (Gus) pass straight through."""
+    past the month's cap only the cap note; neither reaches the AI. Only
+    families are capped; a business's texts (Gus) are never counted."""
 
     def __init__(
         self,
@@ -207,12 +207,14 @@ class PilotGate:
         *,
         conversation_ref: str = "",
     ) -> str:
-        family = UUID(str(business_id))
-        if await self._is_family(family):
-            if family in self._paused:
-                return PAUSED_REPLY
-            if self._per_month and not await self._counted(business_id):
-                return CAP_REPLY
+        if UUID(str(business_id)) in self._paused:
+            return PAUSED_REPLY
+        if (
+            self._per_month
+            and await self._is_family(UUID(str(business_id)))
+            and not await self._counted(business_id)
+        ):
+            return CAP_REPLY
         return await self._answering.answer(
             business_id, text, history, conversation_ref=conversation_ref
         )
