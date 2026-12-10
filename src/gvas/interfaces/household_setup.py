@@ -11,6 +11,8 @@
     gvas-household-setup consent --household <uuid> --member Cam --phone +1... \
         --source "Cameron, in person"        # Mom Bot may text this member
     gvas-household-setup consent --household <uuid> --member Cam --revoke
+    gvas-household-setup pilot-invite --name "Lee family"     # pilot service only
+    gvas-household-setup pilot-families
 
 Members are named exactly like the family account's Google calendars; the
 sign-in finds each calendar by that name. Vacation rings nest outer to
@@ -24,12 +26,13 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from gvas.config import GoogleCalendarSettings, Settings
+from gvas.config import GoogleCalendarSettings, PilotSettings, Settings
 from gvas.domain.owner import CalendarConnectError
 from gvas.infrastructure.db import create_engine, create_session_factory
 from gvas.infrastructure.household_google import household_connect_url
 from gvas.infrastructure.models import Business
 from gvas.infrastructure.web_push import new_vapid_key
+from gvas.pilot.families import SIGNUP_DAYS, PilotFamilies
 from gvas.scheduling.household.approvals import ApprovalError, HouseholdApprovals
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.display import HouseholdDisplayLinks
@@ -44,9 +47,29 @@ async def _run(arguments: argparse.Namespace) -> None:
         print(f"public key {public}")
         print("Set the private key on the web and worker services; it isn't shown again.")
         return
+    if arguments.command.startswith("pilot-") and not PilotSettings().enabled:
+        raise SystemExit("pilot commands run only on the pilot service (GVAS_PILOT_ENABLED)")
     engine = create_engine(Settings().database_url)
     try:
         sessions = create_session_factory(engine)
+        if arguments.command == "pilot-invite":
+            invite = await PilotFamilies(sessions).invite(
+                arguments.name, time_zone=arguments.time_zone
+            )
+            site = PilotSettings().site_url.rstrip("/")
+            print(f"family {arguments.name}: {invite.business_id}")
+            if site:
+                signup = f"{site}/pilot/join#{invite.code}"
+                print(f"signup link (works once, for {SIGNUP_DAYS} days): {signup}")
+            else:
+                print(f"signup code (works once, for {SIGNUP_DAYS} days): {invite.code}")
+            print("Send it only to that family; it isn't shown again.")
+            return
+        if arguments.command == "pilot-families":
+            for family in await PilotFamilies(sessions).families():
+                joined = f"joined {family.joined_at:%b %d}" if family.joined_at else "not joined"
+                print(f"{family.business_id}  {family.name}  ({joined})")
+            return
         if arguments.command == "create":
             now = datetime.now(UTC)
             household_id = uuid4()
@@ -257,6 +280,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     approve_revoke = commands.add_parser("approve-revoke")
     approve_revoke.add_argument("--household", required=True)
     approve_revoke.add_argument("--phone", required=True)
+    pilot_invite = commands.add_parser(
+        "pilot-invite", help="pilot service only: a new family and its one-time signup link"
+    )
+    pilot_invite.add_argument("--name", required=True)
+    pilot_invite.add_argument("--time-zone", default="America/Los_Angeles")
+    commands.add_parser("pilot-families", help="pilot service only: the families")
     consent = commands.add_parser("consent")
     consent.add_argument("--household", required=True)
     consent.add_argument("--member", required=True)

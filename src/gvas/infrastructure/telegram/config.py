@@ -21,6 +21,8 @@ class TelegramSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="GVAS_TELEGRAM_", env_file=".env", extra="ignore")
 
     bot_token: str = ""
+    #: The bot's @name without the @, for each person's t.me Start link.
+    bot_username: str = ""
     #: Telegram sends it back in ``X-Telegram-Bot-Api-Secret-Token``.
     webhook_secret: str = ""
     #: Comma-separated Telegram user ids; until launch, the only people the bot

@@ -242,6 +242,8 @@ class PilotSettings(BaseSettings):
     paused: str = ""
     #: Texts Oma answers per family per calendar month (UTC); 0 = no cap.
     messages_per_month: int = Field(default=300, ge=0)
+    #: Where the pilot's signup and setup pages are served, for signup links.
+    site_url: str = ""
 
     @property
     def paused_ids(self) -> frozenset[UUID]:

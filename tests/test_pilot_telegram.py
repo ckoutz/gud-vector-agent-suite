@@ -225,6 +225,7 @@ PILOT_ENVIRONMENT = {
     "GVAS_RESEND_FROM_ADDRESS": "oma@example.com",
     "GVAS_TELEGRAM_BOT_TOKEN": "123:not-a-real-token",
     "GVAS_TELEGRAM_WEBHOOK_SECRET": SECRET,
+    "GVAS_TELEGRAM_BOT_USERNAME": "oma_pilot_bot",
     "GVAS_TELEGRAM_ALLOWED_USER_IDS": str(CAM),
 }
 
@@ -382,3 +383,10 @@ def test_the_households_texting_stays_cam_only() -> None:
     assert not may_text("Emily", "+15555550101")
     assert not may_text("Emily")
     assert may_text("Alex", telegram_address(CAM))
+
+
+@pytest.mark.usefixtures("pilot_environment")
+def test_the_pilot_mounts_its_setup_pages_api() -> None:
+    runtime = build_production_runtime(load_production_settings())
+    paths = {getattr(route, "path", "") for route in runtime.app.routes}
+    assert {"/v1/pilot/join", "/v1/pilot/setup"} <= paths
