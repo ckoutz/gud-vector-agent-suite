@@ -230,7 +230,7 @@ class HouseholdChores:
                 names = await HouseholdReminders(self._sessions, clock=self._clock).names(
                     business_id
                 )
-                if not may_text(names.get(member_id, "")):
+                if not may_text(names.get(member_id, ""), phone):
                     phone = None
             if phone:
                 zone = await HouseholdReminders(self._sessions, clock=self._clock).zone(business_id)

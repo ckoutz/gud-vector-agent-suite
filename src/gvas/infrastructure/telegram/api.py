@@ -56,6 +56,9 @@ class LockedTelegram:
         self._sender = sender
         self._lock = lock
 
+    def allows(self, chat_id: int) -> bool:
+        return self._lock.allows(chat_id)
+
     async def send(self, chat_id: int, text: str) -> int | None:
         if not self._lock.allows(chat_id):
             logger.warning("telegram send held: not launched and not an allowed user")

@@ -4,15 +4,19 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.infrastructure.telegram.records import PilotTelegramLinkRecord
 from gvas.scheduling.core.messages import hash_action_token
-from gvas.scheduling.household.records import HouseholdMemberRecord
+from gvas.scheduling.household.records import HouseholdMemberRecord, HouseholdTextConsentRecord
+from gvas.scheduling.household.reminders import TELEGRAM_ADDRESS_PREFIX
 
 TELEGRAM_CONVERSATION_PREFIX = "telegram:"
 INVITE_DAYS = 7
+# A linked Telegram is kept as the person's texting address (TELEGRAM_ADDRESS_PREFIX),
+# so Oma's reminders and morning summary reach it like a phone.
+CONSENT_SOURCE = "telegram start"
 
 
 @dataclass(frozen=True)
@@ -23,6 +27,17 @@ class TelegramMember:
 
 def telegram_conversation(user_id: int) -> str:
     return f"{TELEGRAM_CONVERSATION_PREFIX}{user_id}"
+
+
+def telegram_address(user_id: int) -> str:
+    return f"{TELEGRAM_ADDRESS_PREFIX}{user_id}"
+
+
+def telegram_user(address: str) -> int | None:
+    prefix, _, user = address.partition(":")
+    if f"{prefix}:" != TELEGRAM_ADDRESS_PREFIX or not user.isdigit():
+        return None
+    return int(user)
 
 
 class TelegramLinks:
@@ -85,6 +100,7 @@ class TelegramLinks:
             if taken is not None:
                 return None
             row.telegram_user_id, row.chat_id, row.linked_at = user_id, chat_id, now
+            await _consent(session, row, now)
             return TelegramMember(row.business_id, row.member_id)
 
     async def member(self, user_id: int) -> TelegramMember | None:
@@ -124,6 +140,10 @@ class TelegramLinks:
             if row is None:
                 return False
             row.stopped_at = at
+            if at is None:
+                await _consent(session, row, self._clock())
+            else:
+                await _revoke(session, row, at)
             return True
 
     async def sender(self, business_id: UUID, conversation_id: str) -> UUID | None:
@@ -134,3 +154,33 @@ class TelegramLinks:
             return None
         found = await self.member(int(user))
         return found.member_id if found and found.business_id == business_id else None
+
+
+async def _revoke(session: AsyncSession, row: PilotTelegramLinkRecord, at: datetime) -> None:
+    await session.execute(
+        update(HouseholdTextConsentRecord)
+        .where(
+            HouseholdTextConsentRecord.business_id == row.business_id,
+            HouseholdTextConsentRecord.member_id == row.member_id,
+            HouseholdTextConsentRecord.revoked_at.is_(None),
+        )
+        .values(revoked_at=at)
+    )
+
+
+async def _consent(session: AsyncSession, row: PilotTelegramLinkRecord, at: datetime) -> None:
+    """The person's own /start is their yes to Oma's messages; it replaces
+    any earlier answer, as a texted yes does."""
+
+    assert row.telegram_user_id is not None
+    await _revoke(session, row, at)
+    session.add(
+        HouseholdTextConsentRecord(
+            id=uuid4(),
+            business_id=row.business_id,
+            member_id=row.member_id,
+            phone=telegram_address(row.telegram_user_id),
+            source=CONSENT_SOURCE,
+            consented_at=at,
+        )
+    )

@@ -24,6 +24,7 @@ from gvas.composition.production import (
     build_production_runtime,
     household_backups,
     household_pictures,
+    pilot_telegram,
     worker_identity,
 )
 from gvas.infrastructure.backups import Backups
@@ -39,6 +40,8 @@ from gvas.infrastructure.google_calendar import (
 )
 from gvas.infrastructure.household_dinner import OpenAIDinnerIdeas
 from gvas.infrastructure.open_meteo import open_meteo
+from gvas.infrastructure.telegram.household_text import TelegramHouseholdTexter
+from gvas.infrastructure.telegram.links import TelegramLinks
 from gvas.infrastructure.telnyx.api import TelnyxMessagingApiSender
 from gvas.infrastructure.telnyx.household_text import TelnyxHouseholdTexter
 from gvas.infrastructure.telnyx.installations import parse_telnyx_installations
@@ -50,7 +53,7 @@ from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.dinner import HouseholdDinner, flying_today
 from gvas.scheduling.household.morning import HouseholdMorning
 from gvas.scheduling.household.pictures import HouseholdPictures
-from gvas.scheduling.household.reminders import HouseholdReminders
+from gvas.scheduling.household.reminders import HouseholdReminders, ReminderTexter
 from gvas.scheduling.household.routines import HouseholdChoreRules
 from gvas.scheduling.household.weather import HouseholdWeather
 
@@ -161,9 +164,16 @@ async def _sync_calendars(
 
 def build_household_texter(
     runtime: ProductionRuntime, sessions: async_sessionmaker[AsyncSession]
-) -> TelnyxHouseholdTexter | None:
-    """Mom Bot's reminder texts, or None until a household number is set."""
+) -> ReminderTexter | None:
+    """Mom Bot's reminder texts, or None until a household number is set.
+    The pilot sends them over its launch-locked Telegram bot instead."""
 
+    if runtime.settings.pilot.enabled:
+        return TelegramHouseholdTexter(
+            pilot_telegram(runtime.settings, runtime.http_client),
+            TelegramLinks(sessions),
+            SqlChannelDeliveryLedger(sessions),
+        )
     telnyx = runtime.settings.telnyx
     if not (telnyx.is_configured and telnyx.household_installations):
         return None
@@ -175,7 +185,7 @@ def build_household_texter(
     )
 
 
-async def _send_reminders(reminders: HouseholdReminders, texter: TelnyxHouseholdTexter) -> None:
+async def _send_reminders(reminders: HouseholdReminders, texter: ReminderTexter) -> None:
     try:
         sent = await reminders.send_due(texter)
     except Exception:
@@ -185,7 +195,7 @@ async def _send_reminders(reminders: HouseholdReminders, texter: TelnyxHousehold
         logger.info("household reminders: %d sent", sent)
 
 
-async def _send_morning(morning: HouseholdMorning, texter: TelnyxHouseholdTexter | None) -> None:
+async def _send_morning(morning: HouseholdMorning, texter: ReminderTexter | None) -> None:
     try:
         sent = await morning.send_due(texter)
     except Exception:
@@ -195,14 +205,14 @@ async def _send_morning(morning: HouseholdMorning, texter: TelnyxHouseholdTexter
         logger.info("household morning texts: %d sent", sent)
 
 
-async def _send_dinner(dinner: HouseholdDinner, texter: TelnyxHouseholdTexter | None) -> None:
+async def _send_dinner(dinner: HouseholdDinner, texter: ReminderTexter | None) -> None:
     try:
         await dinner.send_due(texter)
     except Exception:
         logger.exception("household dinner failed; retrying next round")
 
 
-async def _send_todo_notices(todos: HouseholdChores, texter: TelnyxHouseholdTexter) -> None:
+async def _send_todo_notices(todos: HouseholdChores, texter: ReminderTexter) -> None:
     try:
         await todos.send_notices(texter)
     except Exception:
