@@ -12,7 +12,7 @@ from uuid import UUID
 from gvas.domain.enums import DeliveryStatus
 from gvas.domain.messages import DeliveryReceipt
 from gvas.infrastructure.delivery_ledger import SqlChannelDeliveryLedger
-from gvas.infrastructure.telegram.api import TelegramDeliveryError, TelegramSender
+from gvas.infrastructure.telegram.api import LockedTelegram, TelegramDeliveryError
 from gvas.infrastructure.telegram.links import TelegramLinks, telegram_user
 
 logger = logging.getLogger(__name__)
@@ -23,7 +23,7 @@ class TelegramHouseholdTexter:
 
     def __init__(
         self,
-        bot: TelegramSender,
+        bot: LockedTelegram,
         links: TelegramLinks,
         ledger: SqlChannelDeliveryLedger,
         *,
@@ -43,9 +43,13 @@ class TelegramHouseholdTexter:
         member = await self._links.member(user)
         if member is None or member.business_id != business_id:
             detail = "not linked to this family"
+        elif not self._bot.allows(user):
+            detail = "held until launch"
+        elif await self._bot.send(user, text) is None:
+            # Refused (e.g. rate-limited): the round is retried later.
+            raise TelegramDeliveryError("telegram refused the message")
         else:
-            sent = await self._bot.send(user, text)
-            detail = "sent" if sent is not None else "held until launch"
+            detail = "sent"
         if detail != "sent":
             logger.info("pilot telegram message not sent: %s", detail)
         await self._ledger.record(

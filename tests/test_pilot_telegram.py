@@ -323,6 +323,31 @@ async def test_reminders_go_once_to_a_linked_telegram_of_that_family_only(
         await texter.send(family, "+15555550100", "Reminder: sms", key="r4")
 
 
+class Refusing(Bot):
+    async def send(self, chat_id: int, text: str) -> int | None:
+        return None
+
+
+@pytest.mark.asyncio
+async def test_a_refused_reminder_is_tried_again(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    ingress, links, _, family, member = await setup(factory, allowed=frozenset({CAM}))
+    await ingress.handle(body=update(CAM, f"/start {await links.invite(family, member)}"),
+                         secret=SECRET)  # fmt: skip
+    ledger = SqlChannelDeliveryLedger(factory)
+    lock = TelegramLock(frozenset({CAM}))
+    refused = TelegramHouseholdTexter(LockedTelegram(Refusing(), lock), links, ledger)
+    with pytest.raises(TelegramDeliveryError):
+        await refused.send(family, telegram_address(CAM), "Reminder: trash", key="r1")
+    bot = Bot()
+    await TelegramHouseholdTexter(LockedTelegram(bot, lock), links, ledger).send(
+        family, telegram_address(CAM), "Reminder: trash", key="r1"
+    )
+    assert bot.sent == [(CAM, "Reminder: trash")]
+
+
 @pytest.mark.asyncio
 async def test_before_launch_a_linked_friend_gets_no_reminder(
     postgres_session_factory: async_sessionmaker[AsyncSession],
