@@ -26,6 +26,7 @@ from gvas.scheduling.household.records import (
     HouseholdDinnerSettingsRecord,
 )
 from gvas.scheduling.household.reminders import (
+    TELEGRAM_ADDRESS_PREFIX,
     HouseholdReminders,
     ReminderTexter,
     in_quiet_hours,
@@ -316,6 +317,12 @@ class HouseholdDinner:
             return text
         if await self._nudges.claim(business_id, key, plan.day, counts=True, text=text):
             for recipient in await self._reminders.recipients(business_id):
+                # A pilot person is asked only if their vote would count.
+                if (
+                    recipient.phone.startswith(TELEGRAM_ADDRESS_PREFIX)
+                    and recipient.member_id not in plan.voters
+                ):
+                    continue
                 await texter.send(
                     business_id, recipient.phone, text, key=f"{key}:{recipient.phone}"
                 )
