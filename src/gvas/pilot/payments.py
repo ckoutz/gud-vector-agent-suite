@@ -60,7 +60,8 @@ class PilotPayments:
         except (ValueError, KeyError, TypeError) as error:
             raise PilotPaymentPayloadError("not a Stripe event") from error
         record = self._families.record_payment
-        if kind == "checkout.session.completed":
+        # A delayed method (a bank debit) completes unpaid, then succeeds later.
+        if kind in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
             if item.get("payment_status") not in ("paid", "no_payment_required"):
                 return False
             try:
