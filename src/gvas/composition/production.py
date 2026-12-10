@@ -37,7 +37,7 @@ from gvas.application.public_quotes import DEFAULT_DEPLOYMENT
 from gvas.application.quotes import SiteAwareQuoteDelivery
 from gvas.composition import Application, ApplicationPorts, build_application
 from gvas.composition.household_tools import plain_text, without_name
-from gvas.composition.pilot import PILOT_CATEGORIES, PILOT_READER_PROMPT
+from gvas.composition.pilot import PILOT_CATEGORIES, PILOT_READER_PROMPT, PausedLinks
 from gvas.composition.report_publication import ReportArtifactAccess
 from gvas.config import (
     BackupSettings,
@@ -850,7 +850,9 @@ def build_production_ports(
             else None
         ),
         household_editable=HouseholdScreenSettings().editable,
-        household_pilot=PilotSettings().enabled,
+        household_pilot=(pilot := PilotSettings()).enabled,
+        household_paused=pilot.paused_ids if pilot.enabled else frozenset(),
+        household_messages_per_month=pilot.messages_per_month if pilot.enabled else 0,
         household_forecast=open_meteo(client),
         household_pros=(
             OpenAIProFinder(settings.openai, client) if settings.openai.is_configured else None
@@ -954,7 +956,11 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
         )
     routers.append(
         create_household_display_router(
-            HouseholdDisplayLinks(session_factory),
+            (
+                PausedLinks(session_factory, pilot.paused_ids)
+                if (pilot := PilotSettings()).enabled
+                else HouseholdDisplayLinks(session_factory)
+            ),
             HouseholdCalendar(session_factory),
             HouseholdChores(session_factory),
             weather=HouseholdWeather(session_factory, open_meteo(client)),

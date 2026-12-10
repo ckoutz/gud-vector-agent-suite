@@ -19,6 +19,8 @@ from gvas.domain.identifiers import BusinessId
 class UsageKind(StrEnum):
     TRANSCRIPTION_AUDIO_SECONDS = "transcription_audio_seconds"
     REVIEW_TOKENS = "review_tokens"
+    #: Texts a friends' pilot family sent Oma (counted only on the pilot).
+    PILOT_MESSAGES = "pilot_messages"
 
 
 def usage_month(at: datetime) -> date:
