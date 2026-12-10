@@ -244,6 +244,14 @@ class PilotSettings(BaseSettings):
     messages_per_month: int = Field(default=300, ge=0)
     #: Where the pilot's signup and setup pages are served, for signup links.
     site_url: str = ""
+    #: The Stripe-hosted Payment Link families pay on (card details never
+    #: reach us), its signing secret for the pilot's own webhook endpoint,
+    #: and the Stripe customer-portal login link for changing or cancelling.
+    payment_link: str = ""
+    stripe_webhook_secret: str = ""
+    billing_portal_link: str = ""
+    #: Off until Cameron's launch go: only a test-mode Payment Link is accepted.
+    payments_live: bool = False
 
     @property
     def paused_ids(self) -> frozenset[UUID]:

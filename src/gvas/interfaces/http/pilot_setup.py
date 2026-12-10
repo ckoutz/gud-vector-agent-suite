@@ -7,14 +7,18 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from typing import Annotated
+from urllib.parse import urlencode
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Header, HTTPException, Response
+from fastapi import APIRouter, Header, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from gvas.infrastructure.stripe.signature import SIGNATURE_HEADER, StripeSignatureError
 from gvas.infrastructure.telegram.links import INVITE_DAYS, TelegramLinks
 from gvas.pilot.families import PilotFamilies
+from gvas.pilot.payments import PilotPaymentPayloadError, PilotPayments
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.routines import HouseholdChoreRules
@@ -25,6 +29,7 @@ _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _ZIP = re.compile(r"^[0-9]{5}$")
 MAX_MEMBERS = 10
 MAX_CHORES = 30
+MAX_EVENT_BYTES = 256 * 1024
 
 FindZip = Callable[[str], Awaitable[HomePlace | None]]
 
@@ -75,6 +80,11 @@ class SetupOut(BaseModel):
     place: str | None
     chores: list[ChoreOut]
     telegram_bot: str
+    #: paid, unpaid, cancelled, or None before the first payment.
+    payment_status: str | None = None
+    #: Stripe's hosted page for this family ("" until payments are set up).
+    payment_link: str = ""
+    billing_portal_link: str = ""
 
 
 class StartLinkOut(BaseModel):
@@ -96,6 +106,9 @@ def create_pilot_setup_router(
     find_zip: FindZip,
     *,
     telegram_bot: str,
+    payment_link: str = "",
+    billing_portal_link: str = "",
+    payments: PilotPayments | None = None,
     path: str = "/v1/pilot",
     join_misses_per_minute: int = 10,
     monotonic: Callable[[], float] = time.monotonic,
@@ -150,6 +163,13 @@ def create_pilot_setup_router(
                 for r in await routines.rules(family)
             ],  # fmt: skip
             telegram_bot=telegram_bot,
+            payment_status=await families.payment(family),
+            payment_link=(
+                f"{payment_link}?{urlencode({'client_reference_id': str(family)})}"
+                if payment_link
+                else ""
+            ),
+            billing_portal_link=billing_portal_link,
         )
 
     @router.post(path + "/setup/members", response_model=MemberOut, status_code=201)
@@ -242,5 +262,22 @@ def create_pilot_setup_router(
         family = await family_of(authorization)
         issued = await screens.issue_code(family, "Counter")
         return ScreenCodeOut(code=issued.token)
+
+    if payments is not None:
+
+        @router.post(path + "/stripe/webhook")
+        async def stripe_webhook(request: Request) -> JSONResponse:
+            if int(request.headers.get("content-length") or 0) > MAX_EVENT_BYTES:
+                return JSONResponse({"status": "too_large"}, status_code=413)
+            body = await request.body()
+            if len(body) > MAX_EVENT_BYTES:
+                return JSONResponse({"status": "too_large"}, status_code=413)
+            try:
+                changed = await payments.handle(body, request.headers.get(SIGNATURE_HEADER))
+            except StripeSignatureError:
+                return JSONResponse({"status": "invalid_signature"}, status_code=400)
+            except PilotPaymentPayloadError:
+                return JSONResponse({"status": "invalid_payload"}, status_code=400)
+            return JSONResponse({"status": "recorded" if changed else "ignored"})
 
     return router

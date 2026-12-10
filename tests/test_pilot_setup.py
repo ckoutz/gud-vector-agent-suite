@@ -2,6 +2,11 @@
 their Telegram Start links, home, chores and a screen code, for that
 family only."""
 
+import hashlib
+import hmac
+import json
+import time
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -10,10 +15,12 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from gvas.infrastructure.stripe.signature import StripeWebhookVerifier
 from gvas.infrastructure.telegram.links import TelegramLinks
 from gvas.interfaces.household_setup import main as household_setup
 from gvas.interfaces.http.pilot_setup import create_pilot_setup_router
 from gvas.pilot.families import PilotFamilies
+from gvas.pilot.payments import PilotPayments
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.routines import HouseholdChoreRules
@@ -24,6 +31,23 @@ BOT = "oma_pilot_bot"
 
 async def find_zip(zip_code: str) -> HomePlace | None:
     return HomePlace("Pine Valley", 37.9, -122.0) if zip_code == "95000" else None
+
+
+STRIPE_SECRET = "whsec_pilot_test"  # noqa: S105
+PAY = "https://buy.stripe.com/test_abc"
+
+
+def stripe_post(
+    event: dict[str, object], *, secret: str = STRIPE_SECRET
+) -> tuple[bytes, dict[str, str]]:
+    body = json.dumps(event).encode()
+    now = str(int(time.time()))
+    mac = hmac.new(secret.encode(), now.encode() + b"." + body, hashlib.sha256).hexdigest()
+    return body, {"Stripe-Signature": f"t={now},v1={mac}", "Content-Type": "application/json"}
+
+
+def event(kind: str, item: Mapping[str, object], created: int) -> dict[str, object]:
+    return {"id": f"evt_{created}", "type": kind, "created": created, "data": {"object": item}}
 
 
 def client_for(factory: async_sessionmaker[AsyncSession]) -> httpx.AsyncClient:
@@ -38,6 +62,8 @@ def client_for(factory: async_sessionmaker[AsyncSession]) -> httpx.AsyncClient:
             HouseholdDisplayLinks(factory),
             find_zip,
             telegram_bot=BOT,
+            payment_link=PAY,
+            payments=PilotPayments(PilotFamilies(factory), StripeWebhookVerifier(STRIPE_SECRET)),
         )
     )
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://pilot")
@@ -181,3 +207,66 @@ def test_a_service_without_the_pilot_switch_has_no_pilot_pages(
     runtime = build_production_runtime(load_production_settings())
     paths = {getattr(route, "path", "") for route in runtime.app.routes}
     assert not any(path.startswith("/v1/pilot") or path.startswith("/telegram") for path in paths)
+
+
+@pytest.mark.asyncio
+async def test_stripe_events_set_only_that_familys_paid_status(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    families = PilotFamilies(factory)
+    async with client_for(factory) as http:
+        lee, lee_key = await joined(http, families, "Lee family")
+        kim, kim_key = await joined(http, families, "Kim family")
+        setup = (await http.get("/v1/pilot/setup", headers=lee_key)).json()
+        assert setup["payment_status"] is None
+        assert setup["payment_link"] == f"{PAY}?client_reference_id={lee}"
+
+        async def send(kind: str, item: Mapping[str, object], created: int) -> str:
+            body, headers = stripe_post(event(kind, item, created))
+            response = await http.post("/v1/pilot/stripe/webhook", content=body, headers=headers)
+            assert response.status_code == 200
+            return str(response.json()["status"])
+
+        paid = {"client_reference_id": str(lee), "payment_status": "paid",
+                "subscription": "sub_lee", "customer": "cus_lee"}  # fmt: skip
+        assert await send("checkout.session.completed", paid, 100) == "recorded"
+        assert await families.payment(lee) == "paid" and await families.payment(kim) is None
+
+        assert await send("invoice.payment_failed", {"subscription": "sub_lee"}, 200) == "recorded"
+        assert await families.payment(lee) == "unpaid"
+        # An older event that arrives late changes nothing.
+        assert await send("invoice.paid", {"subscription": "sub_lee"}, 150) == "ignored"
+        assert await families.payment(lee) == "unpaid"
+        newer = {"parent": {"subscription_details": {"subscription": "sub_lee"}}}
+        assert await send("invoice.paid", newer, 300) == "recorded"
+        assert await families.payment(lee) == "paid"
+        assert await send("customer.subscription.deleted", {"id": "sub_lee"}, 400) == "recorded"
+        assert await families.payment(lee) == "cancelled"
+
+        # Güd Vector's own checkouts and unknown subscriptions match no family.
+        other = {"client_reference_id": None, "payment_status": "paid"}
+        assert await send("checkout.session.completed", other, 500) == "ignored"
+        assert await send("invoice.paid", {"subscription": "sub_other"}, 500) == "ignored"
+        assert await families.payment(kim) is None
+        assert (await http.get("/v1/pilot/setup", headers=kim_key)).json()["payment_status"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_forged_stripe_event_is_refused(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    families = PilotFamilies(factory)
+    async with client_for(factory) as http:
+        lee, _ = await joined(http, families, "Lee family")
+        item = {"client_reference_id": str(lee), "payment_status": "paid"}
+        body, headers = stripe_post(
+            event("checkout.session.completed", item, 100),
+            secret="whsec_wrong",  # noqa: S106
+        )
+        response = await http.post("/v1/pilot/stripe/webhook", content=body, headers=headers)
+        assert response.status_code == 400
+        unsigned = await http.post("/v1/pilot/stripe/webhook", content=body)
+        assert unsigned.status_code == 400
+        assert await families.payment(lee) is None

@@ -192,6 +192,7 @@ from gvas.interfaces.http.telegram import create_telegram_router
 from gvas.interfaces.http.visits import create_visit_router
 from gvas.interfaces.logging_setup import configure_logging
 from gvas.pilot.families import PilotFamilies
+from gvas.pilot.payments import PilotPayments
 from gvas.scheduling.core.engine import SchedulingEngine
 from gvas.scheduling.field_service.booking import FieldServiceScheduling
 from gvas.scheduling.household.approvals import HouseholdApprovals
@@ -465,6 +466,19 @@ def _require_pilot_isolation(settings: ProductionSettings) -> None:
     if secret_key and not secret_key.startswith(STRIPE_TEST_KEY_PREFIXES):
         raise ProductionConfigurationError(
             "the pilot only accepts a Stripe test-mode key in GVAS_STRIPE_SECRET_KEY"
+        )
+    pilot = settings.pilot
+    if bool(pilot.payment_link) != bool(pilot.stripe_webhook_secret):
+        raise ProductionConfigurationError(
+            "set GVAS_PILOT_PAYMENT_LINK and GVAS_PILOT_STRIPE_WEBHOOK_SECRET together"
+        )
+    if pilot.payment_link and not pilot.payment_link.startswith("https://buy.stripe.com/"):
+        raise ProductionConfigurationError("GVAS_PILOT_PAYMENT_LINK must be a Stripe Payment Link")
+    # Test-mode Payment Links read buy.stripe.com/test_...; no real charges before launch.
+    if pilot.payment_link and not pilot.payments_live and "/test_" not in pilot.payment_link:
+        raise ProductionConfigurationError(
+            "before launch GVAS_PILOT_PAYMENT_LINK must be a test-mode link "
+            "(GVAS_PILOT_PAYMENTS_LIVE stays off)"
         )
 
 
@@ -1058,6 +1072,16 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
                 HouseholdDisplayLinks(session_factory),
                 open_meteo_zip(client),
                 telegram_bot=resolved.telegram.bot_username,
+                payment_link=resolved.pilot.payment_link,
+                billing_portal_link=resolved.pilot.billing_portal_link,
+                payments=(
+                    PilotPayments(
+                        PilotFamilies(session_factory),
+                        StripeWebhookVerifier(resolved.pilot.stripe_webhook_secret),
+                    )
+                    if resolved.pilot.stripe_webhook_secret
+                    else None
+                ),
             )
         )
     if resolved.telnyx.is_configured:
