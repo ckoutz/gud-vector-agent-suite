@@ -390,3 +390,33 @@ def test_the_pilot_mounts_its_setup_pages_api() -> None:
     runtime = build_production_runtime(load_production_settings())
     paths = {getattr(route, "path", "") for route in runtime.app.routes}
     assert {"/v1/pilot/join", "/v1/pilot/setup"} <= paths
+
+
+@pytest.mark.usefixtures("pilot_environment")
+@pytest.mark.parametrize(
+    ("link", "secret", "live", "refused"),
+    [
+        ("https://buy.stripe.com/test_abc", "whsec_x", "", False),
+        ("https://buy.stripe.com/abc", "whsec_x", "", True),
+        ("https://buy.stripe.com/abc", "whsec_x", "true", False),
+        ("https://buy.stripe.com/test_abc", "whsec_x", "true", True),
+        ("https://buy.stripe.com/test_abc", "", "", True),
+        ("https://example.com/test_pay", "whsec_x", "", True),
+    ],
+)
+def test_the_pilot_takes_only_a_test_payment_link_before_launch(
+    monkeypatch: pytest.MonkeyPatch, link: str, secret: str, live: str, refused: bool
+) -> None:
+    monkeypatch.setenv("GVAS_PILOT_PAYMENT_LINK", link)
+    monkeypatch.setenv("GVAS_PILOT_STRIPE_WEBHOOK_SECRET", secret)
+    if live:
+        monkeypatch.setenv("GVAS_PILOT_PAYMENTS_LIVE", live)
+    if refused:
+        with pytest.raises(ProductionConfigurationError):
+            build_production_runtime(load_production_settings())
+    else:
+        paths = {
+            getattr(r, "path", "")
+            for r in build_production_runtime(load_production_settings()).app.routes
+        }
+        assert "/v1/pilot/stripe/webhook" in paths
