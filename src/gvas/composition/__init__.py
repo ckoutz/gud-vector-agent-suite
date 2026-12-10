@@ -196,6 +196,8 @@ class ApplicationPorts:
     # Pilot only: paused families and the texts each may send a month (0 = no cap).
     household_paused: frozenset[UUID] = frozenset()
     household_messages_per_month: int = 0
+    # Pilot only: the family member a non-phone (Telegram) conversation is with.
+    household_senders: Callable[[UUID, str], Awaitable[UUID | None]] | None = None
     # Mom Bot's weather answers; absent means it says there's no forecast.
     household_forecast: FetchForecast | None = None
     # Oma's read-only lookup of local licensed pros for house jobs.
@@ -446,6 +448,7 @@ def build_application(
             pictures=ports.household_pictures,
             approvals=ports.household_approvals,
             dinner=ports.household_dinner,
+            senders=ports.household_senders,
         )
 
     async def is_family(business_id: UUID) -> bool:
