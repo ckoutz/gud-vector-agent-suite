@@ -46,8 +46,11 @@ def stripe_post(
     return body, {"Stripe-Signature": f"t={now},v1={mac}", "Content-Type": "application/json"}
 
 
-def event(kind: str, item: Mapping[str, object], created: int) -> dict[str, object]:
-    return {"id": f"evt_{created}", "type": kind, "created": created, "data": {"object": item}}
+def event(
+    kind: str, item: Mapping[str, object], created: int, *, live: bool = False
+) -> dict[str, object]:
+    return {"id": f"evt_{created}", "type": kind, "created": created, "livemode": live,
+            "data": {"object": item}}  # fmt: skip
 
 
 def client_for(factory: async_sessionmaker[AsyncSession]) -> httpx.AsyncClient:
@@ -243,6 +246,13 @@ async def test_stripe_events_set_only_that_familys_paid_status(
         assert await families.payment(lee) == "paid"
         assert await send("customer.subscription.deleted", {"id": "sub_lee"}, 400) == "recorded"
         assert await families.payment(lee) == "cancelled"
+
+        # A live-mode event doesn't count while payments are in test mode.
+        body, headers = stripe_post(
+            event("invoice.paid", {"subscription": "sub_lee"}, 450, live=True)
+        )
+        live = await http.post("/v1/pilot/stripe/webhook", content=body, headers=headers)
+        assert live.json()["status"] == "ignored" and await families.payment(lee) == "cancelled"
 
         # Güd Vector's own checkouts and unknown subscriptions match no family.
         other = {"client_reference_id": None, "payment_status": "paid"}

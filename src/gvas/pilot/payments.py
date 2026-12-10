@@ -43,9 +43,12 @@ def _invoice_subscription(invoice: dict[str, Any]) -> str | None:
 
 
 class PilotPayments:
-    def __init__(self, families: PilotFamilies, verifier: StripeWebhookVerifier) -> None:
+    def __init__(
+        self, families: PilotFamilies, verifier: StripeWebhookVerifier, *, live: bool = False
+    ) -> None:
         self._families = families
         self._verifier = verifier
+        self._live = live
 
     async def handle(self, body: bytes, signature: str | None) -> bool:
         """True when the event changed a family's status. Raises
@@ -59,6 +62,9 @@ class PilotPayments:
             at = datetime.fromtimestamp(int(event["created"]), UTC)
         except (ValueError, KeyError, TypeError) as error:
             raise PilotPaymentPayloadError("not a Stripe event") from error
+        # Test payments never count once payments are live, nor live ones before.
+        if bool(event.get("livemode")) != self._live:
+            return False
         record = self._families.record_payment
         # A delayed method (a bank debit) completes unpaid, then succeeds later.
         if kind in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):

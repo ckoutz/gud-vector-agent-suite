@@ -1078,6 +1078,7 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
                     PilotPayments(
                         PilotFamilies(session_factory),
                         StripeWebhookVerifier(resolved.pilot.stripe_webhook_secret),
+                        live=resolved.pilot.payments_live,
                     )
                     if resolved.pilot.stripe_webhook_secret
                     else None
