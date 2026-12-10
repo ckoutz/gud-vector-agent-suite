@@ -6,21 +6,34 @@ Only a deployment with ``GVAS_PILOT_ENABLED`` uses any of this; with it off
 the very same objects as before.
 """
 
+import logging
+import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.composition.household_tools import MOM_BOT_PROMPT, READ_TOOLS
+from gvas.domain.identifiers import BusinessId
 from gvas.domain.owner_assistant import (
+    OwnerAnswering,
+    OwnerAssistantAlertPort,
     OwnerAssistantTool,
     OwnerChangePlan,
     OwnerChangeRefusedError,
     OwnerChangeTool,
 )
 from gvas.domain.repositories import BusinessRecord
+from gvas.domain.usage import UsageKind, UsageLedgerPort, usage_month
 from gvas.infrastructure.household_pictures import READER_PROMPT
+from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.pictures import CATEGORIES
+
+logger = logging.getLogger(__name__)
 
 #: Whole sentences first, then the household's names in examples.
 _PHRASES = (
@@ -133,3 +146,95 @@ PILOT_WORDS = OmaWords(PILOT_PROMPT, PILOT_READ_TOOLS)
 
 def oma_words(pilot: bool) -> OmaWords:
     return PILOT_WORDS if pilot else HOUSEHOLD_WORDS
+
+
+PAUSED_REPLY = "Oma is paused for your family right now. Ask Cameron to turn her back on."
+CAP_REPLY = "Your family has used this month's Oma texts. She'll answer again on the 1st."
+#: Cameron hears once when a family has used this share of its month.
+WARN_AT = 0.8
+
+
+class PilotGate:
+    """A pilot family's texts: a paused family gets only the paused note, and
+    past the month's cap only the cap note; neither reaches the AI."""
+
+    def __init__(
+        self,
+        answering: OwnerAnswering,
+        ledger: UsageLedgerPort,
+        *,
+        paused: frozenset[UUID],
+        per_month: int,
+        alerts: OwnerAssistantAlertPort | None,
+        now: Callable[[], datetime],
+    ) -> None:
+        self._answering = answering
+        self._ledger = ledger
+        self._paused = paused
+        self._per_month = per_month
+        self._alerts = alerts
+        self._now = now
+
+    async def answer(
+        self,
+        business_id: BusinessId,
+        text: str,
+        history: tuple[tuple[str, str], ...] = (),
+        *,
+        conversation_ref: str = "",
+    ) -> str:
+        if UUID(str(business_id)) in self._paused:
+            return PAUSED_REPLY
+        if self._per_month:
+            at = self._now()
+            kind = UsageKind.PILOT_MESSAGES
+            used = await self._ledger.total(business_id, kind, month=usage_month(at))
+            if used >= self._per_month:
+                return CAP_REPLY
+            await self._ledger.record(business_id, kind, 1, at=at)
+            if used + 1 == math.ceil(self._per_month * WARN_AT):
+                await self._warn(business_id, used + 1, at)
+        return await self._answering.answer(
+            business_id, text, history, conversation_ref=conversation_ref
+        )
+
+    async def _warn(self, business_id: BusinessId, used: int, at: datetime) -> None:
+        detail = f"Pilot family has used {used} of its {self._per_month} Oma texts this month."
+        logger.warning("%s (%s)", detail, business_id)
+        if self._alerts is None:
+            return
+        try:
+            await self._alerts.setup_problem(business_id, "Oma pilot family", detail, at)
+        except Exception:
+            logger.exception("pilot cap warning not sent")
+
+
+def pilot_gate(
+    answering: OwnerAnswering,
+    ledger: UsageLedgerPort,
+    *,
+    pilot: bool,
+    paused: frozenset[UUID],
+    per_month: int,
+    alerts: OwnerAssistantAlertPort | None,
+    now: Callable[[], datetime],
+) -> OwnerAnswering:
+    """The household's own answering when not the pilot, untouched."""
+
+    if not pilot:
+        return answering
+    return PilotGate(answering, ledger, paused=paused, per_month=per_month, alerts=alerts, now=now)
+
+
+class PausedLinks(HouseholdDisplayLinks):
+    """Screen keys of paused pilot families open nothing until unpaused."""
+
+    def __init__(
+        self, sessions: async_sessionmaker[AsyncSession], paused: frozenset[UUID], **kwargs: Any
+    ) -> None:
+        super().__init__(sessions, **kwargs)
+        self._paused = paused
+
+    async def screen(self, token: str) -> tuple[UUID, str, UUID] | None:
+        found = await super().screen(token)
+        return None if found is None or found[0] in self._paused else found

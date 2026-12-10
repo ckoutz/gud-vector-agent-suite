@@ -1,4 +1,5 @@
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AliasChoices, Field, field_validator, model_validator
@@ -236,6 +237,15 @@ class PilotSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="GVAS_PILOT_", env_file=".env", extra="ignore")
 
     enabled: bool = False
+    #: Paused families, by household id, comma separated: Oma answers them only
+    #: with a paused note and their screen's link stops opening.
+    paused: str = ""
+    #: Texts Oma answers per family per calendar month (UTC); 0 = no cap.
+    messages_per_month: int = Field(default=300, ge=0)
+
+    @property
+    def paused_ids(self) -> frozenset[UUID]:
+        return frozenset(UUID(part.strip()) for part in self.paused.split(",") if part.strip())
 
 
 class HouseholdScreenSettings(BaseSettings):

@@ -78,7 +78,7 @@ from gvas.composition.owner_change_tools import (
     settings_change_tools,
 )
 from gvas.composition.owner_invoice_tools import invoice_change_tools
-from gvas.composition.pilot import oma_words
+from gvas.composition.pilot import oma_words, pilot_gate
 from gvas.composition.report_delivery import DeliverFieldNotesReportService
 from gvas.composition.report_email import EmailFieldNotesReportService
 from gvas.composition.report_publication import (
@@ -192,6 +192,9 @@ class ApplicationPorts:
     # The friends' pilot deployment: Oma without the household's names or house
     # jobs. Always False on Cameron's household service.
     household_pilot: bool = False
+    # Pilot only: paused families and the texts each may send a month (0 = no cap).
+    household_paused: frozenset[UUID] = frozenset()
+    household_messages_per_month: int = 0
     # Mom Bot's weather answers; absent means it says there's no forecast.
     household_forecast: FetchForecast | None = None
     # Oma's read-only lookup of local licensed pros for house jobs.
@@ -450,7 +453,19 @@ def build_application(
             calendar_block_handler,
             field_note_handler,
             WorkflowConflictHandler(),
-            UnmatchedMessageHandler(answering),
+            UnmatchedMessageHandler(
+                answering
+                if answering is None
+                else pilot_gate(
+                    answering,
+                    usage_ledger,
+                    pilot=ports.household_pilot,
+                    paused=ports.household_paused,
+                    per_month=ports.household_messages_per_month,
+                    alerts=ports.owner_assistant_alerts,
+                    now=now,
+                )
+            ),
             *(ChannelUnsupportedMessageHandler(policy) for policy in ports.channel_policies),
         ]
     )
