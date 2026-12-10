@@ -37,6 +37,7 @@ from gvas.application.public_quotes import DEFAULT_DEPLOYMENT
 from gvas.application.quotes import SiteAwareQuoteDelivery
 from gvas.composition import Application, ApplicationPorts, build_application
 from gvas.composition.household_tools import plain_text, without_name
+from gvas.composition.pilot import PILOT_CATEGORIES, PILOT_READER_PROMPT
 from gvas.composition.report_publication import ReportArtifactAccess
 from gvas.config import (
     BackupSettings,
@@ -50,6 +51,7 @@ from gvas.config import (
     IntakeSettings,
     ObjectStorageSettings,
     OpenAISettings,
+    PilotSettings,
     PublicApiSettings,
     ResendSettings,
     Settings,
@@ -709,6 +711,14 @@ def household_pictures(
 
     if not (settings.storage.is_configured and settings.openai.is_configured):
         return None
+    if PilotSettings().enabled:
+        return HouseholdPictures(
+            session_factory,
+            R2PictureStore(settings.storage),
+            OpenAIPictureReader(settings.openai, client, prompt=PILOT_READER_PROMPT),
+            PillowPictureCleaner(),
+            categories=PILOT_CATEGORIES,
+        )
     return HouseholdPictures(
         session_factory,
         R2PictureStore(settings.storage),
@@ -840,6 +850,7 @@ def build_production_ports(
             else None
         ),
         household_editable=HouseholdScreenSettings().editable,
+        household_pilot=PilotSettings().enabled,
         household_forecast=open_meteo(client),
         household_pros=(
             OpenAIProFinder(settings.openai, client) if settings.openai.is_configured else None

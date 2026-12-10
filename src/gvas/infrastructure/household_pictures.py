@@ -890,9 +890,12 @@ def _box(raw: Any) -> Box | None:
 
 
 class OpenAIPictureReader:
-    def __init__(self, settings: OpenAISettings, client: httpx.AsyncClient) -> None:
+    def __init__(
+        self, settings: OpenAISettings, client: httpx.AsyncClient, *, prompt: str = READER_PROMPT
+    ) -> None:
         self._settings = settings
         self._client = client
+        self._prompt = prompt
 
     async def read(
         self,
@@ -907,7 +910,7 @@ class OpenAIPictureReader:
         picture = await asyncio.to_thread(_jpeg, _upright(image), READ_SIZE)
         data = base64.b64encode(picture[0]).decode()
         prompt = (
-            READER_PROMPT.replace("{people}", ", ".join(people) or "none")
+            self._prompt.replace("{people}", ", ".join(people) or "none")
             .replace("{today}", today.isoformat())
             .replace("{categories}", ", ".join(f'"{c}"' for c in categories))
         )
