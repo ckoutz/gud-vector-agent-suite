@@ -28,8 +28,8 @@ TELEGRAM_SOURCE_NAMESPACE = "telegram"
 SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token"  # noqa: S105 (a header name)
 
 WELCOME_REPLY = (
-    "Hi! You're set up with Oma for your family. Try “add soccer Saturday 9am”, "
-    "“add milk” or “what's tomorrow?”. Send /stop any time to stop, /help for help."
+    "Hi! You're set up with Oma for your family. Try “add milk”, “remind me to call "
+    "the vet Friday” or “what's tomorrow?”. Send /stop any time to stop, /help for help."
 )
 BAD_CODE_REPLY = "That link didn't work: it may be used or out of date. Ask Cameron for a new one."
 NOT_LINKED_REPLY = "Hi! I'm Oma, a family assistant. You need an invite link to use me."
