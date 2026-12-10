@@ -78,7 +78,7 @@ from gvas.composition.owner_change_tools import (
     settings_change_tools,
 )
 from gvas.composition.owner_invoice_tools import invoice_change_tools
-from gvas.composition.pilot import oma_words, pilot_gate
+from gvas.composition.pilot import PilotIntents, oma_words, pilot_gate
 from gvas.composition.report_delivery import DeliverFieldNotesReportService
 from gvas.composition.report_email import EmailFieldNotesReportService
 from gvas.composition.report_publication import (
@@ -133,6 +133,7 @@ from gvas.infrastructure.unit_of_work import (
 )
 from gvas.infrastructure.usage_ledger import SqlUsageLedger
 from gvas.scheduling.household.approvals import HouseholdApprovals
+from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.dinner import HouseholdDinner
 from gvas.scheduling.household.display_events import HouseholdDisplayEvents
 from gvas.scheduling.household.house_pros import FindPros
@@ -446,6 +447,10 @@ def build_application(
             approvals=ports.household_approvals,
             dinner=ports.household_dinner,
         )
+
+    async def is_family(business_id: UUID) -> bool:
+        return bool(await HouseholdCalendar(sessions).members(business_id))
+
     router = WorkflowRouter(
         [
             quote_handler,
@@ -460,6 +465,7 @@ def build_application(
                     answering,
                     usage_ledger,
                     pilot=ports.household_pilot,
+                    is_family=is_family,
                     paused=ports.household_paused,
                     per_month=ports.household_messages_per_month,
                     alerts=ports.owner_assistant_alerts,
@@ -480,6 +486,8 @@ def build_application(
         resolver = ChannelScopedIntentResolver(
             resolver, ports.channel_policies, unit_of_work_factory
         )
+    if ports.household_pilot:
+        resolver = PilotIntents(resolver, is_family)
 
     transcripts = FieldNoteTranscriptService(field_note_unit_of_work_factory)
     template_resolver = TemplateResolver(completeness_unit_of_work_factory)

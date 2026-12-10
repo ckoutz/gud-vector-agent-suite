@@ -26,10 +26,12 @@ from gvas.composition.pilot import (
     PAUSED_REPLY,
     PausedLinks,
     PilotGate,
+    PilotIntents,
     pilot_gate,
 )
 from gvas.config import PilotSettings
-from gvas.domain.identifiers import BusinessId
+from gvas.domain.identifiers import BusinessId, WorkflowIntent
+from gvas.domain.intents import UNMATCHED_MESSAGE_INTENT, IntentResolution
 from gvas.domain.usage import UsageKind, usage_month
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from scheduling_fixtures import seed_business
@@ -60,6 +62,10 @@ class Ledger:
         return self.totals.get((business_id, kind, month), 0)
 
 
+async def a_family(business_id: UUID) -> bool:
+    return True
+
+
 class Alerts:
     def __init__(self) -> None:
         self.sent: list[str] = []
@@ -70,8 +76,16 @@ class Alerts:
 
 def test_with_the_pilot_off_texts_go_to_the_households_oma_untouched() -> None:
     oma = Says()
-    gate = pilot_gate(oma, Ledger(), pilot=False, paused=frozenset({uuid4()}), per_month=1,
-                      alerts=None, now=lambda: NOW)  # fmt: skip
+    gate = pilot_gate(
+        oma,
+        Ledger(),
+        pilot=False,
+        paused=frozenset({uuid4()}),
+        per_month=1,
+        alerts=None,
+        now=lambda: NOW,
+        is_family=a_family,
+    )
     assert gate is oma
 
 
@@ -112,8 +126,15 @@ def test_pilot_settings_are_off_with_no_one_paused(monkeypatch: pytest.MonkeyPat
 @pytest.mark.asyncio
 async def test_a_paused_family_gets_only_the_paused_note() -> None:
     oma, paused, other = Says(), BusinessId(uuid4()), BusinessId(uuid4())
-    gate = PilotGate(oma, Ledger(), paused=frozenset({UUID(str(paused))}), per_month=300,
-                     alerts=None, now=lambda: NOW)  # fmt: skip
+    gate = PilotGate(
+        oma,
+        Ledger(),
+        is_family=a_family,
+        paused=frozenset({UUID(str(paused))}),
+        per_month=300,
+        alerts=None,
+        now=lambda: NOW,
+    )
     assert await gate.answer(paused, "what's tomorrow?") == PAUSED_REPLY
     assert await gate.answer(other, "what's tomorrow?") == "ok"
     assert oma.asked == ["what's tomorrow?"]
@@ -124,8 +145,15 @@ async def test_a_family_past_its_months_texts_gets_only_the_cap_note() -> None:
     oma, ledger, alerts = Says(), Ledger(), Alerts()
     clock = {"now": NOW}
     family, other = BusinessId(uuid4()), BusinessId(uuid4())
-    gate = PilotGate(oma, ledger, paused=frozenset(), per_month=5, alerts=alerts,
-                     now=lambda: clock["now"])  # fmt: skip
+    gate = PilotGate(
+        oma,
+        ledger,
+        is_family=a_family,
+        paused=frozenset(),
+        per_month=5,
+        alerts=alerts,
+        now=lambda: clock["now"],
+    )
     replies = [await gate.answer(family, f"text {n}") for n in range(7)]
     assert replies == ["ok"] * 5 + [CAP_REPLY] * 2
     assert len(oma.asked) == 5
@@ -148,3 +176,46 @@ async def test_a_paused_familys_screen_stops_opening(
     assert await pilot.screen(paused_key) is None and await pilot.household(paused_key) is None
     assert await pilot.household(other_key) == other
     assert await links.household(paused_key) == paused
+
+
+@pytest.mark.asyncio
+async def test_a_business_on_the_pilot_is_never_paused_or_capped() -> None:
+    async def business(business_id: UUID) -> bool:
+        return False
+
+    oma, gus = Says(), BusinessId(uuid4())
+    gate = PilotGate(
+        oma,
+        Ledger(),
+        is_family=business,
+        paused=frozenset({UUID(str(gus))}),
+        per_month=1,
+        alerts=None,
+        now=lambda: NOW,
+    )
+    assert [await gate.answer(gus, "hi") for _ in range(3)] == ["ok"] * 3
+
+
+class Booking:
+    async def resolve(self, message: Any) -> IntentResolution:
+        return IntentResolution(intent=WorkflowIntent("calendar.block"), confidence=1)
+
+
+class Message:
+    def __init__(self, business_id: UUID) -> None:
+        self.business_id = business_id
+
+
+@pytest.mark.asyncio
+async def test_on_the_pilot_every_family_text_goes_to_oma() -> None:
+    families = {uuid4()}
+
+    async def is_family(business_id: UUID) -> bool:
+        return business_id in families
+
+    intents = PilotIntents(Booking(), is_family)
+    [family] = families
+    said = await intents.resolve(Message(family))  # type: ignore[arg-type]
+    assert said.intent == UNMATCHED_MESSAGE_INTENT
+    business = await intents.resolve(Message(uuid4()))  # type: ignore[arg-type]
+    assert business.intent == WorkflowIntent("calendar.block")

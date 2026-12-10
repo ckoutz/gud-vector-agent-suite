@@ -9,7 +9,7 @@ the very same objects as before.
 import logging
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -19,6 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.composition.household_tools import MOM_BOT_PROMPT, READ_TOOLS
 from gvas.domain.identifiers import BusinessId
+from gvas.domain.intents import UNMATCHED_MESSAGE_INTENT, IntentResolution
+from gvas.domain.messages import NormalizedOwnerMessage
 from gvas.domain.owner_assistant import (
     OwnerAnswering,
     OwnerAssistantAlertPort,
@@ -27,6 +29,7 @@ from gvas.domain.owner_assistant import (
     OwnerChangeRefusedError,
     OwnerChangeTool,
 )
+from gvas.domain.ports import IntentResolutionPort
 from gvas.domain.repositories import BusinessRecord
 from gvas.domain.usage import UsageKind, UsageLedgerPort, usage_month
 from gvas.infrastructure.household_pictures import READER_PROMPT
@@ -154,15 +157,35 @@ CAP_REPLY = "Your family has used this month's Oma texts. She'll answer again on
 WARN_AT = 0.8
 
 
+#: Whether a business is a family (has household members), not a Gus business.
+IsFamily = Callable[[UUID], Awaitable[bool]]
+
+
+class PilotIntents:
+    """On the pilot every family text goes to Oma, so the pause and the cap
+    see all of them; a business's texts keep the usual workflows."""
+
+    def __init__(self, resolver: IntentResolutionPort, is_family: IsFamily) -> None:
+        self._resolver = resolver
+        self._is_family = is_family
+
+    async def resolve(self, message: NormalizedOwnerMessage) -> IntentResolution:
+        if await self._is_family(UUID(str(message.business_id))):
+            return IntentResolution(intent=UNMATCHED_MESSAGE_INTENT, confidence=1)
+        return await self._resolver.resolve(message)
+
+
 class PilotGate:
     """A pilot family's texts: a paused family gets only the paused note, and
-    past the month's cap only the cap note; neither reaches the AI."""
+    past the month's cap only the cap note; neither reaches the AI. A
+    business's texts (Gus) pass straight through."""
 
     def __init__(
         self,
         answering: OwnerAnswering,
         ledger: UsageLedgerPort,
         *,
+        is_family: IsFamily,
         paused: frozenset[UUID],
         per_month: int,
         alerts: OwnerAssistantAlertPort | None,
@@ -170,6 +193,7 @@ class PilotGate:
     ) -> None:
         self._answering = answering
         self._ledger = ledger
+        self._is_family = is_family
         self._paused = paused
         self._per_month = per_month
         self._alerts = alerts
@@ -183,20 +207,28 @@ class PilotGate:
         *,
         conversation_ref: str = "",
     ) -> str:
-        if UUID(str(business_id)) in self._paused:
-            return PAUSED_REPLY
-        if self._per_month:
-            at = self._now()
-            kind = UsageKind.PILOT_MESSAGES
-            used = await self._ledger.total(business_id, kind, month=usage_month(at))
-            if used >= self._per_month:
+        family = UUID(str(business_id))
+        if await self._is_family(family):
+            if family in self._paused:
+                return PAUSED_REPLY
+            if self._per_month and not await self._counted(business_id):
                 return CAP_REPLY
-            await self._ledger.record(business_id, kind, 1, at=at)
-            if used + 1 == math.ceil(self._per_month * WARN_AT):
-                await self._warn(business_id, used + 1, at)
         return await self._answering.answer(
             business_id, text, history, conversation_ref=conversation_ref
         )
+
+    async def _counted(self, business_id: BusinessId) -> bool:
+        """Counts this text unless the month's are used up."""
+
+        at = self._now()
+        kind = UsageKind.PILOT_MESSAGES
+        used = await self._ledger.total(business_id, kind, month=usage_month(at))
+        if used >= self._per_month:
+            return False
+        await self._ledger.record(business_id, kind, 1, at=at)
+        if used + 1 == math.ceil(self._per_month * WARN_AT):
+            await self._warn(business_id, used + 1, at)
+        return True
 
     async def _warn(self, business_id: BusinessId, used: int, at: datetime) -> None:
         detail = f"Pilot family has used {used} of its {self._per_month} Oma texts this month."
@@ -214,6 +246,7 @@ def pilot_gate(
     ledger: UsageLedgerPort,
     *,
     pilot: bool,
+    is_family: IsFamily,
     paused: frozenset[UUID],
     per_month: int,
     alerts: OwnerAssistantAlertPort | None,
@@ -223,7 +256,15 @@ def pilot_gate(
 
     if not pilot:
         return answering
-    return PilotGate(answering, ledger, paused=paused, per_month=per_month, alerts=alerts, now=now)
+    return PilotGate(
+        answering,
+        ledger,
+        is_family=is_family,
+        paused=paused,
+        per_month=per_month,
+        alerts=alerts,
+        now=now,
+    )
 
 
 class PausedLinks(HouseholdDisplayLinks):
