@@ -96,7 +96,7 @@ async def test_screen_adds_and_deletes_only_its_own_todos_and_texts_once_an_hour
     app = FastAPI()
     app.include_router(
         create_household_display_router(
-            links, HouseholdCalendar(factory, clock=clock), chores, adds_per_hour=3
+            links, HouseholdCalendar(factory, clock=clock), chores, adds_per_hour=3, clock=clock
         )
     )
     key = {"Authorization": f"Bearer {issued.token}"}
