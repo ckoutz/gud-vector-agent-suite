@@ -13,6 +13,7 @@ from gvas.scheduling.core.messages import hash_action_token, new_action_token
 from gvas.scheduling.household.calendar import HouseholdCalendar
 
 SIGNUP_DAYS = 7
+PAID, UNPAID, CANCELLED = "paid", "unpaid", "cancelled"
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,7 @@ class PilotFamily:
     name: str
     created_at: datetime
     joined_at: datetime | None
+    payment_status: str | None = None
 
 
 class PilotFamilies:
@@ -112,6 +114,47 @@ class PilotFamilies:
                 .order_by(PilotFamilyRecord.created_at)
             )
             return [
-                PilotFamily(row.business_id, name, row.created_at, row.joined_at)
+                PilotFamily(
+                    row.business_id, name, row.created_at, row.joined_at, row.payment_status
+                )
                 for row, name in rows
             ]
+
+    async def payment(self, business_id: UUID) -> str | None:
+        async with self._sessions() as session:
+            row = await session.get(PilotFamilyRecord, business_id)
+        return row.payment_status if row else None
+
+    async def record_payment(
+        self,
+        status: str,
+        *,
+        at: datetime,
+        family: UUID | None = None,
+        subscription: str | None = None,
+        customer: str | None = None,
+    ) -> bool:
+        """Sets a family's status from a Stripe event, found by the family id
+        (checkout) or its subscription; an event older than the last is ignored."""
+
+        async with self._sessions() as session, session.begin():
+            if family is not None:
+                row = await session.get(PilotFamilyRecord, family, with_for_update=True)
+            elif subscription:
+                row = await session.scalar(
+                    select(PilotFamilyRecord)
+                    .where(PilotFamilyRecord.stripe_subscription_id == subscription)
+                    .with_for_update()
+                )
+            else:
+                row = None
+            if row is None:
+                return False
+            if row.payment_event_at is not None and at < row.payment_event_at:
+                return False
+            row.payment_status, row.payment_event_at = status, at
+            if subscription:
+                row.stripe_subscription_id = subscription
+            if customer:
+                row.stripe_customer_id = customer
+            return True

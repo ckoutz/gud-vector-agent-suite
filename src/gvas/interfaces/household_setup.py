@@ -68,7 +68,8 @@ async def _run(arguments: argparse.Namespace) -> None:
         if arguments.command == "pilot-families":
             for family in await PilotFamilies(sessions).families():
                 joined = f"joined {family.joined_at:%b %d}" if family.joined_at else "not joined"
-                print(f"{family.business_id}  {family.name}  ({joined})")
+                paid = family.payment_status or "not paid"
+                print(f"{family.business_id}  {family.name}  ({joined}, {paid})")
             return
         if arguments.command == "create":
             now = datetime.now(UTC)

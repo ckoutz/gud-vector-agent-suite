@@ -20,3 +20,9 @@ class PilotFamilyRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     setup_key_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
     joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: paid, unpaid or cancelled, from Stripe's events; None until the first.
+    payment_status: Mapped[str | None] = mapped_column(String(16))
+    stripe_customer_id: Mapped[str | None] = mapped_column(String(255))
+    stripe_subscription_id: Mapped[str | None] = mapped_column(String(255), index=True)
+    #: When Stripe made the event behind payment_status; older events are ignored.
+    payment_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
