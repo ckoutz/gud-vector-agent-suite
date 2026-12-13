@@ -95,6 +95,7 @@ from gvas.scheduling.household.reminders import (
     REPEATS,
     HouseholdReminders,
     ReminderError,
+    may_edit_calendar,
     may_text,
     quiet_send_time,
     repeat_words,
@@ -2445,7 +2446,7 @@ class CancelEvents:
         def allowed(member_id: UUID) -> bool:
             member = members.get(member_id)
             return member is not None and (
-                member.is_group or member.name.strip().casefold() in self._editable
+                member.is_group or may_edit_calendar(member.name, self._editable)
             )
 
         found = [event for event in view.events if event.external_id]

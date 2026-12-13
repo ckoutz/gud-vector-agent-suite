@@ -192,6 +192,7 @@ def create_pilot_setup_router(
         member = await calendar.add_member(
             family, name=name, time_zone=body.time_zone, color=body.color
         )
+        await families.open_calendars(family)
         return MemberOut(id=member, name=name, color=body.color, is_group=False)
 
     @router.post(path + "/setup/members/{member_id}/telegram", response_model=StartLinkOut)

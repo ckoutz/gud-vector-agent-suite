@@ -191,6 +191,7 @@ from gvas.interfaces.http.public import PerIpRateLimiter, create_public_router
 from gvas.interfaces.http.telegram import create_telegram_router
 from gvas.interfaces.http.visits import create_visit_router
 from gvas.interfaces.logging_setup import configure_logging
+from gvas.pilot.calendar import PilotEventWriter
 from gvas.pilot.families import PilotFamilies
 from gvas.pilot.payments import PilotPayments
 from gvas.scheduling.core.engine import SchedulingEngine
@@ -210,7 +211,7 @@ from gvas.scheduling.household.house import HouseholdHouse
 from gvas.scheduling.household.house_pros import HouseholdHousePros
 from gvas.scheduling.household.morning import HouseholdMorning
 from gvas.scheduling.household.pictures import HouseholdPictures
-from gvas.scheduling.household.reminders import HouseholdReminders
+from gvas.scheduling.household.reminders import EVERYONE, HouseholdReminders
 from gvas.scheduling.household.routines import HouseholdChoreRules
 from gvas.scheduling.household.screen import HouseholdScreen
 from gvas.scheduling.household.timers import HouseholdTimers
@@ -783,7 +784,10 @@ def _household_events(
     settings: ProductionSettings,
     client: httpx.AsyncClient,
     session_factory: async_sessionmaker[AsyncSession],
-) -> HouseholdEventWriter | None:
+) -> HouseholdEventWriter | PilotEventWriter | None:
+    if settings.pilot.enabled:
+        # Pilot families keep events in Oma's own calendar; the pilot has no Google.
+        return PilotEventWriter(session_factory)
     google = settings.google
     if not google.is_configured:
         return None
@@ -794,6 +798,13 @@ def _household_events(
         refresh_token=StoredRefreshTokens(session_factory, CalendarTokenCipher(google.token_key)),
     )
     return HouseholdEventWriter(client, session_factory, tokens)
+
+
+def _editable(settings: ProductionSettings) -> frozenset[str]:
+    """Whose own calendars the screen and Oma may change: every pilot family
+    member's (Oma's own calendar), else the household's setting."""
+
+    return frozenset({EVERYONE}) if settings.pilot.enabled else HouseholdScreenSettings().editable
 
 
 def household_approvals(
@@ -974,7 +985,7 @@ def build_production_ports(
             if (events_writer := _household_events(settings, client, session_factory))
             else None
         ),
-        household_editable=HouseholdScreenSettings().editable,
+        household_editable=_editable(settings),
         household_pilot=(pilot := settings.pilot).enabled,
         household_paused=pilot.paused_ids if pilot.enabled else frozenset(),
         household_messages_per_month=pilot.messages_per_month if pilot.enabled else 0,
@@ -1174,7 +1185,7 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
                 else None,
             ),
             voice=_voice(application, resolved.openai, client),
-            editable_members=HouseholdScreenSettings().editable,
+            editable_members=_editable(resolved),
         )
     )
     push = resolved.household_push
