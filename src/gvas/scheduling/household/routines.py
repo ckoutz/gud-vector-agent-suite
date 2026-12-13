@@ -222,57 +222,58 @@ class HouseholdChoreRules:
             else {}
         )
         async with self._sessions() as session:
-            made_today = set(
-                await session.scalars(
-                    select(HouseholdChoreDayRecord.rule_id).where(
-                        HouseholdChoreDayRecord.business_id == business_id,
-                        HouseholdChoreDayRecord.day == day,
-                    )
-                )
-            )
-        # A chore given out today stays, even if tomorrow's status moves later.
-        due = [r for r in rules if r.id in made_today or _due(r, day, tagged)]
-        if not due:
-            return []
-        names = await self._reminders.names(business_id)
-        working, stale = await self._working(business_id, day, day + timedelta(days=1))
-        async with self._sessions() as session, session.begin():
-            for rule in due:
-                row = await session.get(HouseholdChoreRuleRecord, rule.id, with_for_update=True)
-                if row is None or row.removed_at is not None:
-                    continue
-                made = await session.scalar(
-                    select(HouseholdChoreDayRecord.id).where(
-                        HouseholdChoreDayRecord.rule_id == rule.id,
-                        HouseholdChoreDayRecord.day == day,
-                    )
-                )
-                if made is not None:
-                    continue
-                member, note, turn = pick(
-                    rule.kind, rule.people, row.turn, working.get(day, set()), names
-                )
-                if stale:
-                    note = f"{note}, {STALE_NOTE}" if note else STALE_NOTE
-                await session.execute(
-                    insert(HouseholdChoreDayRecord)
-                    .values(
-                        id=uuid4(), rule_id=rule.id, business_id=business_id, day=day,
-                        member_id=member, note=note[:80],
-                    )
-                    .on_conflict_do_nothing(index_elements=["rule_id", "day"])
-                )  # fmt: skip
-                row.turn = turn
-        texts = {r.id: r.text for r in due}
-        async with self._sessions() as session:
             rows = await session.scalars(
                 select(HouseholdChoreDayRecord).where(
                     HouseholdChoreDayRecord.business_id == business_id,
                     HouseholdChoreDayRecord.day == day,
-                    HouseholdChoreDayRecord.rule_id.in_(list(texts)),
                 )
             )
             made_rows = {r.rule_id: r for r in rows}
+        # A chore given out today stays, even if tomorrow's status moves later.
+        due = [r for r in rules if r.id in made_rows or _due(r, day, tagged)]
+        if not due:
+            return []
+        missing = [r for r in due if r.id not in made_rows]
+        if missing:
+            names = await self._reminders.names(business_id)
+            working, stale = await self._working(business_id, day, day + timedelta(days=1))
+            async with self._sessions() as session, session.begin():
+                for rule in missing:
+                    row = await session.get(HouseholdChoreRuleRecord, rule.id, with_for_update=True)
+                    if row is None or row.removed_at is not None:
+                        continue
+                    made = await session.scalar(
+                        select(HouseholdChoreDayRecord.id).where(
+                            HouseholdChoreDayRecord.rule_id == rule.id,
+                            HouseholdChoreDayRecord.day == day,
+                        )
+                    )
+                    if made is not None:
+                        continue
+                    member, note, turn = pick(
+                        rule.kind, rule.people, row.turn, working.get(day, set()), names
+                    )
+                    if stale:
+                        note = f"{note}, {STALE_NOTE}" if note else STALE_NOTE
+                    await session.execute(
+                        insert(HouseholdChoreDayRecord)
+                        .values(
+                            id=uuid4(), rule_id=rule.id, business_id=business_id, day=day,
+                            member_id=member, note=note[:80],
+                        )
+                        .on_conflict_do_nothing(index_elements=["rule_id", "day"])
+                    )  # fmt: skip
+                    row.turn = turn
+            async with self._sessions() as session:
+                rows = await session.scalars(
+                    select(HouseholdChoreDayRecord).where(
+                        HouseholdChoreDayRecord.business_id == business_id,
+                        HouseholdChoreDayRecord.day == day,
+                        HouseholdChoreDayRecord.rule_id.in_([r.id for r in due]),
+                    )
+                )
+                made_rows = {r.rule_id: r for r in rows}
+        texts = {r.id: r.text for r in due}
         return [
             ChoreDay(r.id, r.rule_id, r.day, texts[rule.id], r.member_id, r.note, r.done_at)
             for rule in due

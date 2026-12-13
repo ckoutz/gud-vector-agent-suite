@@ -324,9 +324,8 @@ class HouseholdHouse:
 
         return self._clock().astimezone(await self._reminders.zone(business_id)).date()
 
-    async def settings(self, business_id: UUID) -> HouseSettings:
-        async with self._sessions() as session:
-            row = await session.get(HouseholdSettingsRecord, business_id)
+    @staticmethod
+    def _settings_of(row: HouseholdSettingsRecord | None) -> HouseSettings:
         week = row.house_week if row is not None else None
         sent = date.fromisoformat(week["sent"]) if week and week.get("sent") else None
         items = tuple(
@@ -338,6 +337,11 @@ class HouseholdHouse:
         return HouseSettings(
             row.house_on, row.house_day, sent, items, bool(week and week.get("moved"))
         )
+
+    async def settings(self, business_id: UUID) -> HouseSettings:
+        async with self._sessions() as session:
+            row = await session.get(HouseholdSettingsRecord, business_id)
+        return self._settings_of(row)
 
     async def profile(self, business_id: UUID) -> HouseProfile:
         async with self._sessions() as session:
@@ -499,16 +503,23 @@ class HouseholdHouse:
         """For the counter screen's Due soon: this week's jobs, then safety and
         watch-list jobs that are due."""
 
-        if not (await self.settings(business_id)).on:
+        async with self._sessions() as session:
+            row = await session.get(HouseholdSettingsRecord, business_id)
+        settings = self._settings_of(row)
+        if not settings.on:
             return []
-        built = (await self.profile(business_id)).built
+        built = profile_of(row.house_profile if row is not None else None).built
+        all_jobs = await self.jobs(business_id, today)
+        by_key = {j.key: j for j in all_jobs}
         rows: dict[str, HouseRow] = {}
-        for _, job, kind in await self.this_week(business_id, today):
-            if kind == "job" and (_still_open(job) or job.last_done == today):
-                rows[job.key] = HouseRow(job.key, job.name, job.due_on or today,
-                                         job.last_done == today,
-                                         line(job.item, built))  # fmt: skip
-        for job in sorted(await self.jobs(business_id, today), key=lambda j: _rank(j, today)):
+        if settings.sent is not None and settings.sent > today - timedelta(days=7):
+            for _, key, kind in settings.week:
+                job = by_key[key]
+                if kind == "job" and (_still_open(job) or job.last_done == today):
+                    rows[job.key] = HouseRow(job.key, job.name, job.due_on or today,
+                                             job.last_done == today,
+                                             line(job.item, built))  # fmt: skip
+        for job in sorted(all_jobs, key=lambda j: _rank(j, today)):
             if job.key in rows or job.item.group not in ("safety", "watch"):
                 continue
             if job.state == "due" and job.due_on is not None:

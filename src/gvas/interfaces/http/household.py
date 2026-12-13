@@ -2,11 +2,12 @@
 display key in the Authorization header, never the address), and the page
 Google sends the family account back to after the read-only sign-in."""
 
+import asyncio
 import base64
 import logging
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as dt_time
 from html import escape
@@ -72,7 +73,7 @@ from gvas.scheduling.household.house_pros import (
     needs_pro,
 )
 from gvas.scheduling.household.morning import HouseholdMorning
-from gvas.scheduling.household.pictures import Card, HouseholdPictures, PictureError
+from gvas.scheduling.household.pictures import Card, HouseholdPictures, MySticker, PictureError
 from gvas.scheduling.household.reminders import HouseholdReminders, may_write_calendar
 from gvas.scheduling.household.routines import ChoreDay, HouseholdChoreRules
 from gvas.scheduling.household.screen import (
@@ -932,7 +933,51 @@ def create_household_display_router(
             view = await calendar.view(household, start, end)
         except ValueError as error:
             raise HTTPException(422, str(error), headers=_NO_STORE) from error
-        forecast = await weather.now(household, view.time_zone) if weather else None
+        zone = ZoneInfo(view.time_zone)
+        today_local = clock().astimezone(zone).date()
+        # Cap at 2 so two parallel /display loads stay within the default 5-connection pool.
+        limit = asyncio.Semaphore(2)
+
+        async def run[T](coro: Awaitable[T]) -> T:
+            async with limit:
+                return await coro
+
+        async def load_stickers() -> tuple[list[MySticker], list[str]]:
+            assert pictures is not None
+            cats = await run(pictures.categories(household))
+            return await run(pictures.my_stickers(household, categories=cats)), cats
+
+        async with asyncio.TaskGroup() as tg:
+            t_forecast = (
+                tg.create_task(run(weather.now(household, view.time_zone))) if weather else None
+            )
+            t_yearly = (
+                tg.create_task(run(reminders.yearly(household, private=True)))
+                if reminders
+                else None
+            )
+            t_day_stickers = (
+                tg.create_task(run(day_stickers.stickers(household))) if day_stickers else None
+            )
+            t_chores = tg.create_task(run(chores.board(household, zone)))
+            t_routines = tg.create_task(run(routines.today(household))) if routines else None
+            t_cards = tg.create_task(run(pictures.cards(household))) if pictures else None
+            t_removed = tg.create_task(run(pictures.removed(household))) if pictures else None
+            t_stickers = tg.create_task(load_stickers()) if pictures else None
+            t_morning = tg.create_task(run(morning.screen_summary(household))) if morning else None
+            t_dinner = tg.create_task(run(dinner.tonight(household))) if dinner else None
+            t_screen = tg.create_task(run(screen.values(link_id))) if screen else None
+            t_layout = tg.create_task(run(screen.layout(household))) if screen else None
+            t_timers = tg.create_task(run(timers.running(household))) if timers else None
+            t_groceries = tg.create_task(run(groceries.items(household))) if groceries else None
+            t_house = (
+                tg.create_task(run(house.screen_rows(household, today_local))) if house else None
+            )
+            t_flight = (
+                tg.create_task(run(flights.today(household, today_local))) if flights else None
+            )
+
+        forecast = t_forecast.result() if t_forecast else None
         may_edit = {
             m.id for m in view.members
             if m.is_group
@@ -942,18 +987,19 @@ def create_household_display_router(
         def editable(member_id: UUID) -> bool:
             return display_events is not None and member_id in may_edit
 
-        yearly = await reminders.yearly(household, private=True) if reminders else []
+        yearly = t_yearly.result() if t_yearly else []
         # Their Google events (and each year's copy, "<id>_<date>") show as the yearly look instead.
         yearly_ids = tuple(GoogleVisitWriter.google_event_id(str(y.event_id)) for y in yearly)
-        shown_yearly = (
-            {y.event_id for y in await reminders.yearly(household)} if reminders else set()
-        )
+        shown_yearly = {y.event_id for y in yearly if not y.private}
         # Only those still on Google in this range, under Google's title (edited
         # or deleted there, the screen follows).
         on_google: dict[str, str] = {}
         for e in view.events:
             if yearly_ids and e.external_id.startswith(yearly_ids):
                 on_google.setdefault(e.external_id.split("_", 1)[0], e.title)
+        my_stickers, sticker_categories = t_stickers.result() if t_stickers else ([], [])
+        plan = t_dinner.result() if t_dinner else None
+        today_flight = t_flight.result() if t_flight else None
         return DisplayOut(
             yearly=[
                 YearlyOut(
@@ -968,8 +1014,7 @@ def create_household_display_router(
                 if y.event_id in shown_yearly and google_id in on_google
             ],
             day_stickers=[
-                _day_sticker_out(d)
-                for d in (await day_stickers.stickers(household) if day_stickers else [])
+                _day_sticker_out(d) for d in (t_day_stickers.result() if t_day_stickers else [])
             ],
             time_zone=view.time_zone,
             members=[
@@ -1003,60 +1048,41 @@ def create_household_display_router(
                 and not (yearly_ids and e.external_id.startswith(yearly_ids))
             ],
             rings=[RingOut(member_id=str(r.member_id), block=r.block) for r in view.rings],
-            chores=[
-                ChoreOut.of(c) for c in await chores.board(household, ZoneInfo(view.time_zone))
-            ],
-            routines=[RoutineOut.of(c) for c in await routines.today(household)]
-            if routines
-            else [],
-            cards=[CardOut.of(c) for c in await pictures.cards(household)] if pictures else [],
+            chores=[ChoreOut.of(c) for c in t_chores.result()],
+            routines=[RoutineOut.of(c) for c in t_routines.result()] if t_routines else [],
+            cards=[CardOut.of(c) for c in t_cards.result()] if t_cards else [],
             removed_cards=[
                 RemovedCardOut(**CardOut.of(c).model_dump(), down_at=at)
-                for c, at in await pictures.removed(household)
+                for c, at in t_removed.result()
             ]
-            if pictures
+            if t_removed
             else [],
             my_stickers=[
                 MyStickerOut(
                     id=s.id, title=s.title, width=s.width, height=s.height, category=s.category
                 )
-                for s in await pictures.my_stickers(household)
-            ]
-            if pictures
-            else [],
-            sticker_categories=await pictures.categories(household) if pictures else [],
+                for s in my_stickers
+            ],
+            sticker_categories=sticker_categories,
             synced_at=view.synced_at,
             stale=view.stale,
             needs_reconnect=view.needs_reconnect,
-            weather=(
-                WeatherOut.of(forecast, ZoneInfo(view.time_zone), clock()) if forecast else None
-            ),
+            weather=(WeatherOut.of(forecast, zone, clock()) if forecast else None),
             tags=[TagOut.of(t) for t in view.tags],
-            morning=await morning.screen_summary(household) if morning else None,
-            dinner=DinnerOut.of(plan)
-            if dinner and (plan := await dinner.tonight(household))
-            else None,
-            screen=await screen.values(link_id) if screen else ScreenValues(),
-            layout=await screen.layout(household) if screen else BoardLayout(order=[], stickers={}),
-            timers=[TimerOut.of(t) for t in await timers.running(household)] if timers else [],
-            groceries=[GroceryOut.of(g) for g in await groceries.items(household)]
-            if groceries
-            else [],
+            morning=t_morning.result() if t_morning else None,
+            dinner=DinnerOut.of(plan) if plan else None,
+            screen=t_screen.result() if t_screen else ScreenValues(),
+            layout=t_layout.result() if t_layout else BoardLayout(order=[], stickers={}),
+            timers=[TimerOut.of(t) for t in t_timers.result()] if t_timers else [],
+            groceries=[GroceryOut.of(g) for g in t_groceries.result()] if t_groceries else [],
             house=[
                 HouseRowOut(key=r.key, name=r.name, due_on=r.due_on, done=r.done, line=r.line)
-                for r in await house.screen_rows(
-                    household, clock().astimezone(ZoneInfo(view.time_zone)).date()
-                )
+                for r in t_house.result()
             ]
-            if house
+            if t_house
             else [],
-            flight=FlightOut(callsign=f.callsign, day=f.day)
-            if flights
-            and (
-                f := await flights.today(
-                    household, clock().astimezone(ZoneInfo(view.time_zone)).date()
-                )
-            )
+            flight=FlightOut(callsign=today_flight.callsign, day=today_flight.day)
+            if today_flight
             else None,
         )
 
