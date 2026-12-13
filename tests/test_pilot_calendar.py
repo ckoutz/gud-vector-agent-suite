@@ -229,6 +229,14 @@ async def test_oma_adds_and_deletes_after_yes_and_the_morning_summary_reads_them
     assert reply == 'Deleted 1: "Soccer" (Family, Sat Dec 5, 9:00 AM to 10:00 AM).'
     assert await titles(factory, clock, alpha) == []
 
+    # A family's own title is shown as typed, even with "Google" in it.
+    plan = await add.prepare(
+        household(alpha), {"title": "Pickup from Google", "start": "2026-12-05T15:00"}
+    )
+    await add.apply(household(alpha), plan.arguments)
+    plan = await cancel.prepare(household(alpha), {"title": "pickup", "day": "2026-12-05"})
+    assert plan.summary == 'Delete "Pickup from Google" (Family, Sat Dec 5, 3:00 PM to 4:00 PM)?'
+
 
 @pytest.mark.asyncio
 async def test_yearly_dates_repeat_and_one_add_is_kept_once(
