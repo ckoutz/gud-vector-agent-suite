@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.infrastructure.models import Business
+from gvas.pilot.calendar import PilotEventWriter
 from gvas.pilot.records import PilotFamilyRecord
 from gvas.scheduling.core.messages import hash_action_token, new_action_token
 from gvas.scheduling.household.calendar import HouseholdCalendar
@@ -72,7 +73,14 @@ class PilotFamilies:
         await HouseholdCalendar(self._sessions, clock=self._clock).add_member(
             business_id, name="Family", time_zone=time_zone, is_group=True, ring_rank=0
         )
+        await self.open_calendars(business_id)
         return PilotInvite(business_id, code)
+
+    async def open_calendars(self, business_id: UUID) -> None:
+        """Every member's (and the Family's) own Oma calendar, so the screen
+        shows the family's calendar as current from the start."""
+
+        await PilotEventWriter(self._sessions, clock=self._clock).open(business_id)
 
     async def join(self, code: str) -> str | None:
         """Swaps an unused, unexpired signup code for the setup page's key, once."""

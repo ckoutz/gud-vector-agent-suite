@@ -73,7 +73,11 @@ from gvas.scheduling.household.house_pros import (
 )
 from gvas.scheduling.household.morning import HouseholdMorning
 from gvas.scheduling.household.pictures import Card, HouseholdPictures, PictureError
-from gvas.scheduling.household.reminders import HouseholdReminders, may_write_calendar
+from gvas.scheduling.household.reminders import (
+    HouseholdReminders,
+    may_edit_calendar,
+    may_write_calendar,
+)
 from gvas.scheduling.household.routines import ChoreDay, HouseholdChoreRules
 from gvas.scheduling.household.screen import (
     PALETTE,
@@ -936,7 +940,7 @@ def create_household_display_router(
         may_edit = {
             m.id for m in view.members
             if m.is_group
-            or (m.name.strip().casefold() in editable_members and may_write_calendar(m.name))
+            or (may_edit_calendar(m.name, editable_members) and may_write_calendar(m.name))
         }  # fmt: skip
 
         def editable(member_id: UUID) -> bool:
@@ -1468,7 +1472,7 @@ def create_household_display_router(
         return {
             m.id for m in await calendar.members(household)
             if m.is_group
-            or (m.name.strip().casefold() in editable_members and may_write_calendar(m.name))
+            or (may_edit_calendar(m.name, editable_members) and may_write_calendar(m.name))
         }  # fmt: skip
 
     async def editing(authorization: str, member_id: UUID) -> tuple[UUID, str]:

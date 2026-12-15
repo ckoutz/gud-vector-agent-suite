@@ -147,6 +147,16 @@ def may_write_calendar(name: str) -> bool:
     return fold_name(name) not in NO_CALENDAR_WRITES
 
 
+#: In the screen's editable names: every member (a pilot family's own calendars).
+EVERYONE = "*"
+
+
+def may_edit_calendar(name: str, editable: frozenset[str]) -> bool:
+    """Whether the shared screen and Oma may change ``name``'s own calendar."""
+
+    return EVERYONE in editable or name.strip().casefold() in editable
+
+
 class ReminderTexter(Protocol):
     async def send(self, business_id: UUID, phone: str, text: str, *, key: str) -> None:
         """Texts ``phone`` for the household; the same ``key`` is sent at most once."""

@@ -27,6 +27,8 @@ GROUP = "group"
 #: A copy older than this is shown as out of date on the screen.
 STALE_AFTER = timedelta(minutes=15)
 MAX_RANGE = timedelta(days=70)
+#: A pilot family's own calendar, kept in Oma's database (no outside copy).
+OMA_CALENDAR = "oma"
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,8 +258,12 @@ class HouseholdCalendar:
                     row.external_id,
                 )
             )
-        synced = [link.last_sync_at for link in links if link.last_sync_at is not None]
-        synced_at = min(synced) if len(synced) == len(links) and synced else None
+        # Oma's own calendars are never behind; only copied calendars can be.
+        copied = [link for link in links if link.provider != OMA_CALENDAR]
+        synced = [link.last_sync_at for link in copied if link.last_sync_at is not None]
+        synced_at = min(synced) if len(synced) == len(copied) and synced else None
+        if links and not copied:
+            synced_at = self._clock()
         return HouseholdView(
             time_zone=zone_name,
             members=members,

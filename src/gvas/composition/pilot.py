@@ -10,7 +10,7 @@ import logging
 import math
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -78,10 +78,50 @@ def _phrased(text: str) -> str:
     return text
 
 
+#: The pilot's events live in Oma's own calendar, so her words never say Google.
+#: Fixed wording only (prompt and tool descriptions), never a family's titles.
+_OWN_CALENDAR = tuple(
+    (re.compile(said), says)
+    for said, says in (
+        (r"\(copied from Google\)\s*", ""),
+        (r"typed into Google", "typed in"),
+        (r"\bGoogle calendar", "calendar"),
+        (r"\s+(?:from|to|in) Google\b", ""),
+    )
+)
+#: Oma's fixed calendar lines around a family's titles, matched whole so a
+#: title like "Pickup from Google" is shown as it is.
+_OWN_REPLIES = tuple(
+    (re.compile(said), says)
+    for said, says in (
+        (r"\s*Google keeps deleted events in its Trash.*?if you need one back\.", ""),
+        (r"^(Adding events|Deleting events) (?:to|in) Google isn't", r"\1 isn't"),
+        (r"^Google didn't take it(?: back)?\.$", "That didn't go through; try again."),
+        (r"^(Second check: really delete all \d+) from Google\?", r"\1?"),
+        (r"^(Delete these \d+) from Google:", r"\1:"),
+        (r"^(Delete .*) from Google\?$", r"\1?"),
+    )
+)
+
+
+def own_calendar(text: str) -> str:
+    """Oma's fixed calendar wording on the pilot, where she keeps the events."""
+
+    for said, says in _OWN_CALENDAR:
+        text = said.sub(says, text)
+    return text
+
+
+def _own_reply(text: str) -> str:
+    for said, says in _OWN_REPLIES:
+        text = said.sub(says, text, count=1)
+    return text
+
+
 def pilot_text(text: str) -> str:
     """Fixed wording with the household's names swapped for made-up ones."""
 
-    return _NAMED.sub(lambda found: _NAMES[found.group(1)], _phrased(text))
+    return _NAMED.sub(lambda found: _NAMES[found.group(1)], own_calendar(_phrased(text)))
 
 
 def _pilot_json(value: Any) -> Any:
@@ -122,14 +162,33 @@ class _PilotWords:
         self.spec = _tool(tool.spec)
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(self._tool, name)
+        found = getattr(self._tool, name)
+        if name == "apply":
+
+            async def apply(*args: Any, **kwargs: Any) -> str:
+                return _own_reply(await _refusing(found(*args, **kwargs)))
+
+            return apply
+        if name == "apply_now":
+
+            async def apply_now(*args: Any, **kwargs: Any) -> tuple[str, Any]:
+                said, undo = await _refusing(found(*args, **kwargs))
+                return _own_reply(said), undo
+
+            return apply_now
+        return found
 
     async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
-        try:
-            return await self._tool.prepare(business, args)
-        except OwnerChangeRefusedError as refused:
-            # Only the fixed examples change: a family member may well be a Cam.
-            raise OwnerChangeRefusedError(_phrased(str(refused))) from refused
+        plan: OwnerChangePlan = await _refusing(self._tool.prepare(business, args))
+        return replace(plan, summary=_own_reply(plan.summary))
+
+
+async def _refusing(call: Awaitable[Any]) -> Any:
+    try:
+        return await call
+    except OwnerChangeRefusedError as refused:
+        # Only the fixed examples change: a family member may well be a Cam.
+        raise OwnerChangeRefusedError(_own_reply(_phrased(str(refused)))) from refused
 
 
 @dataclass(frozen=True)
