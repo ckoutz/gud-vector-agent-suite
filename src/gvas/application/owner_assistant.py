@@ -988,13 +988,15 @@ def _just_asked(history: tuple[tuple[str, str], ...]) -> bool:
 
 
 def _said_tool(tool: OwnerAssistantTool, say: Callable[[str], str]) -> OwnerAssistantTool:
-    """A tool's fixed description and argument notes as the business's own words."""
+    """A tool's fixed description and argument notes as the business's own words
+    (only the notes: names, required lists and choices stay as they are)."""
 
     def said(value: Any) -> Any:
-        if isinstance(value, str):
-            return say(value)
         if isinstance(value, Mapping):
-            return {key: said(item) for key, item in value.items()}
+            return {
+                key: say(item) if key == "description" and isinstance(item, str) else said(item)
+                for key, item in value.items()
+            }
         if isinstance(value, list | tuple):
             return [said(item) for item in value]
         return value
