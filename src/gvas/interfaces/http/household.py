@@ -874,6 +874,8 @@ def create_household_display_router(
     changes_per_hour: int = 120,
     layout_saves_per_hour: int = 1200,
     editable_members: frozenset[str] = frozenset(),
+    #: Only the pilot service: its families' calendars are all Oma's own.
+    writes_all: bool = False,
     monotonic: Callable[[], float] = time.monotonic,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> APIRouter:
@@ -940,7 +942,10 @@ def create_household_display_router(
         may_edit = {
             m.id for m in view.members
             if m.is_group
-            or (may_edit_calendar(m.name, editable_members) and may_write_calendar(m.name))
+            or (
+                may_edit_calendar(m.name, editable_members)
+                and may_write_calendar(m.name, everyone=writes_all)
+            )
         }  # fmt: skip
 
         def editable(member_id: UUID) -> bool:
@@ -982,7 +987,7 @@ def create_household_display_router(
                     name=m.name,
                     color=m.color,
                     is_group=m.is_group,
-                    own_calendar=m.own_calendar and may_write_calendar(m.name),
+                    own_calendar=m.own_calendar and may_write_calendar(m.name, everyone=writes_all),
                     does_chores=m.does_chores,
                 )
                 for m in view.members
@@ -1472,7 +1477,10 @@ def create_household_display_router(
         return {
             m.id for m in await calendar.members(household)
             if m.is_group
-            or (may_edit_calendar(m.name, editable_members) and may_write_calendar(m.name))
+            or (
+                may_edit_calendar(m.name, editable_members)
+                and may_write_calendar(m.name, everyone=writes_all)
+            )
         }  # fmt: skip
 
     async def editing(authorization: str, member_id: UUID) -> tuple[UUID, str]:
@@ -1799,7 +1807,7 @@ def create_household_display_router(
                     name=m.name,
                     color=m.color,
                     is_group=m.is_group,
-                    own_calendar=m.own_calendar and may_write_calendar(m.name),
+                    own_calendar=m.own_calendar and may_write_calendar(m.name, everyone=writes_all),
                     does_chores=m.does_chores,
                 )
                 for m in members

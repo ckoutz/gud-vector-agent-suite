@@ -2554,9 +2554,11 @@ def mom_bot_change_tools(
     pictures: HouseholdPictures | None = None,
     display_events: HouseholdDisplayEvents | None = None,
     editable: frozenset[str] = frozenset({"cam"}),
+    writes_all: bool = False,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> tuple[OwnerChangeTool, ...]:
-    reminders = HouseholdReminders(sessions, clock=now)
+    # Only the pilot service (writes_all): its families' calendars are all Oma's own.
+    reminders = HouseholdReminders(sessions, clock=now, writes_all=writes_all)
     chores = HouseholdChores(sessions, clock=now)
     rules = HouseholdChoreRules(sessions, clock=now)
     timers = HouseholdTimers(sessions, clock=now)
