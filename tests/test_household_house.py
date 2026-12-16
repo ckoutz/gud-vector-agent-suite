@@ -11,9 +11,10 @@ from gvas.scheduling.household.house import (
     add_months,
     in_season,
 )
-from gvas.scheduling.household.house_jobs import BY_KEY, CAVEAT, FIX, GROUPS, ITEMS
+from gvas.scheduling.household.house_jobs import CAVEAT, FIX, GROUPS
 from gvas.scheduling.household.morning import HouseholdMorning
 from gvas.scheduling.household.reminders import HouseholdReminders
+from house_list_fake import BY_KEY, FAKE, keep_fake_list
 from test_household_reminders import CAM_PHONE, LA, Texter, _household
 
 EMILY_PHONE = "+19255550101"
@@ -24,8 +25,8 @@ def _at(day: int, hour: int = 10, minute: int = 5) -> datetime:
 
 
 def test_the_list_is_well_formed() -> None:
-    assert len(BY_KEY) == len(ITEMS)
-    for item in ITEMS:
+    assert len(BY_KEY) == len(FAKE.items)
+    for item in FAKE.items:
         assert item.group in GROUPS and item.reason and item.source
         assert item.low <= item.every <= item.high or item.kind == FIX
         assert all(1 <= m <= 12 for m in item.season)
@@ -45,6 +46,7 @@ async def _ready(
     factory: async_sessionmaker[AsyncSession], day: int
 ) -> tuple[UUID, dict[str, UUID]]:
     business_id, ids = await _household(factory, lambda: _at(day, 6))  # type: ignore[arg-type]
+    await keep_fake_list(factory, business_id)
     reminders = HouseholdReminders(factory)
     await reminders.consent(business_id, ids["Cam"], CAM_PHONE, source="setup by Cameron")
     await reminders.consent(business_id, ids["Emily"], EMILY_PHONE, source="test")
@@ -94,7 +96,7 @@ async def test_the_weekly_house_text_goes_to_cam_alone_on_the_house_day(
     week = await house.this_week(business_id, date(2026, 12, 12))
     assert sum(1 for _, _, kind in week if kind == "job") == PICKS
     assert sum(1 for _, _, kind in week if kind == "question") == QUESTIONS
-    # Safety first: the CO alarms the inspector found missing are asked about first.
+    # Safety first: the CO alarms the report found missing are asked about first.
     first_question = next(j for _, j, kind in week if kind == "question")
     assert first_question.key == "co_alarms_install"
     assert all(j.item.group == "safety" for _, j, kind in week if kind == "job")

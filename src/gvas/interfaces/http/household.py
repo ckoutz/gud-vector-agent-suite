@@ -52,17 +52,17 @@ from gvas.scheduling.household.house import (
     HouseProfile,
 )
 from gvas.scheduling.household.house_details import (
-    DETAILS,
     LEAD_NOTE,
     ROUGH,
     cost_says,
+    detail,
     from_report,
     lead_flag,
     line,
     trade_of,
     who_says,
 )
-from gvas.scheduling.household.house_jobs import CAVEAT, FIX, GROUP_NAMES, OLD_HOUSE_NOTE
+from gvas.scheduling.household.house_jobs import CAVEAT, FIX
 from gvas.scheduling.household.house_pros import (
     RELIABILITY,
     HouseholdHousePros,
@@ -586,7 +586,7 @@ class HouseJobOut(BaseModel):
     line: str = ""
     #: Possible lead or asbestos (a pre-1978 house).
     lead: bool = False
-    #: From the Jan 2025 inspection, roof, termite or sewer report.
+    #: From a report on the house (an inspection, roof, termite or sewer).
     report: bool = False
     #: The trade Oma can look up local pros for; empty for DIY jobs.
     trade: str = ""
@@ -597,7 +597,7 @@ class HouseJobOut(BaseModel):
     def of(cls, job: HouseJob, profile: HouseProfile | None = None) -> "HouseJobOut":
         item = job.item
         profile = profile or HouseProfile()
-        d, trade = DETAILS[item.key], trade_of(item)
+        d, trade = detail(item), trade_of(item)
         pro = needs_pro(item)
         return cls(
             key=item.key, name=item.name, group=item.group, on=job.on, every_months=job.every,
@@ -1871,9 +1871,10 @@ def create_household_display_router(
         zone = await reminders.zone(household) if reminders else ZoneInfo("America/Los_Angeles")
         settings = await house.settings(household)
         profile = await house.profile(household)
+        kept = await house.house_list(household)
         return HouseOut(
             on=settings.on, day=settings.day, days=list(DAYS), caveat=CAVEAT,
-            old_house=OLD_HOUSE_NOTE, groups=GROUP_NAMES,
+            old_house=kept.old_house, groups=dict(kept.groups), rough=kept.rough,
             jobs=[HouseJobOut.of(j, profile)
                   for j in await house.jobs(household, clock().astimezone(zone).date())],
             profile=HouseProfileIO.of(profile), can_find_pros=pros is not None and pros.ready,

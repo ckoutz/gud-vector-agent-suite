@@ -16,15 +16,16 @@ from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.house import HouseholdHouse, HouseProfile, week_text
 from gvas.scheduling.household.house_details import (
-    DETAILS,
     DIY,
     LEAD_SHORT,
     TRADES,
     Trade,
+    detail,
     from_report,
     line,
 )
-from gvas.scheduling.household.house_jobs import BY_KEY, FIX, ITEMS
+from gvas.scheduling.household.house_jobs import FIX
+from gvas.scheduling.household.house_list import STARTER
 from gvas.scheduling.household.house_pros import (
     RELIABILITY,
     HouseholdHousePros,
@@ -36,12 +37,14 @@ from gvas.scheduling.household.house_pros import (
 )
 from gvas.scheduling.household.reminders import HouseholdReminders
 from gvas.scheduling.household.screen import HouseholdScreen
+from house_list_fake import BY_KEY, FAKE, keep_fake_list
 from scheduling_fixtures import Clock
 from test_household_house import _at
 from test_household_reminders import _household
 
-CAMS = HouseProfile(zip="12345", kind="2-story colonial", built=1950, basement=False,
-                    garage="1-car garage", appliances=("central AC", "gas water heater"),
+CAMS = HouseProfile(zip="12345", city="Springfield", state="CA", kind="2-story colonial",
+                    built=1950, basement=False, garage="1-car garage",
+                    appliances=("central AC", "gas water heater"),
                     saved=True)  # fmt: skip
 
 
@@ -49,7 +52,7 @@ class Finder:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
 
-    async def __call__(self, trade: Trade, near: str) -> list[Pro]:
+    async def __call__(self, trade: Trade, near: str, city: str = "") -> list[Pro]:
         self.calls.append((trade.key, near))
         return [
             Pro("Diablo Plumbing", "https://diablo.example", "925-555-0100", "Lic. #123456",
@@ -61,13 +64,13 @@ class Finder:
 
 
 def test_every_job_has_how_cost_and_who() -> None:
-    assert set(DETAILS) == set(BY_KEY)
-    for item in ITEMS:
-        d = DETAILS[item.key]
+    assert not any(from_report(i) for i in STARTER.items)
+    for item in (*STARTER.items, *FAKE.items):
+        d = detail(item)
         assert d.how and (d.diy or d.hired) and d.who in ("diy", "either", "pro")
         assert d.who == DIY or d.trade in TRADES
     # Each one-time fix from the reports can be marked Fixed.
-    fixes = [i.key for i in ITEMS if from_report(i) and i.kind == FIX]
+    fixes = [i.key for i in FAKE.items if from_report(i) and i.kind == FIX]
     assert {"tub_drain", "sewer_replace", "roof_plan", "co_alarms_install"} <= set(fixes)
     assert not from_report(BY_KEY["hvac_filter"])
     assert line(BY_KEY["furnace_service"], 1950).startswith("Pro (HVAC contractor), $150-300")
@@ -116,7 +119,7 @@ def test_found_pros_are_cleaned_and_the_reply_is_honest() -> None:
     pest = pros_sms(BY_KEY["termite"],
                     ProList(TRADES["pest"], CAMS.near, date(2026, 12, 9), ()), CAMS)  # fmt: skip
     assert "pestboard.ca.gov" in pest and "Branch 3" in pest
-    assert "Concord, CA 12345" in draft(item, CAMS) and "2-story colonial" in draft(item, CAMS)
+    assert "Springfield, CA 12345" in draft(item, CAMS) and "2-story colonial" in draft(item, CAMS)
 
 
 @pytest.mark.asyncio
@@ -126,6 +129,7 @@ async def test_profile_fixed_button_and_pros_on_the_house_page(
     factory = postgres_session_factory
     clock = Clock(_at(9))
     business_id, _ids = await _household(factory, clock)
+    await keep_fake_list(factory, business_id)
     house = HouseholdHouse(factory, clock=clock)
     finder = Finder()
     pros = HouseholdHousePros(factory, finder, clock=clock)
@@ -161,6 +165,7 @@ async def test_profile_fixed_button_and_pros_on_the_house_page(
         assert saved.status_code == 200
         profile = saved.json()["profile"]
         assert profile["saved"] and profile["appliances"] == ["central AC", "gas range"]
+        await house.set_profile(business_id, city="Springfield", state="CA")
         bad = await api.put(url + "/profile", headers=key, json={"built": 3000})
         assert bad.status_code == 422
 
@@ -180,7 +185,7 @@ async def test_profile_fixed_button_and_pros_on_the_house_page(
         plumber = found.json()["pros"]["plumber"]
         assert [p["name"] for p in plumber["pros"]] == ["Diablo Plumbing", "Bad Link Co", "Third"]
         assert plumber["pros"][0]["license"] == "123456" and plumber["pros"][1]["website"] == ""
-        assert plumber["near"] == "Concord, CA 12345"
+        assert plumber["near"] == "Springfield, CA 12345"
         # Kept: the same trade from another job, or asked again the same day, doesn't search.
         await api.post(url + "/heater_anode/pros", headers=key)
         await api.post(url + "/tub_drain/pros?again=true", headers=key)
@@ -201,7 +206,7 @@ async def test_profile_fixed_button_and_pros_on_the_house_page(
     assert "Roofer" in read["text"] and "Names to check" in read["text"]
     assert len(read["text"]) < 640 and "I won't send it" not in read["text"]
     assert read["draft"].startswith("Hi, I'm looking for a quote")
-    assert finder.calls[-1] == ("roofer", "Concord, CA 12345")
+    assert finder.calls[-1] == ("roofer", "Springfield, CA 12345")
     shown = await tools.run(business, "house", {"search": "tub drain"})
     assert "2-story colonial" in shown["house"]
     assert shown["jobs"][0]["who"].startswith("Pro") and shown["jobs"][0]["lead"]
@@ -247,7 +252,12 @@ async def test_the_finder_reads_the_web_search_answer() -> None:
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         finder = OpenAIProFinder(OpenAISettings(api_key="k"), client)
-        [pro] = await finder(TRADES["plumber"], "Concord, CA 12345")
+        [pro] = await finder(TRADES["plumber"], "Springfield, CA 12345", "Springfield")
+        await finder(TRADES["plumber"], "12345")
     assert pro.name == "Diablo Plumbing" and pro.license == "123456"
     assert seen[0]["tools"][0]["type"] == "web_search"
-    assert "Concord, CA 12345" in seen[0]["input"][0]["content"]
+    assert "Springfield, CA 12345" in seen[0]["input"][0]["content"]
+    assert seen[0]["tools"][0]["user_location"]["city"] == "Springfield"
+    assert "based in Springfield" in seen[0]["input"][0]["content"]
+    assert "city" not in seen[1]["tools"][0]["user_location"]
+    assert "based in town" in seen[1]["input"][0]["content"]

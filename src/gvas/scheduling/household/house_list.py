@@ -7,16 +7,27 @@ turn it into JSON and back without losing anything."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from gvas.scheduling.household.house_details import DIY, EITHER, PRO, TRADES
-from gvas.scheduling.household.house_jobs import FIX, GROUPS, REPEAT, Detail, HouseItem
+from gvas.scheduling.household.house_details import DETAILS, DIY, EITHER, PRO, ROUGH, TRADES
+from gvas.scheduling.household.house_jobs import (
+    FIX,
+    GROUP_NAMES,
+    GROUPS,
+    ITEMS,
+    OLD_HOUSE_NOTE,
+    REPEAT,
+    Detail,
+    HouseItem,
+)
 
 VERSION = 1
 _ITEM = {"key", "name", "group", "every", "low", "high", "reason", "source", "kind", "season",
          "ask", "hint", "on", "ends", "detail", "report"}  # fmt: skip
 _DETAIL = {"how", "diy", "hired", "who", "trade", "lead"}
+#: As ``household_house_items.key`` keeps it.
+KEY_MOST = 40
 _LIST = {"version", "items", "groups", "old_house", "intro", "rough"}
 
 
@@ -79,6 +90,8 @@ def _item(raw: Any) -> HouseItem:
     if not isinstance(raw, Mapping):
         raise HouseListError("each job must be an object")
     key = _text(raw, "key")
+    if len(key) > KEY_MOST:
+        raise HouseListError(f"job keys are at most {KEY_MOST} characters")
     try:
         if set(raw) - _ITEM:
             raise HouseListError(f"unknown {', '.join(sorted(set(raw) - _ITEM))}")
@@ -103,6 +116,8 @@ def _item(raw: Any) -> HouseItem:
         who, trade, lead = _text(d, "who"), _text(d, "trade", needed=False), d.get("lead")
         if who not in (DIY, EITHER, PRO) or (trade and trade not in TRADES):
             raise HouseListError("unknown 'who' or 'trade'")
+        if who != DIY and not trade:
+            raise HouseListError("a job for a pro needs its trade")
         if not isinstance(lead, bool):
             raise HouseListError("'lead' must be true or false")
         detail = Detail(_text(d, "how"), _text(d, "diy", needed=False),
@@ -145,3 +160,17 @@ def house_list_of(raw: Any) -> HouseList:
         items=items, groups={g: str(groups[g]) for g in GROUPS}, old_house=_text(raw, "old_house"),
         intro=_text(raw, "intro"), rough=_text(raw, "rough"),
     )  # fmt: skip
+
+
+#: For a household that hasn't loaded its own list.
+STARTER = HouseList(
+    items=tuple(replace(item, detail=DETAILS[item.key]) for item in ITEMS),
+    groups=GROUP_NAMES, old_house=OLD_HOUSE_NOTE,
+    intro="Oma's house jobs: one or two a week, safety first.", rough=ROUGH,
+)  # fmt: skip
+
+
+def kept_house_list(raw: Any) -> HouseList:
+    """The household's own list as kept in its settings, or ``STARTER``."""
+
+    return STARTER if raw is None else house_list_of(raw)
