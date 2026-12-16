@@ -27,6 +27,7 @@ from gvas.scheduling.household.house_jobs import (
     ITEMS,
     HouseItem,
 )
+from gvas.scheduling.household.house_list import HouseList, house_list_of, house_list_raw
 from gvas.scheduling.household.records import (
     HouseholdHouseItemRecord,
     HouseholdSettingsRecord,
@@ -131,6 +132,9 @@ class HouseProfile:
     #: Which costs to show: both, diy (materials only) or hired.
     costs: str = "both"
     notes: str = ""
+    #: The town and state, e.g. "Springfield" and "CA", for finding pros nearby.
+    city: str = ""
+    state: str = ""
     saved: bool = False
 
     @property
@@ -168,7 +172,8 @@ def profile_of(raw: dict[str, Any] | None) -> HouseProfile:
         if isinstance(things, list) else (),
         diy=str(raw["diy"]) if raw.get("diy") in DIY_LEVELS else "some",
         costs=str(raw["costs"]) if raw.get("costs") in COSTS else "both",
-        notes=_clean(raw.get("notes"), 500), saved=True,
+        notes=_clean(raw.get("notes"), 500), city=_clean(raw.get("city"), 80),
+        state=_clean(raw.get("state"), 20), saved=True,
     )  # fmt: skip
 
 
@@ -368,6 +373,23 @@ class HouseholdHouse:
             row.house_profile = _stored(profile_of(merged))
             row.updated_at = self._clock()
         return before
+
+    async def load_list(
+        self, business_id: UUID, house: HouseList, *, city: str, state: str
+    ) -> None:
+        """Keeps the household's own house list, and its town for finding pros."""
+
+        raw = house_list_raw(house)
+        if house_list_of(raw) != house:
+            raise HouseError("That house list doesn't keep as given.")
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdSettingsRecord, business_id, with_for_update=True)
+            before = profile_of(row.house_profile if row is not None else None)
+            if row is None or not before.saved:
+                raise HouseError("Save the house profile first.")
+            row.house_list = raw
+            row.house_profile = _stored(before) | {"city": city, "state": state}
+            row.updated_at = self._clock()
 
     async def restore_profile(self, business_id: UUID, before: HouseProfile) -> None:
         async with self._sessions() as session, session.begin():

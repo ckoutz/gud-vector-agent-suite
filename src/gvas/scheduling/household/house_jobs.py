@@ -31,6 +31,20 @@ REPEAT, FIX = "repeat", "fix"
 
 
 @dataclass(frozen=True)
+class Detail:
+    #: Two or three short steps.
+    how: str
+    #: Materials only, if he does it; empty when it isn't a DIY job.
+    diy: str
+    #: Hired, all in.
+    hired: str
+    who: str
+    trade: str = ""
+    #: The work sands, scrapes, cuts or tears out old material.
+    lead: bool = False
+
+
+@dataclass(frozen=True)
 class HouseItem:
     key: str
     name: str
@@ -50,6 +64,10 @@ class HouseItem:
     on: bool = True
     #: Turned off once this (a fix) is done.
     ends: tuple[str, ...] = ()
+    #: How it's done, its cost and who does it, when kept with the job.
+    detail: Detail | None = None
+    #: It came from a report on the house (an inspection, roof, termite or sewer).
+    report: bool = False
 
     @property
     def question(self) -> str:

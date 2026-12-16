@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from gvas.scheduling.household.house_jobs import INSPECTED, HouseItem
+from gvas.scheduling.household.house_jobs import INSPECTED, Detail, HouseItem
 
 ROUGH = "Rough 2026 Concord-area estimates, not quotes."
 LEAD_BEFORE = 1978
@@ -61,20 +61,6 @@ TRADES = {t.key: t for t in (
     Trade("handyman", "Handyman", "None needed under $1,000 (labor and materials); "
           "above that, a CSLB license"),
 )}  # fmt: skip
-
-
-@dataclass(frozen=True)
-class Detail:
-    #: Two or three short steps.
-    how: str
-    #: Materials only, if he does it; empty when it isn't a DIY job.
-    diy: str
-    #: Hired, all in.
-    hired: str
-    who: str
-    trade: str = ""
-    #: The work sands, scrapes, cuts or tears out old material.
-    lead: bool = False
 
 
 def _d(how: str, diy: str, hired: str, who: str, trade: str = "", lead: bool = False) -> Detail:

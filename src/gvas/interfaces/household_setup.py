@@ -11,6 +11,8 @@
     gvas-household-setup consent --household <uuid> --member Cam --phone +1... \
         --source "Cameron, in person"        # Mom Bot may text this member
     gvas-household-setup consent --household <uuid> --member Cam --revoke
+    gvas-household-setup house-list --household <uuid> --file house.json \
+        --city Springfield --state CA        # the household's own house jobs
     gvas-household-setup pilot-invite --name "Lee family"     # pilot service only
     gvas-household-setup pilot-families
     gvas-household-setup pilot-remove --family <id> --confirm "Lee family"  # deletes it all
@@ -22,9 +24,11 @@ inner by --ring-rank (lowest outermost); work rings sit inside them.
 
 import argparse
 import asyncio
+import json
 import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID, uuid4
 
 from gvas.config import GoogleCalendarSettings, ObjectStorageSettings, PilotSettings, Settings
@@ -39,6 +43,8 @@ from gvas.pilot.removal import FamilyRemovalError, PilotRemoval
 from gvas.scheduling.household.approvals import ApprovalError, HouseholdApprovals
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.display import HouseholdDisplayLinks
+from gvas.scheduling.household.house import HouseError, HouseholdHouse
+from gvas.scheduling.household.house_list import house_list_of
 from gvas.scheduling.household.reminders import HouseholdReminders, ReminderError
 from gvas.scheduling.household.weather import HomePlace, HouseholdWeather
 
@@ -111,6 +117,18 @@ async def _run(arguments: argparse.Namespace) -> None:
                 work_blocks=arguments.work_blocks,
             )
             print(f"member {arguments.name}: {member_id}")
+            return
+        if arguments.command == "house-list":
+            try:
+                text = await asyncio.to_thread(Path(arguments.file).read_text, encoding="utf-8")
+                house = house_list_of(json.loads(text))
+                await HouseholdHouse(sessions).load_list(
+                    household_id, house, city=arguments.city, state=arguments.state
+                )
+            except (OSError, ValueError, HouseError) as error:
+                raise SystemExit(str(error)) from error
+            print(f"kept {len(house.items)} house jobs; pros are looked up near "
+                  f"{arguments.city}, {arguments.state}")  # fmt: skip
             return
         if arguments.command == "home":
             place = HomePlace(arguments.place, arguments.lat, arguments.lon)
@@ -297,6 +315,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     approve_revoke = commands.add_parser("approve-revoke")
     approve_revoke.add_argument("--household", required=True)
     approve_revoke.add_argument("--phone", required=True)
+    house_list = commands.add_parser(
+        "house-list", help="keep the household's own house jobs (a JSON file) in its settings"
+    )
+    house_list.add_argument("--household", required=True)
+    house_list.add_argument("--file", required=True)
+    house_list.add_argument("--city", required=True)
+    house_list.add_argument("--state", required=True)
     pilot_invite = commands.add_parser(
         "pilot-invite", help="pilot service only: a new family and its one-time signup link"
     )
