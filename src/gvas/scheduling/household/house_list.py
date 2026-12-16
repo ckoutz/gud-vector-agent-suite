@@ -116,6 +116,8 @@ def _item(raw: Any) -> HouseItem:
         who, trade, lead = _text(d, "who"), _text(d, "trade", needed=False), d.get("lead")
         if who not in (DIY, EITHER, PRO) or (trade and trade not in TRADES):
             raise HouseListError("unknown 'who' or 'trade'")
+        if who != DIY and not trade:
+            raise HouseListError("a job for a pro needs its trade")
         if not isinstance(lead, bool):
             raise HouseListError("'lead' must be true or false")
         detail = Detail(_text(d, "how"), _text(d, "diy", needed=False),
