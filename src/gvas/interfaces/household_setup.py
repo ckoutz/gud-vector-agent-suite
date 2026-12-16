@@ -48,7 +48,7 @@ from gvas.scheduling.household.house import HouseError, HouseholdHouse
 from gvas.scheduling.household.house_list import house_list_of
 from gvas.scheduling.household.reminders import HouseholdReminders, ReminderError
 from gvas.scheduling.household.weather import HomePlace, HouseholdWeather
-from gvas.scheduling.household.words import HouseholdWords, kept_words_of
+from gvas.scheduling.household.words import HouseholdWords, WordsError, kept_words_of
 
 
 async def _run(arguments: argparse.Namespace) -> None:
@@ -135,7 +135,10 @@ async def _run(arguments: argparse.Namespace) -> None:
         if arguments.command == "oma-words":
             try:
                 text = await asyncio.to_thread(Path(arguments.file).read_text, encoding="utf-8")
-                kept = kept_words_of(json.loads(text))
+                raw = json.loads(text)
+                if raw is None:
+                    raise WordsError("the file must hold 'version' and 'swaps', not null")
+                kept = kept_words_of(raw)
                 await HouseholdWords(sessions).keep(household_id, kept)
             except (OSError, ValueError) as error:
                 raise SystemExit(str(error)) from error
