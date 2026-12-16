@@ -35,8 +35,8 @@ from gvas.infrastructure.household_pictures import READER_PROMPT, OpenAIPictureR
 from gvas.scheduling.household.pictures import CATEGORIES, HouseholdPictures
 from scheduling_fixtures import seed_business
 
-# The household's words as they were before the pilot existed.
-HOUSEHOLD_PROMPT = "3f49a77e395797696b807a8167934aa0d79d6dbc1f5696e5bfbe9ba86f51f905"
+# The household's words; a new hash here is a deliberate change to them.
+HOUSEHOLD_PROMPT = "6e8e2f25f6b87af8b572a55d347e82a25df50daf04a6db63f978e73529cfe999"
 HOUSEHOLD_READER = "2a230e8306fe751ef0ea7759df92dd787e1261e6db84df1bd86b463b8ebc308a"
 HOUSEHOLD_READ_TOOLS = "7c245f56db36b3bb57625255f4686b6fe8acbc17dd803f7adadb7c4b7d1eb8dd"
 OURS = re.compile(r"\b(Cam|Cameron|Emily|Murphy|Concord)\b")
