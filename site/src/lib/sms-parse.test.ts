@@ -11,14 +11,14 @@ import {
 
 test("parses the natural lawn care text without commas", () => {
   const parsed = parseSmsQuote(
-    "Cameron koutz lawn care $160/month 9258588301",
+    "Jordan avery lawn care $160/month 9255550142",
   );
   assert.ok(parsed);
-  assert.equal(parsed.name, "Cameron Koutz");
+  assert.equal(parsed.name, "Jordan Avery");
   assert.equal(parsed.service, "lawn care");
   assert.equal(parsed.amountCents, 16000);
   assert.equal(parsed.billing, "monthly");
-  assert.equal(parsed.phone, "+19258588301");
+  assert.equal(parsed.phone, "+19255550142");
   assert.equal(parsed.email, null);
 });
 
@@ -47,16 +47,16 @@ test("parses garden care monthly without email", () => {
 test("asks only for the missing phone, then completes on follow-up", () => {
   const first = applySmsTurn(
     emptySmsDraft(),
-    "Cameron koutz lawn care $160/month",
+    "Jordan avery lawn care $160/month",
   );
   assert.equal(first.complete, null);
   assert.match(first.prompt ?? "", /phone number/i);
   assert.equal(first.draft.askedFor, "phone");
 
-  const second = applySmsTurn(first.draft, "9258588301");
+  const second = applySmsTurn(first.draft, "9255550142");
   assert.ok(second.complete);
-  assert.equal(second.complete.name, "Cameron Koutz");
-  assert.equal(second.complete.phone, "+19258588301");
+  assert.equal(second.complete.name, "Jordan Avery");
+  assert.equal(second.complete.phone, "+19255550142");
   assert.equal(second.complete.service, "lawn care");
   assert.equal(second.complete.amountCents, 16000);
 });
@@ -64,11 +64,11 @@ test("asks only for the missing phone, then completes on follow-up", () => {
 test("follow-up filler does not overwrite the customer name", () => {
   const first = applySmsTurn(
     emptySmsDraft(),
-    "Cameron koutz lawn care $160/month",
+    "Jordan avery lawn care $160/month",
   );
   const second = applySmsTurn(first.draft, "their number is 9255551234");
   assert.ok(second.complete);
-  assert.equal(second.complete.name, "Cameron Koutz");
+  assert.equal(second.complete.name, "Jordan Avery");
   assert.equal(second.complete.phone, "+19255551234");
 });
 
@@ -82,7 +82,7 @@ test("does not dump the old comma format example", () => {
 
 test("does not require an address to complete a quote", () => {
   const parsed = parseSmsQuote(
-    "Cameron koutz lawn care $160/month 9258588301",
+    "Jordan avery lawn care $160/month 9255550142",
   );
   assert.ok(parsed);
   assert.equal(parsed.address, null);
@@ -90,11 +90,11 @@ test("does not require an address to complete a quote", () => {
 
 test("admin confirmation does not include a format example", () => {
   const parsed = parseSmsQuote(
-    "Cameron koutz lawn care $160/month 9258588301",
+    "Jordan avery lawn care $160/month 9255550142",
   );
   assert.ok(parsed);
   const reply = quoteSentReply(parsed);
-  assert.match(reply, /Quote sent to Cameron Koutz/i);
+  assert.match(reply, /Quote sent to Jordan Avery/i);
   assert.match(reply, /\$160\/month/);
   assert.doesNotMatch(reply, /Send:/);
 });

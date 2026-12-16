@@ -82,8 +82,8 @@ async def test_reminder_texts_consenting_members_once_and_moves_on(
     reminders = HouseholdReminders(factory, clock=clock)
     await reminders.consent(business_id, ids["Cam"], CAM_PHONE, source="setup by Cameron")
     due = datetime(2026, 12, 1, 9, tzinfo=LA)
-    simparica = await reminders.add(
-        business_id, title="Murphy's Simparica", due_at=due, repeat=MONTHLY,
+    pill = await reminders.add(
+        business_id, title="Murphy's heartworm pill", due_at=due, repeat=MONTHLY,
         member_id=ids["Murphy"], zone=LA,
     )  # fmt: skip
     texter = Texter()
@@ -94,15 +94,15 @@ async def test_reminder_texts_consenting_members_once_and_moves_on(
     assert await reminders.send_due(texter) == 0
     [(_, phone, text, _key)] = texter.sent
     assert phone == CAM_PHONE  # Emily never agreed, so she gets nothing.
-    assert text.startswith("Reminder: Murphy's Simparica (Murphy)")
+    assert text.startswith("Reminder: Murphy's heartworm pill (Murphy)")
     [reminder] = await reminders.reminders(business_id)
-    assert reminder.id == simparica
+    assert reminder.id == pill
     assert reminder.due_at == datetime(2027, 1, 1, 9, tzinfo=LA)
 
-    await reminders.log(business_id, "Gave Murphy his Simparica", reminder_id=simparica)
-    [entry] = await reminders.logs(business_id, search="simparica")
+    await reminders.log(business_id, "Gave Murphy his heartworm pill", reminder_id=pill)
+    [entry] = await reminders.logs(business_id, search="heartworm")
     assert entry.member == "Murphy"
-    assert (await reminders.get(business_id, simparica)).last_done_at == clock()  # type: ignore[union-attr]
+    assert (await reminders.get(business_id, pill)).last_done_at == clock()  # type: ignore[union-attr]
 
 
 @pytest.mark.asyncio
