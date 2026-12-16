@@ -55,6 +55,9 @@ class OpenAIPlaceFinder:
                 timeout=max(self._settings.timeout_seconds, 90.0),
             )
             response.raise_for_status()
-            return clean_places(json.loads(_text(response.json()))["places"])
+            payload = response.json()
+            if not any(i.get("type") == "web_search_call" for i in payload.get("output") or []):
+                return []
+            return clean_places(json.loads(_text(payload))["places"])
         except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
             raise PlaceLookupError("Couldn't look that up just now.") from error

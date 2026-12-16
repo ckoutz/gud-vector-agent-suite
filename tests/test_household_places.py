@@ -43,6 +43,18 @@ async def test_the_finder_reads_the_web_search_answer_and_keeps_nothing() -> Non
 
 
 @pytest.mark.asyncio
+async def test_an_answer_without_a_web_search_is_not_used() -> None:
+    answer = {"places": [{"name": DENTIST.name, "address": DENTIST.address, "phone": "",
+                          "website": ""}]}  # fmt: skip
+    reply = {"output": [{"type": "message", "content": [
+        {"type": "output_text", "text": json.dumps(answer)}]}]}  # fmt: skip
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=reply))
+    ) as client:
+        assert await OpenAIPlaceFinder(OpenAISettings(api_key="k"), client)("D", "X") == []
+
+
+@pytest.mark.asyncio
 async def test_a_failed_lookup_says_so() -> None:
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(lambda _: httpx.Response(500))
