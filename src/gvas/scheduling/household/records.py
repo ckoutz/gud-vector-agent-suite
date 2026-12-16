@@ -83,7 +83,7 @@ class HouseholdReminderRecord(Base):
     business_id: Mapped[UUID] = mapped_column(
         ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    #: Who it's about (Murphy for his Simparica), if anyone.
+    #: Who it's about (the dog, for his heartworm pill), if anyone.
     member_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("scheduling_resources.id", ondelete="SET NULL")
     )
@@ -116,7 +116,7 @@ class HouseholdReminderSendRecord(Base):
 
 
 class HouseholdLogRecord(Base):
-    """Something done, logged by text ("gave Murphy his Simparica")."""
+    """Something done, logged by text ("gave the dog his heartworm pill")."""
 
     __tablename__ = "household_logs"
 
@@ -278,6 +278,11 @@ class HouseholdSettingsRecord(Base):
     #: The household's own house list (see ``house_list.house_list_of``); null
     #: until it's loaded.
     house_list: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql")
+    )
+    #: The household's own words for Oma's instructions (see
+    #: ``words.kept_words_of``); null until they're loaded.
+    oma_words: Mapped[dict[str, Any] | None] = mapped_column(
         JSON().with_variant(JSONB, "postgresql")
     )
     #: Ours' category tabs in order; null for the starting ones.
