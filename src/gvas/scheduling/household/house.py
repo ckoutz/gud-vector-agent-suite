@@ -27,7 +27,6 @@ from gvas.scheduling.household.house_list import (
     house_list_raw,
     kept_house_list,
 )
-from gvas.scheduling.household.house_list import HouseList, house_list_of, house_list_raw
 from gvas.scheduling.household.records import (
     HouseholdHouseItemRecord,
     HouseholdSettingsRecord,
