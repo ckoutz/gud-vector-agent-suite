@@ -138,6 +138,7 @@ from gvas.scheduling.household.dinner import HouseholdDinner
 from gvas.scheduling.household.display_events import HouseholdDisplayEvents
 from gvas.scheduling.household.house_pros import FindPros
 from gvas.scheduling.household.pictures import HouseholdPictures
+from gvas.scheduling.household.places import FindPlace
 from gvas.scheduling.household.weather import FetchForecast
 
 
@@ -202,6 +203,8 @@ class ApplicationPorts:
     household_forecast: FetchForecast | None = None
     # Oma's read-only lookup of local licensed pros for house jobs.
     household_pros: FindPros | None = None
+    # Oma's read-only lookup of a business's address and phone by name and city.
+    household_places: FindPlace | None = None
     # Pictures texted to the household number, pinned on the cork board.
     household_pictures: HouseholdPictures | None = None
     # Private requests approved on the member's own phone (or by texting YES 47).
@@ -422,7 +425,11 @@ def build_application(
             unit_of_work_factory,
             ports.owner_assistant,
             MomBotReadTools(
-                sessions, now=now, forecast=ports.household_forecast, pros=ports.household_pros
+                sessions,
+                now=now,
+                forecast=ports.household_forecast,
+                pros=ports.household_pros,
+                places=ports.household_places,
             ),
             ceilings=ceiling_guard,
             alerts=ports.owner_assistant_alerts,
@@ -433,6 +440,7 @@ def build_application(
                     pictures=ports.household_pictures,
                     display_events=ports.household_display_events,
                     editable=ports.household_editable,
+                    writes_all=ports.household_pilot,
                     now=now,
                 )
             ),

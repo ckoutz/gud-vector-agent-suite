@@ -123,10 +123,12 @@ class HouseholdDisplayEvents:
         writer: EventWriter,
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        writes_all: bool = False,
     ) -> None:
         self._sessions = sessions
         self._writer = writer
         self._clock = clock
+        self._writes_all = writes_all
         self._reminders = HouseholdReminders(sessions, clock=clock)
         self._cleared: dict[UUID, _Cleared] = {}
 
@@ -458,6 +460,8 @@ class HouseholdDisplayEvents:
         names = await self._reminders.names(business_id)
         if row.is_group:
             return None, "the Family calendar"
-        if not row.text_events or not may_write_calendar(names[member_id]):
+        if not row.text_events or not may_write_calendar(
+            names[member_id], everyone=self._writes_all
+        ):
             return None, f"the Family calendar ({names[member_id]}'s isn't connected yet)"
         return member_id, f"{names[member_id]}'s calendar"

@@ -175,7 +175,9 @@ async def test_add_event_for_a_person_goes_on_their_calendar(
     assert plan.summary.endswith(
         '2:00 PM to 3:00 PM, at 45 Oak Street, Springfield, note "Bring a swimsuit"?'
     )
-    await flyer.apply(business, plan.arguments)
+    assert await flyer.apply(business, plan.arguments) == (
+        'Added "Maya\'s birthday party" to the Family calendar at 45 Oak Street, Springfield.'
+    )
     assert events.added[-1]["location"] == "45 Oak Street, Springfield"
     assert events.added[-1]["title"] == "Maya's birthday party"
     assert events.added[-1]["description"] == "Bring a swimsuit"

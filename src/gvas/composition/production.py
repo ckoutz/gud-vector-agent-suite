@@ -117,6 +117,7 @@ from gvas.infrastructure.openai_voice import OpenAIVoice
 from gvas.infrastructure.opensky import opensky
 from gvas.infrastructure.owner_assistant_alerts import EmailOwnerAssistantAlerts
 from gvas.infrastructure.owner_reply_routing import ChannelOwnerReplyRouter
+from gvas.infrastructure.places import OpenAIPlaceFinder
 from gvas.infrastructure.portal import PortalQuoteDelivery, PortalSettings, SqlPortalHandoffLedger
 from gvas.infrastructure.quote_drafting import (
     DeterministicQuoteDrafter,
@@ -981,7 +982,9 @@ def build_production_ports(
         calendar_feed=IcsCalendarFeed(client),
         household_events=_household_events(settings, client, session_factory),
         household_display_events=(
-            HouseholdDisplayEvents(session_factory, events_writer)
+            HouseholdDisplayEvents(
+                session_factory, events_writer, writes_all=settings.pilot.enabled
+            )
             if (events_writer := _household_events(settings, client, session_factory))
             else None
         ),
@@ -993,6 +996,9 @@ def build_production_ports(
         household_forecast=open_meteo(client),
         household_pros=(
             OpenAIProFinder(settings.openai, client) if settings.openai.is_configured else None
+        ),
+        household_places=(
+            OpenAIPlaceFinder(settings.openai, client) if settings.openai.is_configured else None
         ),
         household_pictures=household_pictures(settings, client, session_factory),
         household_approvals=household_approvals(settings, client, session_factory),
@@ -1144,13 +1150,13 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
                 flying=flying_today(session_factory),
             ),  # fmt: skip
             display_events=(
-                HouseholdDisplayEvents(session_factory, writer)
+                HouseholdDisplayEvents(session_factory, writer, writes_all=resolved.pilot.enabled)
                 if (writer := _household_events(resolved, client, session_factory))
                 else None
             ),
             pictures=household_pictures(resolved, client, session_factory),
             screen=HouseholdScreen(session_factory),
-            reminders=HouseholdReminders(session_factory),
+            reminders=HouseholdReminders(session_factory, writes_all=resolved.pilot.enabled),
             day_stickers=HouseholdDayStickers(session_factory),
             house=HouseholdHouse(session_factory),
             pros=HouseholdHousePros(
@@ -1186,6 +1192,7 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
             ),
             voice=_voice(application, resolved.openai, client),
             editable_members=_editable(resolved),
+            writes_all=resolved.pilot.enabled,
         )
     )
     push = resolved.household_push

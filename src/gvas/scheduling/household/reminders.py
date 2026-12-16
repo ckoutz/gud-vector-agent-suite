@@ -139,12 +139,13 @@ def may_text(name: str, address: str = "") -> bool:
 
 
 #: People whose own calendars Oma never writes to, whatever is on file: their
-#: events go on the Family calendar.
+#: events go on the Family calendar. Cameron's household only: a pilot family's
+#: calendars are Oma's own, so ``everyone`` lifts it there.
 NO_CALENDAR_WRITES = frozenset({"emily"})
 
 
-def may_write_calendar(name: str) -> bool:
-    return fold_name(name) not in NO_CALENDAR_WRITES
+def may_write_calendar(name: str, *, everyone: bool = False) -> bool:
+    return everyone or fold_name(name) not in NO_CALENDAR_WRITES
 
 
 #: In the screen's editable names: every member (a pilot family's own calendars).
@@ -179,9 +180,12 @@ class HouseholdReminders:
         sessions: async_sessionmaker[AsyncSession],
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        writes_all: bool = False,
     ) -> None:
         self._sessions = sessions
         self._clock = clock
+        #: The pilot's own calendars: Oma may write to every member's.
+        self._writes_all = writes_all
 
     async def _names(self, session: AsyncSession, business_id: UUID) -> dict[UUID, str]:
         rows = await session.execute(
@@ -518,7 +522,7 @@ class HouseholdReminders:
             names = await self._names(session, business_id)
         if row is None or row.is_group:
             return None, "the Family calendar"
-        if not row.text_events or not may_write_calendar(names[member]):
+        if not row.text_events or not may_write_calendar(names[member], everyone=self._writes_all):
             return None, f"the Family calendar ({names[member]}'s isn't connected yet)"
         return member, f"{names[member]}'s calendar"
 
