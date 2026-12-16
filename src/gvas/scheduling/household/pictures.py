@@ -1612,7 +1612,9 @@ def guess_category(title: str, categories: Sequence[str], say: Callable[[str], s
 
     words = set(_words(title))
     for tab, hints in _GUESS:
-        if say(tab) in categories and words & {say(hint).casefold() for hint in hints}:
+        if say(tab) in categories and any(
+            (said := set(_words(say(hint)))) and said <= words for hint in hints
+        ):
             return say(tab)
     return OTHER
 

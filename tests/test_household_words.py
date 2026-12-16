@@ -21,10 +21,11 @@ from composition_fakes import (
     TranscriptionFake,
     application_ports,
 )
+from gvas.application.owner_assistant import _said_tool
 from gvas.composition import build_application
 from gvas.composition.household_tools import MOM_BOT_PROMPT, READ_TOOLS, mom_bot_change_tools
 from gvas.config import OpenAISettings
-from gvas.domain.owner_assistant import OwnerAssistantAnswer
+from gvas.domain.owner_assistant import OwnerAssistantAnswer, OwnerAssistantTool
 from gvas.infrastructure.household_pictures import READER_PROMPT, OpenAIPictureReader
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.pictures import (
@@ -242,3 +243,32 @@ async def test_the_pinboard_tabs_and_picture_reader_use_the_households_words(
     assert "Shelbyton" in prompt and not re.search(r"\b(Biscuit|Springfield)\b", prompt)
     plain = HouseholdPictures(session_factory, None, None, None)  # type: ignore[arg-type]
     assert await plain.categories(business_id) == list(CATEGORIES)
+
+
+def test_a_pet_with_a_two_word_name_finds_its_tab() -> None:
+    words = words_of((Member("Family", is_group=True), Member("Mr. Pickles", does_chores=False)))
+    categories = [words.fixed(tab) for tab in CATEGORIES]
+    assert guess_category("Mr. Pickles at the park", categories, words.fixed) == (
+        "Mr. Pickles and pets"
+    )
+    assert guess_category("Mr. Smith", categories, words.fixed) == "Other"
+
+
+def test_kept_words_change_only_a_tools_notes() -> None:
+    words = words_of((), kept=(("job", "task"),))
+    tool = OwnerAssistantTool(
+        "change_job",
+        "Change a job.",
+        {
+            "type": "object",
+            "properties": {"job": {"type": "string", "description": "The job", "enum": ["job"]}},
+            "required": ["job"],
+        },
+    )
+    said = _said_tool(tool, words.fixed)
+    assert said.description == "Change a task."
+    assert said.parameters == {
+        "type": "object",
+        "properties": {"job": {"type": "string", "description": "The task", "enum": ["job"]}},
+        "required": ["job"],
+    }
