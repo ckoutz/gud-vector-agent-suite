@@ -10,12 +10,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Protocol
 from uuid import UUID
 
-from sqlalchemy import delete, exists, or_, select
+from sqlalchemy import String, cast, delete, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from gvas.infrastructure.delivery_models import ChannelDeliveryReceipt
 from gvas.infrastructure.models import Business, InboundMessage, OutboundMessage, OutboxMessage
 from gvas.infrastructure.owner_command_models import OwnerCommandRecord
 from gvas.infrastructure.usage_models import UsageLedgerMonth
+from gvas.pilot.families import CANCELLED
 from gvas.pilot.records import PilotFamilyRecord
 from gvas.scheduling.household.pictures import IMAGE_NAMES
 from gvas.scheduling.household.records import HouseholdNudgeRecord, HouseholdPictureRecord
@@ -68,6 +70,11 @@ class PilotRemoval:
             business = await session.get(Business, business_id)
             if family is None or business is None:
                 raise FamilyRemovalError("That isn't a pilot family; nothing was deleted.")
+            if family.stripe_subscription_id and family.payment_status != CANCELLED:
+                raise FamilyRemovalError(
+                    "Their Stripe subscription is still on: cancel it in Stripe first, so they "
+                    "aren't charged after their information is gone. Nothing was deleted."
+                )
             if " ".join(confirm.split()) != business.name:
                 raise FamilyRemovalError(
                     f'To confirm, type the family\'s name exactly: "{business.name}". '
@@ -95,6 +102,12 @@ class PilotRemoval:
                 raise FamilyRemovalError("That isn't a pilot family; nothing was deleted.")
             await session.execute(
                 delete(UsageLedgerMonth).where(UsageLedgerMonth.business_id == business_id)
+            )
+            # Delivery receipts have no business column; their keys start "<family id>:".
+            await session.execute(
+                delete(ChannelDeliveryReceipt).where(
+                    ChannelDeliveryReceipt.delivery_key.startswith(f"{business_id}:")
+                )
             )
             await session.execute(delete(Business).where(Business.id == business_id))
         return FamilyRemoved(name=business.name, pictures=len(stored))
@@ -135,6 +148,16 @@ class PilotRemoval:
                 delete(OwnerCommandRecord).where(
                     OwnerCommandRecord.business_id.in_(pilot),
                     OwnerCommandRecord.created_at < cutoff,
+                )
+            )
+            await session.execute(
+                delete(ChannelDeliveryReceipt).where(
+                    ChannelDeliveryReceipt.occurred_at < cutoff,
+                    exists().where(
+                        ChannelDeliveryReceipt.delivery_key.startswith(
+                            cast(PilotFamilyRecord.business_id, String) + ":"
+                        )
+                    ),
                 )
             )
             await session.execute(

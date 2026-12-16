@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from gvas.infrastructure.delivery_models import ChannelDeliveryReceipt
 from gvas.infrastructure.models import (
     Conversation,
     InboundMessage,
@@ -22,6 +23,7 @@ from gvas.infrastructure.models import (
 from gvas.infrastructure.owner_command_models import OwnerCommandRecord
 from gvas.infrastructure.usage_models import UsageLedgerMonth
 from gvas.pilot.families import PilotFamilies
+from gvas.pilot.records import PilotFamilyRecord
 from gvas.pilot.removal import FamilyRemovalError, PilotRemoval
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.groceries import HouseholdGroceries
@@ -86,6 +88,9 @@ async def fill(factory: async_sessionmaker[AsyncSession], business: UUID) -> Non
                                            summary=label, sensitive=False, requested_text=label,
                                            state="applied", created_at=NOW - timedelta(days=days),
                                            expires_at=NOW - timedelta(days=days)))  # fmt: skip
+            session.add(ChannelDeliveryReceipt(delivery_key=f"{business}:chat:{label}",
+                                               status="delivered",
+                                               occurred_at=NOW - timedelta(days=days)))  # fmt: skip
         # Oma's own morning text, 100 days ago, with no text it answers.
         started = uuid4()
         session.add(OutboundMessage(id=started, business_id=business,
@@ -128,6 +133,15 @@ async def rows(factory: async_sessionmaker[AsyncSession], business: UUID) -> dic
     return {table: n for table, n in counts.items() if n}
 
 
+async def receipts(factory: async_sessionmaker[AsyncSession], business: UUID) -> list[str]:
+    async with factory() as session:
+        found = await session.execute(
+            text("select delivery_key from channel_delivery_receipts where delivery_key like :k"),
+            {"k": f"{business}:%"},
+        )
+        return sorted(key.rsplit(":", 1)[1] for key in found.scalars())
+
+
 async def said(factory: async_sessionmaker[AsyncSession], business: UUID) -> list[str]:
     async with factory() as session:
         found = await session.execute(
@@ -160,11 +174,13 @@ async def test_pilot_texts_go_after_90_days_and_the_household_keeps_every_text(
     assert forgotten.replies == 2  # each family's Oma-started text
     for family in (alpha, bravo):
         assert await said(factory, family) == ["day 10", "day 89"]
+        assert await receipts(factory, family) == ["day 10", "day 89"]
         kept = await rows(factory, family)
         assert kept["inbound_messages"] == 2 and kept["outbound_messages"] == 2
         assert kept["outbox_messages"] == 2 and kept["owner_commands"] == 2
         assert kept["household_pictures"] == 1 and kept["household_grocery_items"] == 1
     assert await said(factory, home) == sorted(AGES)
+    assert await receipts(factory, home) == sorted(AGES)
     assert await rows(factory, home) == before
 
     # A second sweep finds nothing more.
@@ -188,6 +204,16 @@ async def test_removing_a_family_deletes_only_that_family_after_its_name_is_type
     with pytest.raises(FamilyRemovalError, match="Picture storage"):
         await removal.remove_family(alpha, confirm="Alpha family", pictures=None)
     assert pictures.deleted == []
+    async with factory() as session, session.begin():
+        paying = await session.get(PilotFamilyRecord, alpha)
+        assert paying is not None
+        paying.stripe_subscription_id, paying.payment_status = "sub_test", "paid"
+    with pytest.raises(FamilyRemovalError, match="cancel it in Stripe first"):
+        await removal.remove_family(alpha, confirm="Alpha family", pictures=pictures)
+    async with factory() as session, session.begin():
+        paying = await session.get(PilotFamilyRecord, alpha)
+        assert paying is not None
+        paying.payment_status = "cancelled"
     assert (await rows(factory, alpha))["inbound_messages"] == len(AGES)
 
     removed = await removal.remove_family(alpha, confirm=" Alpha  family ", pictures=pictures)
@@ -195,6 +221,8 @@ async def test_removing_a_family_deletes_only_that_family_after_its_name_is_type
     assert (removed.name, removed.pictures) == ("Alpha family", 1)
     assert [business for business, _ in pictures.deleted] == [alpha]
     assert await rows(factory, alpha) == {}
+    assert await receipts(factory, alpha) == []
+    assert await receipts(factory, bravo) == sorted(AGES)
     assert await rows(factory, bravo) == bravo_before
     assert await rows(factory, home) == home_before
     with pytest.raises(FamilyRemovalError, match="isn't a pilot family"):
