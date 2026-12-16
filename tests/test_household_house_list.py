@@ -22,9 +22,10 @@ from gvas.scheduling.household.house_list import (
 from gvas.scheduling.household.records import HouseholdSettingsRecord
 from test_household_reminders import _household
 
+JOBS = tuple(replace(i, detail=DETAILS[i.key], report=i.source in REPORTS) for i in ITEMS)
 THE_LIST = HouseList(
-    items=ITEMS, details=DETAILS, groups=GROUP_NAMES, old_house=OLD_HOUSE_NOTE,
-    intro="Oma's house jobs: one or two a week.", rough=ROUGH, reports=frozenset(REPORTS),
+    items=JOBS, groups=GROUP_NAMES, old_house=OLD_HOUSE_NOTE,
+    intro="Oma's house jobs: one or two a week.", rough=ROUGH,
 )  # fmt: skip
 
 
@@ -32,8 +33,9 @@ def test_the_list_keeps_everything_through_json() -> None:
     raw = json.loads(json.dumps(house_list_raw(THE_LIST)))
     again = house_list_of(raw)
     assert again == THE_LIST
-    assert again.items == ITEMS and dict(again.details) == {i.key: DETAILS[i.key] for i in ITEMS}
-    assert dict(again.groups) == GROUP_NAMES and again.by_key["alarm_test"] == ITEMS[1]
+    assert again.items == JOBS and all(j.detail == DETAILS[j.key] for j in again.items)
+    assert [j.key for j in again.items if j.report] == [i.key for i in ITEMS if i.source in REPORTS]
+    assert dict(again.groups) == GROUP_NAMES and again.by_key["alarm_test"] == JOBS[1]
 
 
 def _broken(change: Any) -> dict[str, Any]:
@@ -54,6 +56,8 @@ def _broken(change: Any) -> dict[str, Any]:
         lambda raw: raw["items"][0].update(season=[13]),
         lambda raw: raw["items"][0]["detail"].update(trade="astronaut"),
         lambda raw: raw["items"][0]["detail"].update(lead="yes"),
+        lambda raw: raw["items"][0].pop("detail"),
+        lambda raw: raw["items"][0].update(report="yes"),
         lambda raw: raw["groups"].pop("watch"),
         lambda raw: raw.update(intro=""),
         lambda raw: raw.update(extra=1),
@@ -94,7 +98,7 @@ async def test_loading_keeps_the_list_and_the_town_and_nothing_else_changes(
     at = datetime(2026, 12, 9, 18, tzinfo=UTC)
     business_id, _ids = await _household(session_factory, lambda: at)  # type: ignore[arg-type]
     house = HouseholdHouse(session_factory, clock=lambda: at)
-    small = replace(THE_LIST, items=ITEMS[:3], details={i.key: DETAILS[i.key] for i in ITEMS[:3]})
+    small = replace(THE_LIST, items=JOBS[:3])
     with pytest.raises(HouseError, match="Save the house profile first"):
         await house.load_list(business_id, small, city="Springfield", state="CA")
 

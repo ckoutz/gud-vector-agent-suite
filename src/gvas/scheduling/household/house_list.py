@@ -10,14 +10,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from gvas.scheduling.household.house_details import DIY, EITHER, PRO, TRADES, Detail
-from gvas.scheduling.household.house_jobs import FIX, GROUPS, REPEAT, HouseItem
+from gvas.scheduling.household.house_details import DIY, EITHER, PRO, TRADES
+from gvas.scheduling.household.house_jobs import FIX, GROUPS, REPEAT, Detail, HouseItem
 
 VERSION = 1
 _ITEM = {"key", "name", "group", "every", "low", "high", "reason", "source", "kind", "season",
-         "ask", "hint", "on", "ends", "detail"}  # fmt: skip
+         "ask", "hint", "on", "ends", "detail", "report"}  # fmt: skip
 _DETAIL = {"how", "diy", "hired", "who", "trade", "lead"}
-_LIST = {"version", "items", "groups", "old_house", "intro", "rough", "reports"}
+_LIST = {"version", "items", "groups", "old_house", "intro", "rough"}
 
 
 class HouseListError(ValueError):
@@ -26,8 +26,8 @@ class HouseListError(ValueError):
 
 @dataclass(frozen=True)
 class HouseList:
+    #: Each with its ``detail``.
     items: tuple[HouseItem, ...]
-    details: Mapping[str, Detail]
     #: Each group's heading, for every key in ``GROUPS``.
     groups: Mapping[str, str]
     old_house: str
@@ -35,8 +35,6 @@ class HouseList:
     intro: str
     #: What the costs are, e.g. "Rough 2026 estimates, not quotes.".
     rough: str
-    #: Sources that count as a report on the house.
-    reports: frozenset[str]
 
     @property
     def by_key(self) -> dict[str, HouseItem]:
@@ -46,19 +44,20 @@ class HouseList:
 def house_list_raw(house: HouseList) -> dict[str, Any]:
     items = []
     for item in house.items:
-        d = house.details[item.key]
+        d = item.detail
+        if d is None:
+            raise HouseListError(f"job {item.key} has no detail")
         items.append({
             "key": item.key, "name": item.name, "group": item.group, "every": item.every,
             "low": item.low, "high": item.high, "reason": item.reason, "source": item.source,
             "kind": item.kind, "season": list(item.season), "ask": item.ask, "hint": item.hint,
-            "on": item.on, "ends": list(item.ends),
+            "on": item.on, "ends": list(item.ends), "report": item.report,
             "detail": {"how": d.how, "diy": d.diy, "hired": d.hired, "who": d.who,
                        "trade": d.trade, "lead": d.lead},
         })  # fmt: skip
     return {
         "version": VERSION, "items": items, "groups": dict(house.groups),
         "old_house": house.old_house, "intro": house.intro, "rough": house.rough,
-        "reports": sorted(house.reports),
     }  # fmt: skip
 
 
@@ -76,7 +75,7 @@ def _months(raw: Mapping[str, Any], key: str) -> int:
     return value
 
 
-def _item(raw: Any) -> tuple[HouseItem, Detail]:
+def _item(raw: Any) -> HouseItem:
     if not isinstance(raw, Mapping):
         raise HouseListError("each job must be an object")
     key = _text(raw, "key")
@@ -86,24 +85,21 @@ def _item(raw: Any) -> tuple[HouseItem, Detail]:
         group, kind = _text(raw, "group"), _text(raw, "kind")
         if group not in GROUPS or kind not in (REPEAT, FIX):
             raise HouseListError(f"{key}: unknown group or kind")
-        season, ends, on = raw.get("season", []), raw.get("ends", []), raw.get("on", True)
+        season, ends = raw.get("season", []), raw.get("ends", [])
+        on, report = raw.get("on", True), raw.get("report", False)
         if not isinstance(season, list) or not all(
             isinstance(m, int) and not isinstance(m, bool) and 1 <= m <= 12 for m in season
         ):
             raise HouseListError("'season' must be months 1 to 12")
         if not isinstance(ends, list) or not all(isinstance(k, str) for k in ends):
             raise HouseListError("'ends' must be job keys")
-        if not isinstance(on, bool):
-            raise HouseListError("'on' must be true or false")
-        item = HouseItem(
-            key, _text(raw, "name"), group, _months(raw, "every"), _months(raw, "low"),
-            _months(raw, "high"), _text(raw, "reason"), _text(raw, "source"), kind,
-            tuple(season), _text(raw, "ask", needed=False), _text(raw, "hint", needed=False),
-            on, tuple(ends),
-        )  # fmt: skip
+        if not isinstance(on, bool) or not isinstance(report, bool):
+            raise HouseListError("'on' and 'report' must be true or false")
         d = raw.get("detail")
         if not isinstance(d, Mapping) or set(d) - _DETAIL:
-            raise HouseListError("'detail' must be an object with only " + ", ".join(_DETAIL))
+            raise HouseListError(
+                "'detail' must be an object with only " + ", ".join(sorted(_DETAIL))
+            )
         who, trade, lead = _text(d, "who"), _text(d, "trade", needed=False), d.get("lead")
         if who not in (DIY, EITHER, PRO) or (trade and trade not in TRADES):
             raise HouseListError("unknown 'who' or 'trade'")
@@ -111,11 +107,17 @@ def _item(raw: Any) -> tuple[HouseItem, Detail]:
             raise HouseListError("'lead' must be true or false")
         detail = Detail(_text(d, "how"), _text(d, "diy", needed=False),
                         _text(d, "hired", needed=False), who, trade, lead)  # fmt: skip
+        item = HouseItem(
+            key, _text(raw, "name"), group, _months(raw, "every"), _months(raw, "low"),
+            _months(raw, "high"), _text(raw, "reason"), _text(raw, "source"), kind,
+            tuple(season), _text(raw, "ask", needed=False), _text(raw, "hint", needed=False),
+            on, tuple(ends), detail, report,
+        )  # fmt: skip
     except HouseListError as error:
         raise HouseListError(f"job {key}: {error}") from None
     if kind == FIX and not item.ask:
         raise HouseListError(f"job {key}: a one-time fix needs its question")
-    return item, detail
+    return item
 
 
 def house_list_of(raw: Any) -> HouseList:
@@ -128,22 +130,18 @@ def house_list_of(raw: Any) -> HouseList:
     jobs = raw.get("items")
     if not isinstance(jobs, list) or not jobs:
         raise HouseListError("'items' must list the jobs")
-    pairs = [_item(job) for job in jobs]
-    items = tuple(item for item, _ in pairs)
+    items = tuple(_item(job) for job in jobs)
     keys = [item.key for item in items]
     if len(set(keys)) != len(keys):
         raise HouseListError("two jobs share a key")
     if any(end not in keys for item in items for end in item.ends):
         raise HouseListError("'ends' names a job that isn't on the list")
-    groups, reports = raw.get("groups"), raw.get("reports", [])
+    groups = raw.get("groups")
     if not isinstance(groups, Mapping) or set(groups) != set(GROUPS):
         raise HouseListError(f"'groups' must name each of {', '.join(GROUPS)}")
     if not all(isinstance(name, str) and name.strip() for name in groups.values()):
         raise HouseListError("each group needs a name")
-    if not isinstance(reports, list) or not all(isinstance(r, str) for r in reports):
-        raise HouseListError("'reports' must list sources")
     return HouseList(
-        items=items, details={item.key: d for item, d in pairs},
-        groups={g: str(groups[g]) for g in GROUPS}, old_house=_text(raw, "old_house"),
-        intro=_text(raw, "intro"), rough=_text(raw, "rough"), reports=frozenset(reports),
+        items=items, groups={g: str(groups[g]) for g in GROUPS}, old_house=_text(raw, "old_house"),
+        intro=_text(raw, "intro"), rough=_text(raw, "rough"),
     )  # fmt: skip
