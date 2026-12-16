@@ -25,7 +25,7 @@ def _event(member: UUID, title: str, hour: int, ref: str, day: int = 17) -> Disp
         id=uuid4(), member_id=member, title=title, all_day=False,
         start=datetime(2026, 12, day, hour, 30, tzinfo=LA),
         end=datetime(2026, 12, day, hour + 1, 30, tzinfo=LA), block=None,
-        location="Dentists of Walnut Creek", notes="Bring the card", external_id=ref,
+        location="Bright Smile Dental", notes="Bring the card", external_id=ref,
     )  # fmt: skip
 
 
@@ -107,7 +107,7 @@ async def test_its_for_cam_moves_the_family_event_in_one_step_and_undo_moves_it_
     assert added["member_id"] == CAM and added["title"] == "Dentist"
     assert added["start"] == datetime(2026, 12, 17, 14, 30, tzinfo=LA)
     assert added["end"] == datetime(2026, 12, 17, 15, 30, tzinfo=LA)
-    assert added["location"] == "Dentists of Walnut Creek"
+    assert added["location"] == "Bright Smile Dental"
     assert added["description"] == "Bring the card"
     assert remover.removed == [(FAMILY, "fam-dentist")]
 

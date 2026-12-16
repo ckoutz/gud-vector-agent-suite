@@ -212,7 +212,7 @@ async def test_a_tick_on_the_screen_marks_it_done_and_a_second_puts_it_back(
 ) -> None:
     factory = postgres_session_factory
     business_id, _ids = await _ready(factory, 12)
-    # 11 PM in Concord is already the 13th in UTC; the tick is still the 12th.
+    # 11 PM in California is already the 13th in UTC; the tick is still the 12th.
     house = HouseholdHouse(factory, clock=lambda: _at(12, 23))
     await house.edit(business_id, "dryer_vent", last_done=date(2025, 6, 1))
     rows = await house.screen_rows(business_id, date(2026, 12, 12))
