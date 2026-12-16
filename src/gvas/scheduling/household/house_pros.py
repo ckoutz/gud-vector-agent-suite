@@ -69,7 +69,7 @@ class Pro:
     website: str = ""
     phone: str = ""
     license: str = ""
-    #: Why it's listed, in a few words ("C-20 license shown; based in Concord").
+    #: Why it's listed, in a few words ("C-20 license shown; based in Springfield").
     why: str = ""
 
 

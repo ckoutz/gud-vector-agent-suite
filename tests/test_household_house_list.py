@@ -10,32 +10,35 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.interfaces import household_setup
+from gvas.scheduling.household import house_details, house_jobs
 from gvas.scheduling.household.house import HouseError, HouseholdHouse
-from gvas.scheduling.household.house_details import DETAILS, REPORTS, ROUGH
-from gvas.scheduling.household.house_jobs import GROUP_NAMES, ITEMS, OLD_HOUSE_NOTE
 from gvas.scheduling.household.house_list import (
-    HouseList,
+    STARTER,
     HouseListError,
     house_list_of,
     house_list_raw,
+    kept_house_list,
 )
 from gvas.scheduling.household.records import HouseholdSettingsRecord
+from house_list_fake import FAKE
 from test_household_reminders import _household
 
-JOBS = tuple(replace(i, detail=DETAILS[i.key], report=i.source in REPORTS) for i in ITEMS)
-THE_LIST = HouseList(
-    items=JOBS, groups=GROUP_NAMES, old_house=OLD_HOUSE_NOTE,
-    intro="Oma's house jobs: one or two a week.", rough=ROUGH,
-)  # fmt: skip
+THE_LIST = FAKE
 
 
 def test_the_list_keeps_everything_through_json() -> None:
     raw = json.loads(json.dumps(house_list_raw(THE_LIST)))
-    again = house_list_of(raw)
-    assert again == THE_LIST
-    assert again.items == JOBS and all(j.detail == DETAILS[j.key] for j in again.items)
-    assert [j.key for j in again.items if j.report] == [i.key for i in ITEMS if i.source in REPORTS]
-    assert dict(again.groups) == GROUP_NAMES and again.by_key["alarm_test"] == JOBS[1]
+    assert house_list_of(raw) == THE_LIST
+    assert kept_house_list(raw) == THE_LIST and kept_house_list(None) == STARTER
+
+
+def test_the_code_keeps_no_household_s_own_notes() -> None:
+    assert not any(item.report for item in STARTER.items)
+    assert {i.key for i in STARTER.items} == set(house_details.DETAILS)
+    for module in (house_jobs, house_details):
+        text = Path(module.__file__ or "").read_text()
+        for word in ("Concord", "Jan 2025", "seller", "8,900", "EBMUD"):
+            assert word not in text, (module.__name__, word)
 
 
 def _broken(change: Any) -> dict[str, Any]:
@@ -98,7 +101,7 @@ async def test_loading_keeps_the_list_and_the_town_and_nothing_else_changes(
     at = datetime(2026, 12, 9, 18, tzinfo=UTC)
     business_id, _ids = await _household(session_factory, lambda: at)  # type: ignore[arg-type]
     house = HouseholdHouse(session_factory, clock=lambda: at)
-    small = replace(THE_LIST, items=JOBS[:3])
+    small = replace(THE_LIST, items=STARTER.items[:3])
     with pytest.raises(HouseError, match="Save the house profile first"):
         await house.load_list(business_id, small, city="Springfield", state="CA")
 
@@ -115,7 +118,8 @@ async def test_loading_keeps_the_list_and_the_town_and_nothing_else_changes(
     after = await house.profile(business_id)
     assert (after.city, after.state) == ("Springfield", "CA")
     assert replace(after, city="", state="") == before
-    assert await house.jobs(business_id, at.date()) == jobs
+    assert [j.key for j in jobs] == [i.key for i in STARTER.items]
+    assert [j.key for j in await house.jobs(business_id, at.date())] == [i.key for i in small.items]
     await house.set_profile(business_id, garage="1-car garage")
     assert (await house.profile(business_id)).city == "Springfield"
 
