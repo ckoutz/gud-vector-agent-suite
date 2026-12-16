@@ -13,6 +13,7 @@
     gvas-household-setup consent --household <uuid> --member Cam --revoke
     gvas-household-setup pilot-invite --name "Lee family"     # pilot service only
     gvas-household-setup pilot-families
+    gvas-household-setup pilot-remove --family <id> --confirm "Lee family"  # deletes it all
 
 Members are named exactly like the family account's Google calendars; the
 sign-in finds each calendar by that name. Vacation rings nest outer to
@@ -26,13 +27,15 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from gvas.config import GoogleCalendarSettings, PilotSettings, Settings
+from gvas.config import GoogleCalendarSettings, ObjectStorageSettings, PilotSettings, Settings
 from gvas.domain.owner import CalendarConnectError
 from gvas.infrastructure.db import create_engine, create_session_factory
 from gvas.infrastructure.household_google import household_connect_url
 from gvas.infrastructure.models import Business
+from gvas.infrastructure.object_storage import R2PictureStore
 from gvas.infrastructure.web_push import new_vapid_key
 from gvas.pilot.families import SIGNUP_DAYS, PilotFamilies
+from gvas.pilot.removal import FamilyRemovalError, PilotRemoval
 from gvas.scheduling.household.approvals import ApprovalError, HouseholdApprovals
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.display import HouseholdDisplayLinks
@@ -70,6 +73,19 @@ async def _run(arguments: argparse.Namespace) -> None:
                 joined = f"joined {family.joined_at:%b %d}" if family.joined_at else "not joined"
                 paid = family.payment_status or "not paid"
                 print(f"{family.business_id}  {family.name}  ({joined}, {paid})")
+            return
+        if arguments.command == "pilot-remove":
+            storage = ObjectStorageSettings()
+            try:
+                removed = await PilotRemoval(sessions).remove_family(
+                    UUID(arguments.family),
+                    confirm=arguments.confirm,
+                    pictures=R2PictureStore(storage) if storage.is_configured else None,
+                )
+            except (FamilyRemovalError, ValueError) as error:
+                raise SystemExit(str(error)) from error
+            print(f"Deleted {removed.name}: every member, event, list, text and setting, and "
+                  f"{removed.pictures} pictures. Backups age out within 30 days.")  # fmt: skip
             return
         if arguments.command == "create":
             now = datetime.now(UTC)
@@ -287,6 +303,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     pilot_invite.add_argument("--name", required=True)
     pilot_invite.add_argument("--time-zone", default="America/Los_Angeles")
     commands.add_parser("pilot-families", help="pilot service only: the families")
+    pilot_remove = commands.add_parser(
+        "pilot-remove",
+        help="pilot service only: delete one family and everything it stored, for good",
+    )
+    pilot_remove.add_argument("--family", required=True)
+    pilot_remove.add_argument("--confirm", required=True, help="the family's exact name")
     consent = commands.add_parser("consent")
     consent.add_argument("--household", required=True)
     consent.add_argument("--member", required=True)
