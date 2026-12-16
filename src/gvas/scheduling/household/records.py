@@ -275,6 +275,11 @@ class HouseholdSettingsRecord(Base):
     house_profile: Mapped[dict[str, Any] | None] = mapped_column(
         JSON().with_variant(JSONB, "postgresql")
     )
+    #: The household's own house list (see ``house_list.house_list_of``); null
+    #: until it's loaded.
+    house_list: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql")
+    )
     #: Ours' category tabs in order; null for the starting ones.
     sticker_categories: Mapped[list[str] | None] = mapped_column(
         JSON().with_variant(JSONB, "postgresql")
