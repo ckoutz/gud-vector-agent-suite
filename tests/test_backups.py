@@ -34,7 +34,7 @@ from gvas.scheduling.household.screen import HouseholdScreen
 from scheduling_fixtures import Clock
 from test_household_reminders import LA, _household
 
-NOW = datetime(2026, 12, 9, 11, 30, tzinfo=UTC)  # 3:30 AM in Concord
+NOW = datetime(2026, 12, 9, 11, 30, tzinfo=UTC)  # 3:30 AM in California
 
 
 def _engine(factory: async_sessionmaker[AsyncSession]) -> AsyncEngine:

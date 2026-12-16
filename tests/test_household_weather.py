@@ -21,7 +21,7 @@ from gvas.scheduling.household.weather import (
 )
 from scheduling_fixtures import START, Clock, seed_business
 
-CONCORD = HomePlace("Concord, California", 37.97798, -122.03107)
+HOME = HomePlace("Sacramento, California", 38.58157, -121.4944)
 LA = "America/Los_Angeles"
 
 
@@ -68,19 +68,19 @@ async def test_weather_is_kept_30_minutes_and_survives_an_outage(
     fetch = Forecasts(clock)
     weather = HouseholdWeather(factory, fetch, clock=clock)
     assert await weather.now(household, LA) is None and fetch.calls == []
-    await weather.set_place(household, CONCORD)
+    await weather.set_place(household, HOME)
     with pytest.raises(ValueError):
         await weather.set_place(household, HomePlace("Nowhere", 120, 0))
 
     first = await weather.now(household, LA)
     assert first is not None
     assert (first.place, first.temp, first.condition, first.icon) == (
-        "Concord, California",
+        "Sacramento, California",
         51,
         "Partly cloudy",
         "partly",
     )
-    assert fetch.calls == [(CONCORD, LA)]
+    assert fetch.calls == [(HOME, LA)]
     today = START.astimezone(first.hours[0].at.tzinfo).date()
     assert {h.at.date() for h in first.hours} == {today + timedelta(days=d) for d in range(3)}
     assert (first.days[0].high, first.days[0].low, first.days[0].rain) == (59, 41, 40)
@@ -105,7 +105,7 @@ async def test_display_and_mom_bot_read_the_same_forecast(
     await HouseholdCalendar(factory, clock=clock).add_member(household, name="Cam", time_zone=LA)
     fetch = Forecasts(clock)
     weather = HouseholdWeather(factory, fetch, clock=clock)
-    await weather.set_place(household, CONCORD)
+    await weather.set_place(household, HOME)
     links = HouseholdDisplayLinks(factory, clock=clock)
     issued = await links.issue(household, "Kitchen")
     app = FastAPI()
@@ -149,12 +149,12 @@ async def test_a_new_home_is_fetched_at_once(
     household = await seed_business(factory, "home")
     fetch = Forecasts(clock)
     weather = HouseholdWeather(factory, fetch, clock=clock)
-    await weather.set_place(household, CONCORD)
+    await weather.set_place(household, HOME)
     assert await weather.now(household, LA) is not None
     elsewhere = HomePlace("Walnut Creek, California", 37.9, -122.06)
     await HouseholdWeather(factory, None).set_place(household, elsewhere)
     assert await weather.now(household, LA) is not None
-    assert [place for place, _ in fetch.calls] == [CONCORD, elsewhere]
+    assert [place for place, _ in fetch.calls] == [HOME, elsewhere]
 
 
 def test_unix_hours_stay_exact_across_daylight_saving() -> None:
@@ -187,11 +187,11 @@ def test_days_carry_sunrise_and_sunset_when_given() -> None:
     days = body["daily"]["time"]
     body["daily"]["sunrise"] = [f"{d}T07:11" for d in days]
     body["daily"]["sunset"] = [f"{d}T16:51" for d in days[:-1]]
-    parsed = parse_forecast(body, CONCORD.name, zone, datetime(2026, 12, 5, 18, tzinfo=UTC))
+    parsed = parse_forecast(body, HOME.name, zone, datetime(2026, 12, 5, 18, tzinfo=UTC))
     first = parsed.days[0]
     assert first.sunrise == datetime.fromisoformat(f"{days[0]}T07:11").replace(tzinfo=zone)
     assert first.sunset is not None and first.sunset.hour == 16
     assert parsed.days[-1].sunset is None
-    plain = parse_forecast(forecast(date(2026, 12, 5)), CONCORD.name, zone,
+    plain = parse_forecast(forecast(date(2026, 12, 5)), HOME.name, zone,
                            datetime(2026, 12, 5, 18, tzinfo=UTC))  # fmt: skip
     assert plain.days[0].sunrise is None
