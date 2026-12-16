@@ -2044,7 +2044,8 @@ class AddEvent:
             )  # fmt: skip
         except Exception as error:
             raise OwnerChangeRefusedError(str(error) or "Google didn't take it.") from error
-        return f'Added "{arguments["title"]}" to {calendar}.'
+        at = f" at {arguments['location']}" if arguments.get("location") else ""
+        return f'Added "{arguments["title"]}" to {calendar}{at}.'
 
     async def follow_up(
         self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
