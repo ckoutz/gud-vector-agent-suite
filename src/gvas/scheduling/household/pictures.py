@@ -16,10 +16,10 @@ are deleted from storage.
 
 import hashlib
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -33,6 +33,7 @@ from gvas.scheduling.household.records import (
 )
 from gvas.scheduling.household.reminders import HouseholdReminders, ReminderError, fold_name
 from gvas.scheduling.household.screen import HouseholdScreen, ScreenError
+from gvas.scheduling.household.words import Words
 
 JsonLike = str | bool | None
 
@@ -53,13 +54,14 @@ IMAGE_NAMES = ("original", "small", "large")
 #: Stickers kept in the tray's Ours tab (the board itself holds 30 of any kind).
 MINE_MAX = 500
 #: Ours' starting tabs; the household can rename, add and drop its own (Other stays).
-CATEGORIES = ("Family", "Murphy and pets", "Food", "Holidays", "Places", "Funny", "Other")
+CATEGORIES = ("Family", "Biscuit and pets", "Food", "Holidays", "Places", "Funny", "Other")
 OTHER = "Other"
 CATEGORIES_MAX = 20
 CATEGORY_LONGEST = 30
-#: A first guess from a sticker's name when the reader gave none.
+#: A first guess from a sticker's name when the reader gave none (the
+#: household's own words in place of the examples).
 _GUESS = (
-    ("Murphy and pets", ("murphy", "dog", "puppy", "pup", "cat", "kitten", "pet", "paw")),
+    ("Biscuit and pets", ("Biscuit", "dog", "puppy", "pup", "cat", "kitten", "pet", "paw")),
     ("Holidays", ("christmas", "xmas", "santa", "halloween", "pumpkin", "thanksgiving",
                   "easter", "hanukkah", "valentine", "tree", "ornament", "reindeer")),
     ("Food", ("cake", "pizza", "cookie", "taco", "burger", "coffee", "pie", "donut", "food")),
@@ -196,6 +198,7 @@ class PictureReader(Protocol):
         people: Sequence[str],
         today: date,
         categories: Sequence[str] = CATEGORIES,
+        say: Callable[[str], str] | None = None,
     ) -> PictureReading: ...
 
 
@@ -346,12 +349,14 @@ class HouseholdPictures:
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         categories: Sequence[str] = CATEGORIES,
+        words: Callable[[UUID], Awaitable[Words]] | None = None,
     ) -> None:
         self._sessions = sessions
         self._store = store
         self._reader = reader
         self._cleaner = cleaner
         self._starting_tabs = tuple(categories)
+        self._words = words
         self._clock = clock
         self._reminders = HouseholdReminders(sessions, clock=clock)
 
@@ -430,7 +435,8 @@ class HouseholdPictures:
                 continue
             try:
                 original = await self._store.get(business_id, picture_id, "original")
-                reading = await self._reader.read(
+                reading = await self._read(
+                    business_id,
                     original,
                     row.media_type,
                     caption=caption,
@@ -882,8 +888,8 @@ class HouseholdPictures:
                 raise PictureError("That card isn't on the board.")
             media_type = row.media_type
         original = await self._store.get(business_id, picture_id, "original")
-        reading = await self._reader.read(
-            original, media_type, caption="", people=(), today=self._clock().date()
+        reading = await self._read(
+            business_id, original, media_type, caption="", people=(), today=self._clock().date()
         )
         crop = _crop(row.kind, reading)
         if crop is None:
@@ -1115,7 +1121,8 @@ class HouseholdPictures:
         tab = (
             kept.category
             if kept is not None and kept.category in categories
-            else _fit(category, categories) or guess_category(name, categories)
+            else _fit(category, categories)
+            or guess_category(name, categories, await self._say(business_id))
         )
         # Oma says where it went, so a wrong guess is one text to fix.
         kept_in = f"Saved it in Ours, kept in {tab}; text me to change it."
@@ -1337,8 +1344,22 @@ class HouseholdPictures:
         async with self._sessions() as session:
             row = await session.get(HouseholdSettingsRecord, business_id)
         saved = [c for c in (row.sticker_categories or []) if isinstance(c, str)] if row else []
-        listed = saved or list(self._starting_tabs)
+        say = await self._say(business_id)
+        listed = saved or [say(tab) for tab in self._starting_tabs]
         return listed if OTHER in listed else [*listed, OTHER]
+
+    async def _say(self, business_id: UUID) -> Callable[[str], str]:
+        """Oma's fixed words as the household's own."""
+
+        return str if self._words is None else (await self._words(business_id)).fixed
+
+    async def _read(
+        self, business_id: UUID, image: bytes, media_type: str, **reading: Any
+    ) -> PictureReading:
+        if self._words is not None:
+            say = reading["say"] = await self._say(business_id)
+            reading.setdefault("categories", [say(tab) for tab in CATEGORIES])
+        return await self._reader.read(image, media_type, **reading)
 
     async def _save_categories(self, business_id: UUID, listed: Sequence[str]) -> None:
         async with self._sessions() as session, session.begin():
@@ -1586,13 +1607,15 @@ def _fit(name: str, categories: Sequence[str]) -> str | None:
     return loose[0] if len(loose) == 1 else None
 
 
-def guess_category(title: str, categories: Sequence[str]) -> str:
+def guess_category(title: str, categories: Sequence[str], say: Callable[[str], str] = str) -> str:
     """A first tab for a sticker from its name alone; Other when nothing fits."""
 
     words = set(_words(title))
     for tab, hints in _GUESS:
-        if tab in categories and words & set(hints):
-            return tab
+        if say(tab) in categories and any(
+            (said := set(_words(say(hint)))) and said <= words for hint in hints
+        ):
+            return say(tab)
     return OTHER
 
 

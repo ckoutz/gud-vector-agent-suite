@@ -225,7 +225,7 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
     sent = _cut_out_jpeg()
     [first] = await pictures.intake(business_id, [(sent, "image/jpeg")])
     done = await pictures.process(business_id, [first], "Add sticker to pinboard")
-    assert done.reply == "Put the Dog sticker up on the board. " + KEPT.format("Murphy and pets")
+    assert done.reply == "Put the Dog sticker up on the board. " + KEPT.format("Biscuit and pets")
     assert await pictures.cards(business_id) == []
     [mine] = await pictures.my_stickers(business_id)
     assert mine.title == "Dog sticker"
@@ -253,7 +253,7 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
 
     # Texted again: still one in Ours, and no second copy goes up.
     clock.advance(timedelta(minutes=5))
-    reader.next.append(PictureReading("photo", "Murphy"))
+    reader.next.append(PictureReading("photo", "Biscuit"))
     [second] = await pictures.intake(business_id, [(sent, "image/jpeg")])
     done = await pictures.process(business_id, [second], "sticker")
     assert done.reply == (
@@ -315,7 +315,7 @@ async def test_a_texted_sticker_goes_up_and_into_mine_once(
     reader.next.append(PictureReading("photo", "Dog"))
     [third] = await pictures.intake(business_id, [(sent, "image/jpeg")])
     done = await pictures.process(business_id, [third], "sticker please")
-    assert done.reply == "Put the Dog sticker up on the board. " + KEPT.format("Murphy and pets")
+    assert done.reply == "Put the Dog sticker up on the board. " + KEPT.format("Biscuit and pets")
     assert len(await pictures.my_stickers(business_id)) == 2
     assert len((await screen.layout(business_id)).stickers or {}) == 3
     assert MINE_MAX == 500
@@ -393,7 +393,7 @@ async def test_a_picture_pinned_then_called_a_sticker_becomes_one_and_undo_puts_
     said, _ = await pictures.make_sticker(business_id, child)
     assert said.endswith(KEPT.format("Other"))
     assert len(await pictures.my_stickers(business_id)) == 1
-    reader.next.append(PictureReading("photo", "Murphy at the park"))
+    reader.next.append(PictureReading("photo", "Biscuit at the park"))
     [photo] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])
     await pictures.process(business_id, [photo], "")
     with pytest.raises(PictureError, match="couldn't lift the background"):
@@ -404,7 +404,7 @@ async def test_a_picture_pinned_then_called_a_sticker_becomes_one_and_undo_puts_
     clock.advance(timedelta(minutes=11))
     with pytest.raises(PictureError, match="last few minutes"):
         await pictures.sticker_candidate(business_id)
-    assert (await pictures.sticker_candidate(business_id, "Murphy park")).id == photo
+    assert (await pictures.sticker_candidate(business_id, "Biscuit park")).id == photo
 
     # A picture that went straight up as a sticker is "that" one, not an older photo.
     reader.next.append(PictureReading("photo", "Bear"))
@@ -442,7 +442,7 @@ async def test_ours_categories_named_moved_renamed_and_dropped(
     done = await pictures.process(business_id, [first], "sticker", added_by=member)
     assert done.reply == "Put the Pizza sticker up on the board. " + KEPT.format("Food")
     assert reader.categories == [
-        "Family", "Murphy and pets", "Food", "Holidays", "Places", "Funny", "Other"
+        "Family", "Biscuit and pets", "Food", "Holidays", "Places", "Funny", "Other"
     ]  # fmt: skip
     [pizza] = await pictures.my_stickers(business_id)
     assert pizza.category == "Food"
@@ -452,13 +452,13 @@ async def test_ours_categories_named_moved_renamed_and_dropped(
 
     # A guess that isn't a tab falls back to the name, then Other.
     clock.advance(timedelta(minutes=1))
-    reader.next.append(PictureReading("photo", "Murphy sticker", category="Dogs"))
+    reader.next.append(PictureReading("photo", "Biscuit sticker", category="Dogs"))
     [second] = await pictures.intake(business_id, [(_cut_out_png(), "image/png")])
     done = await pictures.process(business_id, [second], "sticker")
-    assert done.reply.endswith(KEPT.format("Murphy and pets"))
+    assert done.reply.endswith(KEPT.format("Biscuit and pets"))
 
-    # Moved by name; "pets" means Murphy and pets; a new name adds a tab before Other.
-    assert (await pictures.find_sticker(business_id, "")).title == "Murphy sticker"
+    # Moved by name; "pets" means Biscuit and pets; a new name adds a tab before Other.
+    assert (await pictures.find_sticker(business_id, "")).title == "Biscuit sticker"
     assert (await pictures.find_sticker(business_id, "the pizza")).id == pizza.id
     assert await pictures.set_category(business_id, pizza.id, "Funny") == "Food"
     assert await pictures.set_category(business_id, pizza.id, "pizza night") == "Funny"

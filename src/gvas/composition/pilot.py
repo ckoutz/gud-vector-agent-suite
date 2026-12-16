@@ -1,8 +1,8 @@
-"""Oma for the friends' pilot: the same assistant without Cam and Emily's
-household in her words (no names, no Concord house jobs, no flight).
+"""Oma for the friends' pilot: the same assistant without the household's
+words (no example names, no house jobs, no flight).
 
 Only a deployment with ``GVAS_PILOT_ENABLED`` uses any of this; with it off
-(Cameron's household service) Oma gets the household's own prompt and tools,
+(the household's own service) Oma gets the household's own prompt and tools,
 the very same objects as before.
 """
 
@@ -35,29 +35,22 @@ from gvas.domain.usage import UsageKind, UsageLedgerPort, usage_month
 from gvas.infrastructure.household_pictures import READER_PROMPT
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.pictures import CATEGORIES
+from gvas.scheduling.household.words import Words
 
 logger = logging.getLogger(__name__)
 
 #: Whole sentences first, then the household's names in examples.
 _PHRASES = (
-    ("Pets (Murphy is the dog) never get", "Pets never get"),
-    (" The family's dog is Murphy.", ""),
-    ("Murphy and pets", "Pets"),
-    ("Say whose sticky it goes on (like Cam).", "Say whose sticky it goes on."),
-    ("Say Cam, Emily or Family instead.", "Say a person or Family instead."),
-    ("Say who does it (like Cam, or Emily if he's working).", "Say who does it."),
-    ("Say who goes by that name (like Emily).", "Say who goes by that name."),
+    ("Pets (Biscuit is the dog) never get", "Pets never get"),
+    (" The family's dog is Biscuit.", ""),
+    ("Biscuit and pets", "Pets"),
+    ("Say whose sticky it goes on (like Alex).", "Say whose sticky it goes on."),
+    ("Say Alex, Sam or Family instead.", "Say a person or Family instead."),
+    ("Say who does it (like Alex, or Sam if he's working).", "Say who does it."),
+    ("Say who goes by that name (like Sam).", "Say who goes by that name."),
 )
-_NAMES = {
-    "Cameron": "Alexander",
-    "Cam": "Alex",
-    "Emily": "Sam",
-    "Murphy": "Biscuit",
-    "Concord": "Springfield",
-}
-_NAMED = re.compile(r"\b(" + "|".join(_NAMES) + r")\b")
 
-#: The household's own words, kept only for Cameron's house.
+#: The household's own tools, kept only for its own service.
 HOUSE_ONLY_TOOLS = frozenset(
     {
         "house",
@@ -126,9 +119,9 @@ def _own_reply(text: str) -> str:
 
 
 def pilot_text(text: str) -> str:
-    """Fixed wording with the household's names swapped for made-up ones."""
+    """Fixed wording without the household's sentences or Google."""
 
-    return _NAMED.sub(lambda found: _NAMES[found.group(1)], own_calendar(_phrased(text)))
+    return own_calendar(_phrased(text))
 
 
 def _pilot_json(value: Any) -> Any:
@@ -198,23 +191,86 @@ async def _refusing(call: Awaitable[Any]) -> Any:
         raise OwnerChangeRefusedError(_own_reply(_phrased(str(refused)))) from refused
 
 
+#: A household's own words (see ``words.HouseholdWords.of``).
+WordsOf = Callable[[UUID], Awaitable[Words]]
+
+
+class _HouseholdWords:
+    """A change tool whose fixed sentences (refusals, the flight question)
+    name the household's own people; everything else is the tool's own."""
+
+    def __init__(self, tool: OwnerChangeTool, words: WordsOf) -> None:
+        self._tool = tool
+        self._words = words
+        self.spec = tool.spec
+
+    def __getattr__(self, name: str) -> Any:
+        found = getattr(self._tool, name)
+        if name == "apply":
+
+            async def apply(business: BusinessRecord, *args: Any, **kwargs: Any) -> str:
+                words = await self._of(business)
+                return words.replied(await _saying(words, found(business, *args, **kwargs)))
+
+            return apply
+        if name == "apply_now":
+
+            async def apply_now(
+                business: BusinessRecord, *args: Any, **kwargs: Any
+            ) -> tuple[str, Any]:
+                words = await self._of(business)
+                said, undo = await _saying(words, found(business, *args, **kwargs))
+                return words.replied(said), undo
+
+            return apply_now
+        return found
+
+    async def _of(self, business: BusinessRecord) -> Words:
+        return await self._words(UUID(str(business.business_id)))
+
+    async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
+        words = await self._of(business)
+        plan: OwnerChangePlan = await _saying(words, self._tool.prepare(business, args))
+        return replace(plan, summary=words.replied(plan.summary))
+
+
+async def _saying(words: Words, call: Awaitable[Any]) -> Any:
+    try:
+        return await call
+    except OwnerChangeRefusedError as refused:
+        raise OwnerChangeRefusedError(words.replied(str(refused))) from refused
+
+
 @dataclass(frozen=True)
 class OmaWords:
     prompt: str
     read_tools: tuple[OwnerAssistantTool, ...]
+    #: The household's own words, for its own service.
+    words: WordsOf | None = None
 
     def changes(self, tools: Sequence[OwnerChangeTool]) -> tuple[OwnerChangeTool, ...]:
         if self.prompt is MOM_BOT_PROMPT:
-            return tuple(tools)
+            if self.words is None:
+                return tuple(tools)
+            return tuple(_HouseholdWords(tool, self.words) for tool in tools)
         return tuple(_PilotWords(tool) for tool in tools if tool.spec.name not in HOUSE_ONLY_TOOLS)
+
+    async def say(self, business: BusinessRecord) -> Callable[[str], str]:
+        """Oma's fixed wording as this household's."""
+
+        if self.words is None:
+            return str
+        return (await self.words(UUID(str(business.business_id)))).fixed
 
 
 HOUSEHOLD_WORDS = OmaWords(MOM_BOT_PROMPT, READ_TOOLS)
 PILOT_WORDS = OmaWords(PILOT_PROMPT, PILOT_READ_TOOLS)
 
 
-def oma_words(pilot: bool) -> OmaWords:
-    return PILOT_WORDS if pilot else HOUSEHOLD_WORDS
+def oma_words(pilot: bool, words: WordsOf | None = None) -> OmaWords:
+    if pilot:
+        return PILOT_WORDS
+    return HOUSEHOLD_WORDS if words is None else replace(HOUSEHOLD_WORDS, words=words)
 
 
 PAUSED_REPLY = "Oma is paused for your family right now. Ask Cameron to turn her back on."

@@ -218,6 +218,7 @@ from gvas.scheduling.household.screen import HouseholdScreen
 from gvas.scheduling.household.timers import HouseholdTimers
 from gvas.scheduling.household.voice import HouseholdVoice
 from gvas.scheduling.household.weather import HouseholdWeather
+from gvas.scheduling.household.words import HouseholdWords
 
 if TYPE_CHECKING:
     from gvas.interfaces.demo_sandboxes import DemoSandboxes
@@ -847,6 +848,7 @@ def household_pictures(
         R2PictureStore(settings.storage),
         OpenAIPictureReader(settings.openai, client),
         PillowPictureCleaner(),
+        words=HouseholdWords(session_factory).of,
     )
 
 

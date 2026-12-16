@@ -8,7 +8,7 @@ one business, and none of them can change anything. Text customers wrote
 
 import logging
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any, Protocol
 from uuid import uuid4
@@ -508,6 +508,7 @@ class OwnerAssistant:
         changes: Iterable[OwnerChangeTool] = (),
         read_tools: tuple[OwnerAssistantTool, ...] | None = None,
         system_prompt: str | None = None,
+        words: Callable[[BusinessRecord], Awaitable[Callable[[str], str]]] | None = None,
         ceilings: UsageCeilingGuard | None = None,
         alerts: OwnerAssistantAlertPort | None = None,
         no_false_confirms: bool = False,
@@ -519,6 +520,7 @@ class OwnerAssistant:
         self._tools = tools
         self._read_specs = TOOLS if read_tools is None else read_tools
         self._system_prompt = system_prompt
+        self._words = words
         self._changes = {change.spec.name: change for change in changes}
         self._ceilings = ceilings
         self._alerts = alerts
@@ -603,14 +605,20 @@ class OwnerAssistant:
         now: datetime,
     ) -> str:
         business_id = business.business_id
+        tools = self._read_specs + tuple(change.spec for change in self._changes.values())
+        system_prompt = self._system_prompt
+        if self._words is not None:
+            say = await self._words(business)
+            tools = tuple(_said_tool(tool, say) for tool in tools)
+            system_prompt = None if system_prompt is None else say(system_prompt)
         request = OwnerAssistantRequest(
             business_id=business_id,
             business_name=business.display_name or business.name,
             local_now=now.astimezone(business_zone(business)).strftime("%A %Y-%m-%d, %-I:%M %p %Z"),
             text=text,
-            tools=self._read_specs + tuple(change.spec for change in self._changes.values()),
+            tools=tools,
             history=history,
-            system_prompt=self._system_prompt,
+            system_prompt=system_prompt,
         )
         staged: list[tuple[OwnerChangeTool, OwnerChangePlan]] = []
         # Small changes made at once: several may come in one text, and one
@@ -977,3 +985,20 @@ def _just_asked(history: tuple[tuple[str, str], ...]) -> bool:
     """Whether the last reply asked a question, so a bare YES answers it (nothing is applied)."""
 
     return bool(history) and history[-1][0] == "assistant" and history[-1][1].rstrip().endswith("?")
+
+
+def _said_tool(tool: OwnerAssistantTool, say: Callable[[str], str]) -> OwnerAssistantTool:
+    """A tool's fixed description and argument notes as the business's own words
+    (only the notes: names, required lists and choices stay as they are)."""
+
+    def said(value: Any) -> Any:
+        if isinstance(value, Mapping):
+            return {
+                key: say(item) if key == "description" and isinstance(item, str) else said(item)
+                for key, item in value.items()
+            }
+        if isinstance(value, list | tuple):
+            return [said(item) for item in value]
+        return value
+
+    return OwnerAssistantTool(tool.name, say(tool.description), said(dict(tool.parameters)))

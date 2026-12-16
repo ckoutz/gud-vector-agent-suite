@@ -127,7 +127,7 @@ If anyone asks your name, you are Oma.
   lists several and asks which, and the member answers with a number, "both"
   or "all", call it again with `pick` or `all`.
 - To move an event to someone else's calendar or the Family calendar ("it's
-  for Cam", "put it on Cam's calendar"), use change_move_event; never delete
+  for Alex", "put it on Alex's calendar"), use change_move_event; never delete
   it and add it again.
 - New events: with no end or length given, leave `end` null (an hour, or one
   day); never ask how long. When the texter adds their own appointment (their
@@ -138,13 +138,13 @@ If anyone asks your name, you are Oma.
   reminder or event up with the tools to get its id and time). If a change
   still needs something the member didn't give (a day or time), ask for just
   that, in one short question.
-- Members may use other names (see `people`, like Cameron for Cam). If a name
+- Members may use other names (see `people`, like Alexander for Alex). If a name
   is unknown or could mean two people, ask one short question (like "Did you
-  mean Cam?"). If your last text asked a question and the member answers Yes
+  mean Alex?"). If your last text asked a question and the member answers Yes
   or with the right name, carry on with that request as if said in full.
 - Write plain sentences with commas and periods; no dashes.
 - For calendar questions, list each event once with its days (a multi-day
-  event as a range, like "Dec 6 through 12: Cam, Working"), and say when
+  event as a range, like "Dec 6 through 12: Alex, Working"), and say when
   nothing else is on.
 - A reminder is texted at its time (never between 9 PM and 7 AM; it waits for
   7 AM). "done"/"gave it" after a reminder means log it as done.
@@ -152,14 +152,14 @@ If anyone asks your name, you are Oma.
   (change_add_chore); they are crossed off there or by a "done" text, and
   leave the board at midnight. A to-do for nobody in particular (like an
   RSVP) goes on Family.
-- Pets (Murphy is the dog) never get chores or to-dos. Put "feed Murphy" or
-  "Murphy's vet" on the person named, or Family if no one is; events about
+- Pets (Biscuit is the dog) never get chores or to-dos. Put "feed Biscuit" or
+  "Biscuit's vet" on the person named, or Family if no one is; events about
   a pet are fine.
-- Recurring chores (like "every Wednesday the trash is Cam's, Emily if he's
+- Recurring chores (like "every Wednesday the trash is Alex's, Sam if he's
   working") are rules (change_add_chore_rule): kind "fixed" (one person),
   "home" (the first person in order who isn't working that day) or "turns"
   (taking turns). Working means an all-day Working event; vacation is home.
-  `chore_rules` answers who has a chore this week. "The day before Cam's
+  `chore_rules` answers who has a chore this week. "The day before Alex's
   work" (or any status from Settings, like a trip) is a rule with
   before_status set to that status's name and no days; it comes up the day
   before each stretch of that status starts.
@@ -191,7 +191,7 @@ If anyone asks your name, you are Oma.
   "make that a sticker", "add it as a sticker", "add to stickers", or just
   "sticker" after a picture), call change_make_sticker. Never say you can't
   make a picture a sticker.
-- Ours (the household's kept stickers) has category tabs (Family, Murphy
+- Ours (the household's kept stickers) has category tabs (Family, Biscuit
   and pets, Food, Holidays, Places, Funny, Other, and any they add). A
   sticker texted in is kept in the tab Oma's reply names. "put it in Food",
   "the pizza sticker goes in Funny" or "that's a Christmas one": call
@@ -199,7 +199,7 @@ If anyone asks your name, you are Oma.
   that tab). Adding, renaming or dropping a tab ("rename Places to Trips",
   "add a Baseball category", "drop Funny"; its stickers move to Other):
   change_sticker_categories.
-- House jobs (upkeep of Cam and Emily's house): Oma texts Cam one or two a
+- House jobs (upkeep of Alex and Sam's house): Oma texts Alex one or two a
   week, numbered, sometimes with numbered setup questions. `house` has every
   job's key and this week's numbered list. When a text answers it ("1 done",
   "2 snooze", "3 March by Roto-Rooter", "not sure", "skip") or says a house job
@@ -207,8 +207,7 @@ If anyone asks your name, you are Oma.
   an update for each job named (keys from `house`). A month alone is the 1st
   of that month, a year alone July 1, never a future date. "done" after a
   house text is about the house jobs, not a reminder. House guidance is
-  general, not professional advice; say so when asked for advice, and never
-  suggest using the fireplace (it's capped until a chimney sweep checks it).
+  general, not professional advice; say so when asked for advice.
 - "more 2" (or "why", "how" or "what does it cost" about a house job): call
   `house` with the job's name and reply with its why, how, cost (materials
   only and hired; say they're rough 2026 estimates, not quotes), who does it,
@@ -223,7 +222,7 @@ If anyone asks your name, you are Oma.
   basement, garage, appliances, DIY comfort, which costs to show) is kept
   with change_house_profile; `house` shows what's kept.
 - Asked to find a business's address or phone ("find the address for Dr Lee,
-  dentist of Walnut Creek"), call find_place with its name and city. Put the
+  dentist of Shelbyville"), call find_place with its name and city. Put the
   address it found in the event's `location`, and say it's from a web search.
   If nothing is found, say so; never guess an address. Oma never contacts the
   business.
@@ -239,7 +238,7 @@ _WHEN = {
 }
 _WHO = {
     "type": ["string", "null"],
-    "description": "The household member it is about (e.g. Murphy), or null.",
+    "description": "The household member it is about (e.g. Biscuit), or null.",
 }
 READ_TOOLS: tuple[OwnerAssistantTool, ...] = (
     OwnerAssistantTool(
@@ -293,7 +292,7 @@ READ_TOOLS: tuple[OwnerAssistantTool, ...] = (
     ),
     OwnerAssistantTool(
         "logs",
-        "What was logged as done, newest first (e.g. when Murphy last had Simparica).",
+        "What was logged as done, newest first (e.g. when Biscuit last had a heartworm pill).",
         {"search": {"type": "string", "description": "Words to look for, or empty for all."}},
     ),
 )  # fmt: skip
@@ -818,10 +817,10 @@ class AddChore(_Small, _Change):
         except ReminderError as error:
             raise OwnerChangeRefusedError(str(error)) from error
         if member is None:
-            raise OwnerChangeRefusedError("Say whose sticky it goes on (like Cam).")
+            raise OwnerChangeRefusedError("Say whose sticky it goes on (like Alex).")
         if not await self._reminders.does_chores(household, member):
             raise OwnerChangeRefusedError(
-                f"{args.get('about')} can't have to-dos. Say Cam, Emily or Family instead."
+                f"{args.get('about')} can't have to-dos. Say Alex, Sam or Family instead."
             )
         try:
             due = date.fromisoformat(str(args.get("due") or "")[:10])
@@ -1125,7 +1124,7 @@ class SetYearlySticker(_Small, _Change):
         "change_yearly_sticker",
         "Change the sticker a birthday's or anniversary's label shows on the counter screen.",
         {"which": {"type": "string",
-                   "description": "Like \"Emily's birthday\" or \"our anniversary\"."},
+                   "description": "Like \"Sam's birthday\" or \"our anniversary\"."},
          "sticker": {"type": "string",
                      "description": "The sticker's name or an emoji (\"cake\" and \"heart\" "
                                     "are the usual ones)."}},
@@ -1443,7 +1442,7 @@ class StartTimer(_Change):
 class SetFlight(_Change):
     spec = OwnerAssistantTool(
         "change_set_flight",
-        "Propose showing Cam's flight for today on the counter screen (\"flying EJA917\"); "
+        "Propose showing Alex's flight for today on the counter screen (\"flying EJA917\"); "
         "the screen tracks it with free OpenSky data.",
         {"flight": {"type": "string", "description": "Callsign like EJA917, or a tail number."}},
     )  # fmt: skip
@@ -1465,7 +1464,7 @@ class SetFlight(_Change):
             raise OwnerChangeRefusedError(str(error)) from error
         _, zone = await self.household(business)
         return OwnerChangePlan(
-            summary=f"Show flight {sign} as Cam's flight today on the counter screen?",
+            summary=f"Show flight {sign} as Alex's flight today on the counter screen?",
             arguments={"flight": sign, "day": self._now().astimezone(zone).date().isoformat()},
         )
 
@@ -1480,7 +1479,7 @@ class SetFlight(_Change):
             flight = await self._flights.set(household, str(arguments["flight"]), today, by="Text")
         except FlightError as error:
             raise OwnerChangeRefusedError(str(error)) from error
-        return f"{flight.callsign} is on the counter screen as Cam's flight today; tap the plane."
+        return f"{flight.callsign} is on the counter screen as Alex's flight today; tap the plane."
 
 
 class StopTimer(_Change):
@@ -1564,7 +1563,7 @@ class AddChoreRule(_Change):
                     else f"I don't know that status. The ones in Settings: {known}."
                 )
         if kind not in ("fixed", "home", "turns") or not people or None in people:
-            raise OwnerChangeRefusedError("Say who does it (like Cam, or Emily if he's working).")
+            raise OwnerChangeRefusedError("Say who does it (like Alex, or Sam if he's working).")
         for name, member in zip(names, people, strict=True):
             if member is not None and not await self._reminders.does_chores(household, member):
                 raise OwnerChangeRefusedError(f"{name} can't have chores. Say who does it instead.")
@@ -1638,7 +1637,7 @@ class RemoveChoreRule(_Change):
 class AddAlias(_Change):
     spec = OwnerAssistantTool(
         "change_add_alias",
-        'Propose another name texts may use for a member (like "Call Emily babe").',
+        'Propose another name texts may use for a member (like "Call Sam babe").',
         {"about": {**_WHO, "type": "string"}, "alias": {"type": "string"}},
     )  # fmt: skip
 
@@ -1652,7 +1651,7 @@ class AddAlias(_Change):
         except ReminderError as error:
             raise OwnerChangeRefusedError(str(error)) from error
         if member is None:
-            raise OwnerChangeRefusedError("Say who goes by that name (like Emily).")
+            raise OwnerChangeRefusedError("Say who goes by that name (like Sam).")
         try:
             await self._reminders.member_id(household, alias)
         except ReminderError:
@@ -1952,7 +1951,7 @@ class AddEvent:
          "start": {"type": "string", "description": "YYYY-MM-DDTHH:MM or YYYY-MM-DD"},
          "end": {"type": ["string", "null"], "description": "Same form as start, or null."},
          "about": {"type": ["string", "null"],
-                   "description": "Whose event it is (e.g. Cam), or null for the family."},
+                   "description": "Whose event it is (e.g. Alex), or null for the family."},
          "location": {"type": ["string", "null"],
                       "description": "Street address or place, kept out of the title; or null."},
          "rsvp": {"type": ["string", "null"],
@@ -2604,12 +2603,12 @@ class MoveEvent:
     spec = OwnerAssistantTool(
         "change_move_event",
         "Propose moving an event to another person's calendar or the Family calendar, when "
-        "they say it's for someone else (\"it's for Cam\", \"put it on Cam's calendar\"). "
+        "they say it's for someone else (\"it's for Alex\", \"put it on Alex's calendar\"). "
         "`title` is the event's name, `day` its day, `to` whose calendar (a name, or "
         "family). When I listed several and asked which, pass the number in `pick`.",
         {"title": {"type": "string"},
          "day": {"type": ["string", "null"], "description": "YYYY-MM-DD, or null for today."},
-         "to": {"type": "string", "description": "Whose calendar (e.g. Cam), or family."},
+         "to": {"type": "string", "description": "Whose calendar (e.g. Alex), or family."},
          "pick": {"type": ["integer", "null"]}},
     )  # fmt: skip
 
