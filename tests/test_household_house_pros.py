@@ -40,7 +40,7 @@ from scheduling_fixtures import Clock
 from test_household_house import _at
 from test_household_reminders import _household
 
-CAMS = HouseProfile(zip="94518", kind="1-story ranch", built=1950, basement=False,
+CAMS = HouseProfile(zip="12345", kind="2-story colonial", built=1950, basement=False,
                     garage="1-car garage", appliances=("central AC", "gas water heater"),
                     saved=True)  # fmt: skip
 
@@ -53,7 +53,7 @@ class Finder:
         self.calls.append((trade.key, near))
         return [
             Pro("Diablo Plumbing", "https://diablo.example", "925-555-0100", "Lic. #123456",
-                "C-36 license shown on its site; based in Concord"),
+                "C-36 license shown on its site; based in Springfield"),
             Pro("Bad Link Co", "javascript:alert(1)", "", "none", ""),
             Pro("diablo plumbing", "", "", "", "duplicate"),
             Pro("Third", "", "", "", ""), Pro("Fourth", "", "", "", ""),
@@ -96,11 +96,11 @@ def test_found_pros_are_cleaned_and_the_reply_is_honest() -> None:
     pros = clean_pros([p.__dict__ for p in [
         Pro("A", "Official website ([a.example](https://a.example/contact?utm_source=openai))",
             license="CSLB 1012345",
-            why="Based in Concord. ([a.example](https://a.example/))"),
+            why="Based in Springfield. ([a.example](https://a.example/))"),
         Pro("B", "ftp://b"),
     ]])  # fmt: skip
     assert pros[0].license == "1012345" and pros[1].website == ""
-    assert pros[0].website == "https://a.example/contact" and pros[0].why == "Based in Concord."
+    assert pros[0].website == "https://a.example/contact" and pros[0].why == "Based in Springfield."
     item = BY_KEY["tub_drain"]
     from gvas.scheduling.household.house_pros import ProList
 
@@ -116,7 +116,7 @@ def test_found_pros_are_cleaned_and_the_reply_is_honest() -> None:
     pest = pros_sms(BY_KEY["termite"],
                     ProList(TRADES["pest"], CAMS.near, date(2026, 12, 9), ()), CAMS)  # fmt: skip
     assert "pestboard.ca.gov" in pest and "Branch 3" in pest
-    assert "Concord, CA 94518" in draft(item, CAMS) and "1-story ranch" in draft(item, CAMS)
+    assert "Concord, CA 12345" in draft(item, CAMS) and "2-story colonial" in draft(item, CAMS)
 
 
 @pytest.mark.asyncio
@@ -153,7 +153,7 @@ async def test_profile_fixed_button_and_pros_on_the_house_page(
         assert filt["trade"] == "" and filt["draft"] == "" and filt["who"] == "DIY"
 
         saved_body = {
-            "zip": "94518", "kind": "1-story ranch", "built": 1950, "basement": False,
+            "zip": "12345", "kind": "2-story colonial", "built": 1950, "basement": False,
             "garage": "1-car garage", "appliances": ["central AC", " gas  range ", ""],
             "diy": "some", "costs": "both",
         }  # fmt: skip
@@ -180,7 +180,7 @@ async def test_profile_fixed_button_and_pros_on_the_house_page(
         plumber = found.json()["pros"]["plumber"]
         assert [p["name"] for p in plumber["pros"]] == ["Diablo Plumbing", "Bad Link Co", "Third"]
         assert plumber["pros"][0]["license"] == "123456" and plumber["pros"][1]["website"] == ""
-        assert plumber["near"] == "Concord, CA 94518"
+        assert plumber["near"] == "Concord, CA 12345"
         # Kept: the same trade from another job, or asked again the same day, doesn't search.
         await api.post(url + "/heater_anode/pros", headers=key)
         await api.post(url + "/tub_drain/pros?again=true", headers=key)
@@ -201,9 +201,9 @@ async def test_profile_fixed_button_and_pros_on_the_house_page(
     assert "Roofer" in read["text"] and "Names to check" in read["text"]
     assert len(read["text"]) < 640 and "I won't send it" not in read["text"]
     assert read["draft"].startswith("Hi, I'm looking for a quote")
-    assert finder.calls[-1] == ("roofer", "Concord, CA 94518")
+    assert finder.calls[-1] == ("roofer", "Concord, CA 12345")
     shown = await tools.run(business, "house", {"search": "tub drain"})
-    assert "1-story ranch" in shown["house"]
+    assert "2-story colonial" in shown["house"]
     assert shown["jobs"][0]["who"].startswith("Pro") and shown["jobs"][0]["lead"]
 
     change = ChangeHouseProfile(HouseholdReminders(factory, clock=clock), house)
@@ -214,7 +214,7 @@ async def test_profile_fixed_button_and_pros_on_the_house_page(
     said, before = await change.apply_now(business, plan.arguments)
     after = await house.profile(business_id)
     assert after.diy == "handy" and after.appliances == ("central AC", "new water heater")
-    assert after.zip == "94518"
+    assert after.zip == "12345"
     # An appliance clipped at a space still undoes at once.
     _, clipped = await change.apply_now(business, {"appliances": ["central AC", "a" * 39 + " b"]})
     assert "back" in await change.undo(business, clipped)
@@ -247,7 +247,7 @@ async def test_the_finder_reads_the_web_search_answer() -> None:
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         finder = OpenAIProFinder(OpenAISettings(api_key="k"), client)
-        [pro] = await finder(TRADES["plumber"], "Concord, CA 94518")
+        [pro] = await finder(TRADES["plumber"], "Concord, CA 12345")
     assert pro.name == "Diablo Plumbing" and pro.license == "123456"
     assert seen[0]["tools"][0]["type"] == "web_search"
-    assert "Concord, CA 94518" in seen[0]["input"][0]["content"]
+    assert "Concord, CA 12345" in seen[0]["input"][0]["content"]

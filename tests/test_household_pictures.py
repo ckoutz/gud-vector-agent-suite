@@ -102,7 +102,7 @@ async def test_photo_invite_and_mail_cards(
     reader.next.append(
         PictureReading("invite", "Maya's birthday", "Emily",
                        PictureEvent(date(2026, 12, 19), time(14), time(16),
-                                    "45 Oak Street, Concord", date(2026, 12, 14)))
+                                    "45 Oak Street, Springfield", date(2026, 12, 14)))
     )  # fmt: skip
     [invite] = await pictures.intake(business_id, [(_jpeg(), "image/png")])
     done = await pictures.process(business_id, [invite], "party for Emily")
@@ -114,7 +114,7 @@ async def test_photo_invite_and_mail_cards(
         "Pinned Maya's birthday on the board.",
         (
             'Add "Maya\'s birthday" Sat Dec 19 from 2:00 PM to 4:00 PM, '
-            "location 45 Oak Street, Concord, RSVP by 2026-12-14, for Emily",
+            "location 45 Oak Street, Springfield, RSVP by 2026-12-14, for Emily",
         ),
         "",
     )
@@ -236,11 +236,11 @@ def test_cleaner_covers_boxes_and_reader_parses_strictly() -> None:
     reading = reading_of(
         {"kind": "invite", "title": "Party", "about": "", "summary": "", "unsure": False,
          "event": {"day": "2026-12-19", "start": "14:00", "end": "nope",
-                   "place": "45 Oak  Street, Concord", "rsvp": "2026-12-14"},
+                   "place": "45 Oak  Street, Springfield", "rsvp": "2026-12-14"},
          "cover": [{"x": -1, "y": 0.2, "w": 2, "h": 0.1}, {"x": 0, "y": 0, "w": 0, "h": 0}]}
     )  # fmt: skip
     assert reading.event == PictureEvent(
-        date(2026, 12, 19), time(14), None, "45 Oak Street, Concord", date(2026, 12, 14)
+        date(2026, 12, 19), time(14), None, "45 Oak Street, Springfield", date(2026, 12, 14)
     )
     assert reading.cover == (Box(0.0, 0.2, 1.0, 0.1),)
 
@@ -340,7 +340,7 @@ async def test_flyers_have_a_front_and_a_back(
     clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
     business_id, _ = await _household(postgres_session_factory, clock)
     pictures, store, reader = _service(postgres_session_factory, clock)
-    party = PictureEvent(date(2026, 12, 19), time(14), time(16), "45 Oak Street, Concord")
+    party = PictureEvent(date(2026, 12, 19), time(14), time(16), "45 Oak Street, Springfield")
 
     # Two pictures in one text: one card, the RSVP date read off the back.
     reader.next += [
@@ -407,7 +407,7 @@ async def test_unsure_backs_ask_and_dont_replace_an_event_offer(
     clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
     business_id, _ = await _household(postgres_session_factory, clock)
     pictures, _, reader = _service(postgres_session_factory, clock)
-    party = PictureEvent(date(2026, 12, 19), time(14), time(16), "45 Oak Street, Concord")
+    party = PictureEvent(date(2026, 12, 19), time(14), time(16), "45 Oak Street, Springfield")
 
     reader.next.append(PictureReading("invite", "Maya's birthday", event=party))
     [maya] = await pictures.intake(business_id, [(_jpeg(), "image/jpeg")])

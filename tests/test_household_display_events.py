@@ -141,7 +141,7 @@ async def test_screen_edits_and_deletes_only_family_and_allowed_calendars(
                     id=uuid4(), link_id=ids[name], external_id=ref, title=title, all_day=False,
                     starts_at=datetime(2026, 12, 8, 14, tzinfo=LA),
                     ends_at=datetime(2026, 12, 8, 15, tzinfo=LA),
-                    location="1200 Main St, Concord" if ref == "g1" else None,
+                    location="1200 Main St, Springfield" if ref == "g1" else None,
                     description="Bring the card" if ref == "g1" else None,
                 )
             )  # fmt: skip
@@ -165,7 +165,7 @@ async def test_screen_edits_and_deletes_only_family_and_allowed_calendars(
                               headers=key)  # fmt: skip
         events = {e["title"]: e for e in shown.json()["events"]}
         assert (events["Dentist"]["location"], events["Dentist"]["notes"]) == (
-            "1200 Main St, Concord", "Bring the card",
+            "1200 Main St, Springfield", "Bring the card",
         )  # fmt: skip
         assert [events[t]["editable"] for t in ("Dentist", "Surprise", "Dinner")] == [
             True, False, True,
@@ -215,7 +215,7 @@ async def test_screen_edits_and_deletes_only_family_and_allowed_calendars(
     assert left >= {"g1", "g2"} and "g3" not in left
     assert sorted(log) == [("delete", "Dinner", "Kitchen"), ("edit", "Dentist", "Kitchen")]
     assert (
-        apple_maps("1200 Main St, Concord") == "https://maps.apple.com/?q=1200+Main+St%2C+Concord"
+        apple_maps("1200 Main St, Springfield") == "https://maps.apple.com/?q=1200+Main+St%2C+Springfield"
     )
 
 

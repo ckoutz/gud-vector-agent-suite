@@ -60,7 +60,7 @@ from scheduling_fixtures import Clock, seed_business
 
 LA = ZoneInfo("America/Los_Angeles")
 CAM = "+19255550100"
-GUS_NUMBER, MOM_NUMBER = "+19255946915", "+18775411550"
+GUS_NUMBER, MOM_NUMBER = "+19255550191", "+18885550192"
 
 
 class FakeEvents:
@@ -169,14 +169,14 @@ async def test_add_event_for_a_person_goes_on_their_calendar(
     flyer = AddEvent(events, pacific, reminders.event_calendar, todo=AddChore(reminders, chores))
     plan = await flyer.prepare(
         business, {**dentist, "title": "Maya's birthday party",
-                   "location": "45 Oak Street, Concord", "rsvp": "2030-12-14",
+                   "location": "45 Oak Street, Springfield", "rsvp": "2030-12-14",
                    "notes": " Bring a  swimsuit "}
     )  # fmt: skip
     assert plan.summary.endswith(
-        '2:00 PM to 3:00 PM, at 45 Oak Street, Concord, note "Bring a swimsuit"?'
+        '2:00 PM to 3:00 PM, at 45 Oak Street, Springfield, note "Bring a swimsuit"?'
     )
     await flyer.apply(business, plan.arguments)
-    assert events.added[-1]["location"] == "45 Oak Street, Concord"
+    assert events.added[-1]["location"] == "45 Oak Street, Springfield"
     assert events.added[-1]["title"] == "Maya's birthday party"
     assert events.added[-1]["description"] == "Bring a swimsuit"
     offered = await flyer.follow_up(business, plan.arguments)
