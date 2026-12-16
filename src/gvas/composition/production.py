@@ -981,7 +981,9 @@ def build_production_ports(
         calendar_feed=IcsCalendarFeed(client),
         household_events=_household_events(settings, client, session_factory),
         household_display_events=(
-            HouseholdDisplayEvents(session_factory, events_writer)
+            HouseholdDisplayEvents(
+                session_factory, events_writer, writes_all=settings.pilot.enabled
+            )
             if (events_writer := _household_events(settings, client, session_factory))
             else None
         ),
@@ -1144,13 +1146,13 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
                 flying=flying_today(session_factory),
             ),  # fmt: skip
             display_events=(
-                HouseholdDisplayEvents(session_factory, writer)
+                HouseholdDisplayEvents(session_factory, writer, writes_all=resolved.pilot.enabled)
                 if (writer := _household_events(resolved, client, session_factory))
                 else None
             ),
             pictures=household_pictures(resolved, client, session_factory),
             screen=HouseholdScreen(session_factory),
-            reminders=HouseholdReminders(session_factory),
+            reminders=HouseholdReminders(session_factory, writes_all=resolved.pilot.enabled),
             day_stickers=HouseholdDayStickers(session_factory),
             house=HouseholdHouse(session_factory),
             pros=HouseholdHousePros(

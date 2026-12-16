@@ -91,6 +91,7 @@ from gvas.scheduling.household.pictures import (
 )
 from gvas.scheduling.household.records import HouseholdReminderRecord, HouseholdReminderSendRecord
 from gvas.scheduling.household.reminders import (
+    EVERYONE,
     MONTHLY,
     REPEATS,
     HouseholdReminders,
@@ -2556,7 +2557,8 @@ def mom_bot_change_tools(
     editable: frozenset[str] = frozenset({"cam"}),
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> tuple[OwnerChangeTool, ...]:
-    reminders = HouseholdReminders(sessions, clock=now)
+    # A pilot family's calendars are all Oma's own (EVERYONE editable).
+    reminders = HouseholdReminders(sessions, clock=now, writes_all=EVERYONE in editable)
     chores = HouseholdChores(sessions, clock=now)
     rules = HouseholdChoreRules(sessions, clock=now)
     timers = HouseholdTimers(sessions, clock=now)
