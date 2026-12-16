@@ -117,6 +117,7 @@ from gvas.infrastructure.openai_voice import OpenAIVoice
 from gvas.infrastructure.opensky import opensky
 from gvas.infrastructure.owner_assistant_alerts import EmailOwnerAssistantAlerts
 from gvas.infrastructure.owner_reply_routing import ChannelOwnerReplyRouter
+from gvas.infrastructure.places import OpenAIPlaceFinder
 from gvas.infrastructure.portal import PortalQuoteDelivery, PortalSettings, SqlPortalHandoffLedger
 from gvas.infrastructure.quote_drafting import (
     DeterministicQuoteDrafter,
@@ -993,6 +994,9 @@ def build_production_ports(
         household_forecast=open_meteo(client),
         household_pros=(
             OpenAIProFinder(settings.openai, client) if settings.openai.is_configured else None
+        ),
+        household_places=(
+            OpenAIPlaceFinder(settings.openai, client) if settings.openai.is_configured else None
         ),
         household_pictures=household_pictures(settings, client, session_factory),
         household_approvals=household_approvals(settings, client, session_factory),
