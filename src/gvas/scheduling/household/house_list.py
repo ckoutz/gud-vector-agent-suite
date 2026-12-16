@@ -14,6 +14,10 @@ from gvas.scheduling.household.house_details import DIY, EITHER, PRO, TRADES, De
 from gvas.scheduling.household.house_jobs import FIX, GROUPS, REPEAT, HouseItem
 
 VERSION = 1
+_ITEM = {"key", "name", "group", "every", "low", "high", "reason", "source", "kind", "season",
+         "ask", "hint", "on", "ends", "detail"}  # fmt: skip
+_DETAIL = {"how", "diy", "hired", "who", "trade", "lead"}
+_LIST = {"version", "items", "groups", "old_house", "intro", "rough", "reports"}
 
 
 class HouseListError(ValueError):
@@ -77,6 +81,8 @@ def _item(raw: Any) -> tuple[HouseItem, Detail]:
         raise HouseListError("each job must be an object")
     key = _text(raw, "key")
     try:
+        if set(raw) - _ITEM:
+            raise HouseListError(f"unknown {', '.join(sorted(set(raw) - _ITEM))}")
         group, kind = _text(raw, "group"), _text(raw, "kind")
         if group not in GROUPS or kind not in (REPEAT, FIX):
             raise HouseListError(f"{key}: unknown group or kind")
@@ -96,8 +102,8 @@ def _item(raw: Any) -> tuple[HouseItem, Detail]:
             on, tuple(ends),
         )  # fmt: skip
         d = raw.get("detail")
-        if not isinstance(d, Mapping):
-            raise HouseListError("'detail' must be an object")
+        if not isinstance(d, Mapping) or set(d) - _DETAIL:
+            raise HouseListError("'detail' must be an object with only " + ", ".join(_DETAIL))
         who, trade, lead = _text(d, "who"), _text(d, "trade", needed=False), d.get("lead")
         if who not in (DIY, EITHER, PRO) or (trade and trade not in TRADES):
             raise HouseListError("unknown 'who' or 'trade'")
@@ -117,6 +123,8 @@ def house_list_of(raw: Any) -> HouseList:
 
     if not isinstance(raw, Mapping) or raw.get("version") != VERSION:
         raise HouseListError(f"not a version {VERSION} house list")
+    if set(raw) - _LIST:
+        raise HouseListError(f"unknown {', '.join(sorted(set(raw) - _LIST))}")
     jobs = raw.get("items")
     if not isinstance(jobs, list) or not jobs:
         raise HouseListError("'items' must list the jobs")

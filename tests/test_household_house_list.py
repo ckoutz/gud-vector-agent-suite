@@ -56,6 +56,9 @@ def _broken(change: Any) -> dict[str, Any]:
         lambda raw: raw["items"][0]["detail"].update(lead="yes"),
         lambda raw: raw["groups"].pop("watch"),
         lambda raw: raw.update(intro=""),
+        lambda raw: raw.update(extra=1),
+        lambda raw: raw["items"][0].update(seasons=[10]),
+        lambda raw: raw["items"][0]["detail"].update(cost="$5"),
     ],
 )
 def test_a_broken_list_is_refused(change: Any) -> None:
