@@ -59,7 +59,14 @@ _NAMED = re.compile(r"\b(" + "|".join(_NAMES) + r")\b")
 
 #: The household's own words, kept only for Cameron's house.
 HOUSE_ONLY_TOOLS = frozenset(
-    {"house", "house_pros", "change_house", "change_house_profile", "change_set_flight"}
+    {
+        "house",
+        "house_pros",
+        "find_place",
+        "change_house",
+        "change_house_profile",
+        "change_set_flight",
+    }
 )
 _HOUSE_START = "- House jobs (upkeep"
 _HOUSE_END = '- Never say "Got it"'
