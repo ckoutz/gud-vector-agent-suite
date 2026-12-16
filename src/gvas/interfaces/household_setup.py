@@ -13,6 +13,7 @@
     gvas-household-setup consent --household <uuid> --member Cam --revoke
     gvas-household-setup house-list --household <uuid> --file house.json \
         --city Springfield --state CA        # the household's own house jobs
+    gvas-household-setup oma-words --household <uuid> --file words.json  # its own words
     gvas-household-setup pilot-invite --name "Lee family"     # pilot service only
     gvas-household-setup pilot-families
     gvas-household-setup pilot-remove --family <id> --confirm "Lee family"  # deletes it all
@@ -47,6 +48,7 @@ from gvas.scheduling.household.house import HouseError, HouseholdHouse
 from gvas.scheduling.household.house_list import house_list_of
 from gvas.scheduling.household.reminders import HouseholdReminders, ReminderError
 from gvas.scheduling.household.weather import HomePlace, HouseholdWeather
+from gvas.scheduling.household.words import HouseholdWords, WordsError, kept_words_of
 
 
 async def _run(arguments: argparse.Namespace) -> None:
@@ -129,6 +131,18 @@ async def _run(arguments: argparse.Namespace) -> None:
                 raise SystemExit(str(error)) from error
             print(f"kept {len(house.items)} house jobs; pros are looked up near "
                   f"{arguments.city}, {arguments.state}")  # fmt: skip
+            return
+        if arguments.command == "oma-words":
+            try:
+                text = await asyncio.to_thread(Path(arguments.file).read_text, encoding="utf-8")
+                raw = json.loads(text)
+                if raw is None:
+                    raise WordsError("the file must hold 'version' and 'swaps', not null")
+                kept = kept_words_of(raw)
+                await HouseholdWords(sessions).keep(household_id, kept)
+            except (OSError, ValueError) as error:
+                raise SystemExit(str(error)) from error
+            print(f"kept {len(kept)} of the household's own words for Oma")
             return
         if arguments.command == "home":
             place = HomePlace(arguments.place, arguments.lat, arguments.lon)
@@ -287,7 +301,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     aliases.add_argument("names", nargs="*")
     home = commands.add_parser("home", help="where home is, for the weather")
     home.add_argument("--household", required=True)
-    home.add_argument("--place", required=True, help='e.g. "Concord, California"')
+    home.add_argument("--place", required=True, help='e.g. "Springfield, Illinois"')
     home.add_argument("--lat", type=float, required=True)
     home.add_argument("--lon", type=float, required=True)
     text_events = commands.add_parser(
@@ -322,6 +336,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     house_list.add_argument("--file", required=True)
     house_list.add_argument("--city", required=True)
     house_list.add_argument("--state", required=True)
+    oma_words = commands.add_parser(
+        "oma-words", help="keep the household's own words for Oma (a JSON file) in its settings"
+    )
+    oma_words.add_argument("--household", required=True)
+    oma_words.add_argument("--file", required=True)
     pilot_invite = commands.add_parser(
         "pilot-invite", help="pilot service only: a new family and its one-time signup link"
     )
