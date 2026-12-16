@@ -47,6 +47,7 @@ from gvas.infrastructure.telnyx.household_text import TelnyxHouseholdTexter
 from gvas.infrastructure.telnyx.installations import parse_telnyx_installations
 from gvas.infrastructure.visit_messages import VisitMessenger
 from gvas.interfaces.logging_setup import configure_logging
+from gvas.pilot.removal import PilotRemoval
 from gvas.scheduling.core.engine import SchedulingEngine
 from gvas.scheduling.core.sync_job import run_sync_round
 from gvas.scheduling.household.chores import HouseholdChores
@@ -236,6 +237,19 @@ async def _sweep_pictures(pictures: HouseholdPictures) -> None:
         logger.info("household pictures: %d deleted for good", purged)
 
 
+async def _forget_pilot_texts(removal: PilotRemoval) -> None:
+    try:
+        forgotten = await removal.forget_old_messages()
+    except Exception:
+        logger.exception("pilot 90-day text sweep failed; retrying next round")
+        return
+    if forgotten.texts or forgotten.replies or forgotten.commands:
+        logger.info(
+            "pilot texts older than 90 days deleted: %d texts, %d replies, %d confirmations",
+            forgotten.texts, forgotten.replies, forgotten.commands,
+        )  # fmt: skip
+
+
 async def _back_up(backups: Backups) -> None:
     try:
         await backups.run_due()
@@ -268,6 +282,8 @@ async def run_worker(runtime: ProductionRuntime, stopping: asyncio.Event) -> int
         schedule_sessions, HouseholdWeather(schedule_sessions, open_meteo(runtime.http_client))
     )
     backups = household_backups(runtime)
+    # Only the pilot service forgets old texts; the household keeps every one.
+    pilot_removal = PilotRemoval(schedule_sessions) if runtime.settings.pilot.enabled else None
     poll_seconds = runtime.settings.worker.poll_seconds
     sweep_every = runtime.settings.demo.sandbox_sweep_minutes * 60
     next_sweep = time.monotonic()
@@ -289,6 +305,8 @@ async def run_worker(runtime: ProductionRuntime, stopping: asyncio.Event) -> int
             await _decide_chores(chore_rules)
             if pictures is not None:
                 await _sweep_pictures(pictures)
+            if pilot_removal is not None:
+                await _forget_pilot_texts(pilot_removal)
             if backups is not None:
                 await _back_up(backups)
             next_schedule_sweep = time.monotonic() + SCHEDULE_SWEEP_SECONDS
