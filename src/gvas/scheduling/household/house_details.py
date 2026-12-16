@@ -1,4 +1,4 @@
-"""For each house job: how it's done, a rough Concord-area cost (materials
+"""For each house job: how it's done, a rough cost (materials
 only, and hired), who does it (DIY, or which licensed pro), and whether the
 work can disturb lead paint or asbestos in a house built before 1978.
 
@@ -8,9 +8,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from gvas.scheduling.household.house_jobs import INSPECTED, Detail, HouseItem
+from gvas.scheduling.household.house_jobs import Detail, HouseItem
 
-ROUGH = "Rough 2026 Concord-area estimates, not quotes."
+ROUGH = "Rough 2026 estimates, not quotes."
 LEAD_BEFORE = 1978
 LEAD_NOTE = (
     "House is pre-1978: test for lead and asbestos first (a kit or a lab), and use an "
@@ -18,7 +18,6 @@ LEAD_NOTE = (
 )
 LEAD_SHORT = "Pre-1978 house: test for lead and asbestos first."
 CSLB_CHECK = "https://www.cslb.ca.gov/OnlineServices/CheckLicenseII/CheckLicense.aspx"
-REPORTS = (INSPECTED, "Roof report", "Sewer report", "Termite report")
 DIY, EITHER, PRO = "diy", "either", "pro"
 
 
@@ -69,9 +68,6 @@ def _d(how: str, diy: str, hired: str, who: str, trade: str = "", lead: bool = F
 
 DETAILS: dict[str, Detail] = {
     # Safety
-    "co_alarms_install": _d("Buy plug-in or 10-year sealed CO alarms; put one outside each "
-                            "sleeping area and one per floor; press test.",
-                            "$25-50 each", "$150-300 hardwired", EITHER, "electrician"),
     "alarm_test": _d("Press and hold each alarm's test button until it sounds.",
                      "$0", "", DIY),
     "alarm_batteries": _d("Swap the batteries (most take 9V or AA); press test after.",
@@ -96,74 +92,6 @@ DETAILS: dict[str, Detail] = {
                       "$10 wrench", "", DIY),
     "heater_straps": _d("Check two straps (top and bottom third) are tight to the studs.",
                         "$25-40 strap kit", "$150-250", EITHER, "plumber"),
-    "safety_glass": _d("Look for an etched mark in a corner; if none, get a quote for "
-                       "tempered glass or safety film on the low panes near doors.",
-                       "$60-150 film", "$300-900 a pane", PRO, "glass", lead=True),
-    # Watch list
-    "roof_check": _d("A roofer walks it, resets backed-out nails, reseals flashings and "
-                     "swaps broken shingles; from the ground, look for granules and gaps.",
-                     "", "$300-900", PRO, "roofer"),
-    "trees_roof": _d("Keep branches 6 to 10 feet off the roof; small limbs from the "
-                     "ground with a pole saw, big ones by a tree service.",
-                     "$40-80 pole saw", "$400-1,500", EITHER, "tree"),
-    "roof_plan": _d("Get 2 or 3 written quotes for a full tear-off (no second overlay), "
-                    "with permit, underlayment and flashing spelled out.",
-                    "", "$18,000-35,000", PRO, "roofer", lead=True),
-    "storm_leaks": _d("After the first big rain, check ceilings, the attic and around "
-                      "skylights and vents for stains or drips.", "$0", "", DIY),
-    "attic_rain": _d("With a flashlight, look at the roof boards and insulation for wet "
-                     "spots; mark and photo any.", "$0", "", DIY),
-    "sewer_clear": _d("A plumber runs a cutter through the clean-out to clear roots; ask "
-                      "for a camera check after.", "", "$250-500", PRO, "sewer"),
-    "sewer_replace": _d("Get 2 or 3 written quotes (pipe burst or trench) with permit and "
-                        "the city's lateral inspection included.",
-                        "", "$8,000-15,000 (quoted about $8,900)", PRO, "sewer"),
-    "furnace_service": _d("Change the filter yourself; a tech cleans the burners, checks "
-                          "the heat exchanger and tests for CO.",
-                          "$15-40 filter", "$150-300 tune-up", PRO, "hvac"),
-    "crawl_look": _d("From the hatch, with a light and mask: look for standing water, "
-                     "wet wood, droppings and fallen insulation.",
-                     "$0", "$150-400 inspection", EITHER, "general"),
-    "seismic_bracing": _d("A contractor bolts the sill to the foundation and braces the "
-                          "cripple walls; Earthquake Brace + Bolt may pay up to $3,000.",
-                          "", "$4,000-8,000", PRO, "seismic", lead=True),
-    "crawl_debris": _d("Bag and remove the wood debris and any fungus-damaged scraps; "
-                       "wear a mask and gloves.", "$20-40 bags and mask",
-                       "$300-800", EITHER, "pest"),
-    "drainage": _d("Make sure the soil slopes away and downspouts end 3 or more feet out; "
-                   "add extensions or splash blocks.",
-                   "$15-30 a downspout", "$1,500-6,000 for a drain", EITHER, "drainage"),
-    "termite": _d("Book a licensed inspector; ask for the report with a section 1 and 2 "
-                  "list.", "", "$150-300", PRO, "pest"),
-    "tub_drain": _d("A plumber replaces the corroded drain and overflow from the access "
-                    "panel, or by opening the wall if there isn't one.",
-                    "$40-80 parts", "$300-900", PRO, "plumber", lead=True),
-    "bath_window": _d("Scrape out rot, fill with epoxy wood filler, prime and paint; or "
-                      "replace the sill if it's soft.",
-                      "$40-80", "$300-900", EITHER, "general", lead=True),
-    "closet_mold": _d("Find and fix the moisture first; small areas: scrub with "
-                      "detergent, dry and repaint; larger ones go to a pro.",
-                      "$20-40", "$500-2,500", EITHER, "mold", lead=True),
-    "hall_floor": _d("Open the floor, sister or replace soft joists and subfloor, and fix "
-                     "the leak behind it.", "", "$1,500-5,000", PRO, "general", lead=True),
-    "recaulk": _d("Cut out old caulk, clean and dry, run new silicone tub caulk and let it "
-                  "cure a day.", "$15-30", "$150-350", EITHER, "handyman"),
-    "under_sinks": _d("Open each cabinet with a flashlight; feel the pipes and the floor "
-                      "of the cabinet for damp.", "$0", "", DIY),
-    "stains_back": _d("Check the ceilings and closet corners that stained before; photo "
-                      "them to compare.", "$0", "", DIY),
-    "walk_around": _d("Walk the outside: cracks in stucco, gaps at pipes, wood touching "
-                      "soil, gutters, the crawl vents.", "$0", "", DIY),
-    "stucco_patch": _d("Small cracks: patch with exterior stucco patch; repoint loose "
-                       "brick mortar. Bigger areas go to a plasterer.",
-                       "$30-60", "$500-2,500", EITHER, "stucco", lead=True),
-    "exterior_paint": _d("Scrape, prime and paint the trim and wood; a full repaint "
-                         "goes to a painter.", "$150-400 trim only",
-                         "$6,000-12,000 whole house", EITHER, "painter", lead=True),
-    "plants_off": _d("Cut plants back 1 to 2 feet off the walls and keep mulch below the "
-                     "siding.", "$0", "$200-500", DIY, "handyman"),
-    "chimney": _d("A certified sweep inspects (ask for a Level 2 with camera) before any "
-                  "fire.", "", "$250-500", PRO, "chimney"),
     # Systems
     "hvac_filter": _d("Turn the system off, slide out the filter, put in the same size "
                       "with the arrow toward the furnace.", "$15-40", "", DIY),
@@ -232,22 +160,26 @@ DETAILS: dict[str, Detail] = {
 
 
 def detail(item: HouseItem) -> Detail:
-    return DETAILS[item.key]
+    """How it's done, its cost and who does it, kept with the job."""
+
+    if item.detail is None:
+        raise ValueError(f"house job {item.key} has no detail")
+    return item.detail
 
 
 def from_report(item: HouseItem) -> bool:
-    """It came from the Jan 2025 inspection, roof, termite or sewer report."""
+    """It came from a report on the house (an inspection, roof, termite or sewer)."""
 
-    return item.source in REPORTS
+    return item.report
 
 
 def trade_of(item: HouseItem) -> Trade | None:
-    d = DETAILS[item.key]
+    d = detail(item)
     return TRADES[d.trade] if d.trade else None
 
 
 def who_says(item: HouseItem) -> str:
-    d, trade = DETAILS[item.key], trade_of(item)
+    d, trade = detail(item), trade_of(item)
     if d.who == DIY or trade is None:
         return "DIY"
     pro = f"{trade.name} ({trade.license})"
@@ -255,20 +187,20 @@ def who_says(item: HouseItem) -> str:
 
 
 def cost_says(item: HouseItem) -> str:
-    d = DETAILS[item.key]
+    d = detail(item)
     parts = ([f"materials {d.diy}"] if d.diy else []) + ([f"hired {d.hired}"] if d.hired else [])
     return "; ".join(parts)
 
 
 def lead_flag(item: HouseItem, built: int | None) -> bool:
-    return DETAILS[item.key].lead and (built is None or built < LEAD_BEFORE)
+    return detail(item).lead and (built is None or built < LEAD_BEFORE)
 
 
 def line(item: HouseItem, built: int | None) -> str:
     """One compact line for the weekly text and Due soon, e.g. "Pro (HVAC
     contractor), hired $150-300; filter $15-40 DIY"."""
 
-    d, trade = DETAILS[item.key], trade_of(item)
+    d, trade = detail(item), trade_of(item)
     if d.who == DIY or trade is None:
         said = f"DIY, {d.diy}" if d.diy and d.diy != "$0" else "DIY, no cost"
     elif d.who == PRO:

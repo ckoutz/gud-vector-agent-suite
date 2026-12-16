@@ -61,18 +61,14 @@ from gvas.scheduling.household.house import (
     say_day,
 )
 from gvas.scheduling.household.house_details import (
-    DETAILS as HOUSE_DETAILS,
-)
-from gvas.scheduling.household.house_details import (
     LEAD_NOTE,
-    ROUGH,
     cost_says,
+    detail,
     from_report,
     lead_flag,
     who_says,
 )
-from gvas.scheduling.household.house_jobs import BY_KEY as HOUSE_JOBS
-from gvas.scheduling.household.house_jobs import CAVEAT, FIX, GROUP_NAMES, OLD_HOUSE_NOTE
+from gvas.scheduling.household.house_jobs import CAVEAT, FIX
 from gvas.scheduling.household.house_pros import (
     FindPros,
     HouseholdHousePros,
@@ -450,7 +446,7 @@ class MomBotReadTools:
         }
 
     async def _read_pros(self, household: UUID, key: str, *, again: bool) -> Any:
-        item = HOUSE_JOBS.get(key)
+        item = (await self._house.house_list(household)).by_key.get(key)
         if item is None:
             return {"error": "No such house job; use a key from `house`."}
         profile = await self._house.profile(household)
@@ -472,16 +468,17 @@ class MomBotReadTools:
                     "due": say_day(job.due_on) if job.due_on else None}  # fmt: skip
 
         profile = await self._house.profile(household)
+        house = await self._house.house_list(household)
 
         def full(job: HouseJob) -> dict[str, Any]:
             item = job.item
             return short(job) | {
-                "how": HOUSE_DETAILS[item.key].how, "cost": cost_says(item),
+                "how": detail(item).how, "cost": cost_says(item),
                 "who": who_says(item), "lead": lead_flag(item, profile.built),
                 "from_report": from_report(item), "pros_lookup": needs_pro(item),
                 "how_often": item.typical if job.every == item.every
                 else f"every {job.every} months (changed)",
-                "why": item.reason, "source": item.source, "group": GROUP_NAMES[item.group],
+                "why": item.reason, "source": item.source, "group": house.groups[item.group],
                 "one_time_fix": item.kind == FIX, "fixed": job.fixed, "done_by": job.done_by,
                 "to_confirm": item.hint or None, "snoozed_until":
                 say_day(job.snoozed_until) if job.snoozed_until else None,
@@ -493,9 +490,9 @@ class MomBotReadTools:
             "house": profile.said() or "nothing kept yet",
             "diy_comfort": profile.diy,
             "costs_to_show": profile.costs,
-            "costs_note": ROUGH,
+            "costs_note": house.rough,
             "lead_note": LEAD_NOTE,
-            "old_house": OLD_HOUSE_NOTE,
+            "old_house": house.old_house,
             "this_week": [
                 {"n": n, "key": job.key, "name": job.name, "kind": kind}
                 for n, job, kind in await self._house.this_week(household, today)
@@ -1758,11 +1755,12 @@ class ChangeHouse(_Small, _Change):
         updates: list[JsonValue] = []
         said: list[str] = []
         today = self._now().astimezone(zone).date()
+        jobs = (await self._house.house_list(household)).by_key
         for u in raw if isinstance(raw, list) else []:
             if not isinstance(u, Mapping):
                 continue
             key, answer = str(u.get("job") or ""), str(u.get("answer") or "")
-            if key not in HOUSE_JOBS or answer not in HOUSE_ANSWERS:
+            if key not in jobs or answer not in HOUSE_ANSWERS:
                 raise OwnerChangeRefusedError("I don't have that house job.")
             try:
                 day = date.fromisoformat(str(u.get("day") or "")[:10])
@@ -1781,7 +1779,7 @@ class ChangeHouse(_Small, _Change):
                             "months": months if isinstance(months, int) else None,
                             "weeks": weeks if isinstance(weeks, int) else None})  # fmt: skip
             when = f" on {say_day(day)}" if day else ""
-            said.append(f"{HOUSE_JOBS[key].name}: {answer.replace('_', ' ')}{when}")
+            said.append(f"{jobs[key].name}: {answer.replace('_', ' ')}{when}")
         if not updates:
             raise OwnerChangeRefusedError("Say which house job.")
         return OwnerChangePlan(

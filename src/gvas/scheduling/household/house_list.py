@@ -7,11 +7,20 @@ turn it into JSON and back without losing anything."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from gvas.scheduling.household.house_details import DIY, EITHER, PRO, TRADES
-from gvas.scheduling.household.house_jobs import FIX, GROUPS, REPEAT, Detail, HouseItem
+from gvas.scheduling.household.house_details import DETAILS, DIY, EITHER, PRO, ROUGH, TRADES
+from gvas.scheduling.household.house_jobs import (
+    FIX,
+    GROUP_NAMES,
+    GROUPS,
+    ITEMS,
+    OLD_HOUSE_NOTE,
+    REPEAT,
+    Detail,
+    HouseItem,
+)
 
 VERSION = 1
 _ITEM = {"key", "name", "group", "every", "low", "high", "reason", "source", "kind", "season",
@@ -145,3 +154,17 @@ def house_list_of(raw: Any) -> HouseList:
         items=items, groups={g: str(groups[g]) for g in GROUPS}, old_house=_text(raw, "old_house"),
         intro=_text(raw, "intro"), rough=_text(raw, "rough"),
     )  # fmt: skip
+
+
+#: For a household that hasn't loaded its own list.
+STARTER = HouseList(
+    items=tuple(replace(item, detail=DETAILS[item.key]) for item in ITEMS),
+    groups=GROUP_NAMES, old_house=OLD_HOUSE_NOTE,
+    intro="Oma's house jobs: one or two a week, safety first.", rough=ROUGH,
+)  # fmt: skip
+
+
+def kept_house_list(raw: Any) -> HouseList:
+    """The household's own list as kept in its settings, or ``STARTER``."""
+
+    return STARTER if raw is None else house_list_of(raw)

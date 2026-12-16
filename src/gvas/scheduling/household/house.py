@@ -18,16 +18,15 @@ from uuid import UUID
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.scheduling.household.house_details import DETAILS, PRO, line
-from gvas.scheduling.household.house_jobs import (
-    BY_KEY,
-    CAVEAT,
-    FIX,
-    GROUPS,
-    ITEMS,
-    HouseItem,
+from gvas.scheduling.household.house_details import PRO, detail, line
+from gvas.scheduling.household.house_jobs import CAVEAT, FIX, GROUPS, HouseItem
+from gvas.scheduling.household.house_list import (
+    STARTER,
+    HouseList,
+    house_list_of,
+    house_list_raw,
+    kept_house_list,
 )
-from gvas.scheduling.household.house_list import HouseList, house_list_of, house_list_raw
 from gvas.scheduling.household.records import (
     HouseholdHouseItemRecord,
     HouseholdSettingsRecord,
@@ -139,7 +138,8 @@ class HouseProfile:
 
     @property
     def near(self) -> str:
-        return f"Concord, CA {self.zip}".strip()
+        place = ", ".join(p for p in (self.city, self.state) if p)
+        return f"{place} {self.zip}".strip()
 
     def said(self) -> str:
         parts = [p for p in (
@@ -245,14 +245,14 @@ def _rested(job: HouseJob, today: date) -> bool:
     return bool(job.picked_on and job.picked_on > today - REST)
 
 
-def _rank(job: HouseJob, today: date) -> tuple[int, int, int, int]:
+def _rank(job: HouseJob, today: date, order: dict[str, int]) -> tuple[int, int, int, int]:
     group = job.item.group
     rank = (
         0 if group == "safety" else 1 if group == "watch"
         else 4 if group == "cleaning" else 2 if job.item.season else 3
     )  # fmt: skip
     late = (today - job.due_on).days if job.due_on else 0
-    return int(_rested(job, today)), rank, -late, ITEMS.index(job.item)
+    return int(_rested(job, today)), rank, -late, order[job.key]
 
 
 def _pickable(job: HouseJob, today: date) -> bool:
@@ -281,13 +281,17 @@ def _askable(job: HouseJob) -> bool:
 
 
 def week_text(
-    picks: list[HouseJob], questions: list[HouseJob], *, first: bool, built: int | None = 1950
+    picks: list[HouseJob],
+    questions: list[HouseJob],
+    *,
+    first: bool,
+    built: int | None = 1950,
+    intro: str = STARTER.intro,
 ) -> str:
     lines = []
     if first:
         lines.append(
-            "Oma's house jobs: one or two a week, safety and the Jan 2025 inspection's watch "
-            "list first. " + CAVEAT + " The House page in Settings lists them all; change how "
+            intro + " " + CAVEAT + " The House page in Settings lists them all; change how "
             "often or turn any off there."
         )
     n = 0
@@ -297,7 +301,7 @@ def week_text(
             n += 1
             lines.append(f"{n}. {job.name}. {line(job.item, built)}")
         pro = next((i for i, j in enumerate(picks, 1)
-                    if DETAILS[j.key].who == PRO and DETAILS[j.key].trade), None)  # fmt: skip
+                    if detail(j.item).who == PRO and detail(j.item).trade), None)  # fmt: skip
         lines.append(
             'Reply like "1 done", "2 snooze", "skip" or "not sure"; "more 1" for why and how'
             + (f'; "pros {pro}" for local licensed names to check.' if pro else ".")
@@ -334,15 +338,23 @@ class HouseholdHouse:
             row = await session.get(HouseholdSettingsRecord, business_id)
         week = row.house_week if row is not None else None
         sent = date.fromisoformat(week["sent"]) if week and week.get("sent") else None
+        keys = kept_house_list(row.house_list if row is not None else None).by_key
         items = tuple(
             (int(i["n"]), str(i["key"]), str(i["kind"]))
-            for i in (week or {}).get("items", []) if i.get("key") in BY_KEY
+            for i in (week or {}).get("items", []) if i.get("key") in keys
         )  # fmt: skip
         if row is None:
             return HouseSettings(True, 5, None, ())
         return HouseSettings(
             row.house_on, row.house_day, sent, items, bool(week and week.get("moved"))
         )
+
+    async def house_list(self, business_id: UUID) -> HouseList:
+        """The household's own house list, or the starting one."""
+
+        async with self._sessions() as session:
+            row = await session.get(HouseholdSettingsRecord, business_id)
+        return kept_house_list(row.house_list if row is not None else None)
 
     async def profile(self, business_id: UUID) -> HouseProfile:
         async with self._sessions() as session:
@@ -418,6 +430,7 @@ class HouseholdHouse:
             row.updated_at = self._clock()
 
     async def jobs(self, business_id: UUID, today: date) -> list[HouseJob]:
+        house = await self.house_list(business_id)
         async with self._sessions() as session:
             rows = {
                 r.key: r
@@ -427,14 +440,15 @@ class HouseholdHouse:
                     )
                 )
             }
-        return [_job(item, rows.get(item.key), today) for item in ITEMS]
+        return [_job(item, rows.get(item.key), today) for item in house.items]
 
     async def job(self, business_id: UUID, key: str, today: date) -> HouseJob:
-        if key not in BY_KEY:
+        item = (await self.house_list(business_id)).by_key.get(key)
+        if item is None:
             raise HouseError("I don't have that house job.")
         async with self._sessions() as session:
             row = await session.get(HouseholdHouseItemRecord, (business_id, key))
-        return _job(BY_KEY[key], row, today)
+        return _job(item, row, today)
 
     # The weekly text.
 
@@ -463,20 +477,24 @@ class HouseholdHouse:
             start + timedelta(days=n) not in away for n in range((today - start).days)
         ):
             return None
+        house = await self.house_list(business_id)
+        order = {item.key: n for n, item in enumerate(house.items)}
         jobs = await self.jobs(business_id, today)
         picks = sorted(
             (j for j in jobs if _pickable(j, today) and not _rested(j, today)),
-            key=lambda j: _rank(j, today),
+            key=lambda j: _rank(j, today, order),
         )
         picks = picks[:PICKS]
         chosen = {j.key for j in picks}
         questions = [j for j in sorted(jobs, key=lambda j: (GROUPS.index(j.item.group),
-                                                             ITEMS.index(j.item)))
+                                                             order[j.key]))
                      if j.key not in chosen and _askable(j)][:QUESTIONS]  # fmt: skip
         if not picks and not questions:
             return None
         built = (await self.profile(business_id)).built
-        text = week_text(picks, questions, first=settings.sent is None, built=built)
+        text = week_text(
+            picks, questions, first=settings.sent is None, built=built, intro=house.intro
+        )
         return WeekPlan(
             f"house:{start.isoformat()}", text,
             tuple(j.key for j in picks), tuple(j.key for j in questions),
@@ -524,13 +542,17 @@ class HouseholdHouse:
         if not (await self.settings(business_id)).on:
             return []
         built = (await self.profile(business_id)).built
+        house = await self.house_list(business_id)
+        order = {item.key: n for n, item in enumerate(house.items)}
         rows: dict[str, HouseRow] = {}
         for _, job, kind in await self.this_week(business_id, today):
             if kind == "job" and (_still_open(job) or job.last_done == today):
                 rows[job.key] = HouseRow(job.key, job.name, job.due_on or today,
                                          job.last_done == today,
                                          line(job.item, built))  # fmt: skip
-        for job in sorted(await self.jobs(business_id, today), key=lambda j: _rank(j, today)):
+        for job in sorted(
+            await self.jobs(business_id, today), key=lambda j: _rank(j, today, order)
+        ):
             if job.key in rows or job.item.group not in ("safety", "watch"):
                 continue
             if job.state == "due" and job.due_on is not None:
@@ -570,7 +592,8 @@ class HouseholdHouse:
         """A change from the House page: on or off, how often, when last done,
         or a one-time fix marked Fixed (date not known) or not after all."""
 
-        item = BY_KEY.get(key)
+        by_key = (await self.house_list(business_id)).by_key
+        item = by_key.get(key)
         if item is None:
             raise HouseError("I don't have that house job.")
         if every is not None and not 1 <= every <= 240:
@@ -600,7 +623,7 @@ class HouseholdHouse:
                 # Fixed ends the checks it replaces; reopened, they come back.
                 if fixed or was_fixed:
                     for k in item.ends:
-                        if k in BY_KEY:
+                        if k in by_key:
                             (await self._row(session, business_id, k)).on = False if fixed else None
 
     async def answer(
@@ -617,7 +640,8 @@ class HouseholdHouse:
         """Cam's answer about one job; returns what Oma says and how it was
         before (for undo)."""
 
-        item = BY_KEY.get(key)
+        by_key = (await self.house_list(business_id)).by_key
+        item = by_key.get(key)
         if item is None:
             raise HouseError("I don't have that house job.")
         if what not in ANSWERS:
@@ -630,7 +654,7 @@ class HouseholdHouse:
                         if kind == "question"}  # fmt: skip
         before: dict[str, Any] = {}
         async with self._sessions() as session, session.begin():
-            ends = [k for k in item.ends if k in BY_KEY] if what == "done" else []
+            ends = [k for k in item.ends if k in by_key] if what == "done" else []
             for k in (key, *ends):
                 existing = await session.get(HouseholdHouseItemRecord, (business_id, k))
                 before[k] = None if existing is None else {
@@ -674,7 +698,7 @@ class HouseholdHouse:
             else:
                 row.on = what == "on"
         job = await self.job(business_id, key, today)
-        return _said(job, what, asked, ends=[BY_KEY[k].name for k in ends]), before
+        return _said(job, what, asked, ends=[by_key[k].name for k in ends]), before
 
     async def restore(self, business_id: UUID, before: dict[str, Any]) -> None:
         async with self._sessions() as session, session.begin():
@@ -697,7 +721,8 @@ class HouseholdHouse:
     async def tick(self, business_id: UUID, key: str, *, done: bool) -> HouseJob:
         """A tap on the counter screen: done today, or (the same day) not after all."""
 
-        item = BY_KEY.get(key)
+        by_key = (await self.house_list(business_id)).by_key
+        item = by_key.get(key)
         if item is None:
             raise HouseError("I don't have that house job.")
         today = await self.today(business_id)

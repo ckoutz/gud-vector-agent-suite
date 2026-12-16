@@ -17,16 +17,16 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.scheduling.household.house import HouseError, HouseProfile
+from gvas.scheduling.household.house import HouseError, HouseholdHouse, HouseProfile
 from gvas.scheduling.household.house_details import (
-    DETAILS,
     DIY,
     LEAD_BEFORE,
     TRADES,
     Trade,
+    detail,
     lead_flag,
 )
-from gvas.scheduling.household.house_jobs import BY_KEY, HouseItem
+from gvas.scheduling.household.house_jobs import HouseItem
 from gvas.scheduling.household.records import HouseholdHouseProsRecord
 from gvas.scheduling.household.reminders import HouseholdReminders
 
@@ -82,7 +82,7 @@ class ProList:
 
 
 class FindPros(Protocol):
-    async def __call__(self, trade: Trade, near: str) -> list[Pro]: ...
+    async def __call__(self, trade: Trade, near: str, city: str = "") -> list[Pro]: ...
 
 
 def clean_pros(raw: object) -> tuple[Pro, ...]:
@@ -107,7 +107,7 @@ def clean_pros(raw: object) -> tuple[Pro, ...]:
 
 
 def needs_pro(item: HouseItem) -> bool:
-    return bool(DETAILS[item.key].trade) and DETAILS[item.key].who != DIY
+    return bool(detail(item).trade) and detail(item).who != DIY
 
 
 def draft(item: HouseItem, profile: HouseProfile) -> str:
@@ -117,7 +117,7 @@ def draft(item: HouseItem, profile: HouseProfile) -> str:
     built = f", built about {profile.built}" if profile.built else ""
     lead = (
         " It's a pre-1978 house, so please confirm you're EPA lead-safe (RRP) certified."
-        if profile.built and profile.built < LEAD_BEFORE and DETAILS[item.key].lead
+        if profile.built and profile.built < LEAD_BEFORE and detail(item).lead
         else ""
     )
     return (
@@ -159,7 +159,9 @@ def pros_sms(item: HouseItem, found: ProList, profile: HouseProfile) -> str:
     rrp = ", lead-safe (RRP)" if lead_flag(item, profile.built) else ""
 
     def said(why_size: int) -> str:
-        lines = [f'{trade.name}s near {profile.zip or "Concord"} for "{item.name[:50]}":']
+        lines = [
+            f'{trade.name}s near {profile.zip or profile.city or "you"} for "{item.name[:50]}":'
+        ]
         if not found.pros:
             lines.append("I couldn't find any with a license shown. Ask neighbours or Nextdoor.")
         for n, p in enumerate(found.pros, 1):
@@ -222,12 +224,12 @@ class HouseholdHousePros:
     async def find(
         self, business_id: UUID, key: str, profile: HouseProfile, *, again: bool = False
     ) -> ProList:
-        item = BY_KEY.get(key)
+        item = (await HouseholdHouse(self._sessions).house_list(business_id)).by_key.get(key)
         if item is None:
             raise HouseError("I don't have that house job.")
         if not needs_pro(item):
             raise HouseError(f'"{item.name}" is a DIY job; no pro needed.')
-        trade = TRADES[DETAILS[key].trade]
+        trade = TRADES[detail(item).trade]
         near = profile.near
         now = self._clock()
         async with self._sessions() as session:
@@ -240,7 +242,7 @@ class HouseholdHousePros:
                                clean_pros(row.pros))  # fmt: skip
         if self._finder is None:
             raise ProLookupError("Looking up pros isn't set up yet.")
-        pros = clean_pros([p.__dict__ for p in await self._finder(trade, near)])
+        pros = clean_pros([p.__dict__ for p in await self._finder(trade, near, profile.city)])
         async with self._sessions() as session, session.begin():
             row = await session.get(
                 HouseholdHouseProsRecord, (business_id, trade.key), with_for_update=True
