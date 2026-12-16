@@ -1188,6 +1188,7 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
             ),
             voice=_voice(application, resolved.openai, client),
             editable_members=_editable(resolved),
+            writes_all=resolved.pilot.enabled,
         )
     )
     push = resolved.household_push

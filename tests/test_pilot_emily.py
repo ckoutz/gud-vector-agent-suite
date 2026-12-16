@@ -64,6 +64,7 @@ async def test_a_pilot_familys_emily_gets_her_own_calendar(
                 events=writer,
                 display_events=display,
                 editable=frozenset({EVERYONE}),
+                writes_all=True,
                 now=clock,
             )  # fmt: skip
         )
@@ -86,6 +87,7 @@ async def test_a_pilot_familys_emily_gets_her_own_calendar(
             HouseholdChores(factory, clock=clock),
             display_events=display,
             editable_members=frozenset({EVERYONE}),
+            writes_all=True,
             clock=clock,
         )
     )
@@ -123,11 +125,12 @@ async def test_the_household_never_writes_to_emilys_calendar(
         None, "the Family calendar (Emily's isn't connected yet)"
     )  # fmt: skip
 
+    # Even if the household's screen were set to edit everyone's calendars.
     events = FakeEvents()
     tools = {
         tool.spec.name: tool
         for tool in mom_bot_change_tools(
-            factory, events=events, editable=frozenset({"cam"}), now=clock
+            factory, events=events, editable=frozenset({EVERYONE}), now=clock
         )  # fmt: skip
     }
     business: Any = SimpleNamespace(business_id=home, timezone=ZONE)

@@ -74,7 +74,6 @@ from gvas.scheduling.household.house_pros import (
 from gvas.scheduling.household.morning import HouseholdMorning
 from gvas.scheduling.household.pictures import Card, HouseholdPictures, PictureError
 from gvas.scheduling.household.reminders import (
-    EVERYONE,
     HouseholdReminders,
     may_edit_calendar,
     may_write_calendar,
@@ -875,6 +874,8 @@ def create_household_display_router(
     changes_per_hour: int = 120,
     layout_saves_per_hour: int = 1200,
     editable_members: frozenset[str] = frozenset(),
+    #: Only the pilot service: its families' calendars are all Oma's own.
+    writes_all: bool = False,
     monotonic: Callable[[], float] = time.monotonic,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> APIRouter:
@@ -883,8 +884,6 @@ def create_household_display_router(
     and sounds (Settings); it can change nothing else."""
 
     router = APIRouter()
-    # A pilot family's calendars are all Oma's own (EVERYONE editable).
-    writes_all = EVERYONE in editable_members
 
     async def opened(authorization: str) -> tuple[UUID, str]:
         scheme, _, token = authorization.partition(" ")

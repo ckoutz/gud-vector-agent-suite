@@ -433,6 +433,7 @@ def build_application(
                     pictures=ports.household_pictures,
                     display_events=ports.household_display_events,
                     editable=ports.household_editable,
+                    writes_all=ports.household_pilot,
                     now=now,
                 )
             ),
