@@ -215,7 +215,8 @@ async def test_screen_edits_and_deletes_only_family_and_allowed_calendars(
     assert left >= {"g1", "g2"} and "g3" not in left
     assert sorted(log) == [("delete", "Dinner", "Kitchen"), ("edit", "Dentist", "Kitchen")]
     assert (
-        apple_maps("1200 Main St, Springfield") == "https://maps.apple.com/?q=1200+Main+St%2C+Springfield"
+        apple_maps("1200 Main St, Springfield")
+        == "https://maps.apple.com/?q=1200+Main+St%2C+Springfield"
     )
 
 
