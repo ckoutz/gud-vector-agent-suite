@@ -10,7 +10,7 @@ import hashlib
 import io
 import itertools
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date, time
 from statistics import pstdev
 from typing import Any, cast
@@ -750,7 +750,7 @@ Return JSON only.
   (an invitation, flyer or announcement with a date), "mail" (a letter, bill
   or notice) or "doc" (any other document).
 - title: 2 to 5 plain words naming it, like "Maya's birthday party",
-  "Dentist letter", "Murphy at the beach". No private details, and never the
+  "Dentist letter", "Biscuit at the beach". No private details, and never the
   place or address (that goes in place). For an invite, always the first
   names of the people it's for or hosting and what it is, like "Shelby and
   Kyle's wedding" or "Maya's 7th birthday"; never a generic title like
@@ -760,7 +760,7 @@ Return JSON only.
 - event: only for an invite with a readable date. day as YYYY-MM-DD (today is
   {today}; pick the next such date), start and end as HH:MM 24-hour or "",
   place as the full street address as printed (like "45 Oak Street,
-  Concord"), else the place's name, or "". rsvp is the RSVP, reply-by or
+  Springfield"), else the place's name, or "". rsvp is the RSVP, reply-by or
   sign-up deadline as YYYY-MM-DD, or "". end is the printed end time; if
   none is printed but dinner, a reception or a party follows, a sensible end
   (a wedding or celebration with dinner: 5 hours after start; a dinner: 3
@@ -778,7 +778,7 @@ Return JSON only.
 - summary: one short line for a text-only card, like "Dentist: cleaning
   Tue Jan 6, 9 AM". No private details.
 - category: the one of these sticker categories it fits best, exactly as
-  written: {categories}. The family's dog is Murphy. "Other" when none
+  written: {categories}. The family's dog is Biscuit. "Other" when none
   fits."""
 
 _TEXT = {"type": "string"}
@@ -906,11 +906,13 @@ class OpenAIPictureReader:
         people: Sequence[str],
         today: date,
         categories: Sequence[str] = CATEGORIES,
+        say: Callable[[str], str] | None = None,
     ) -> PictureReading:
         picture = await asyncio.to_thread(_jpeg, _upright(image), READ_SIZE)
         data = base64.b64encode(picture[0]).decode()
         prompt = (
-            self._prompt.replace("{people}", ", ".join(people) or "none")
+            (self._prompt if say is None else say(self._prompt))
+            .replace("{people}", ", ".join(people) or "none")
             .replace("{today}", today.isoformat())
             .replace("{categories}", ", ".join(f'"{c}"' for c in categories))
         )

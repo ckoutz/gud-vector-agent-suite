@@ -1,6 +1,6 @@
 """Mom Bot's reminders and logs. Reminders text the household members who
 agreed to texts, never in quiet hours (9 PM to 7 AM, the household's zone);
-a log records that something was done ("gave Murphy his Simparica"). Neither
+a log records that something was done ("gave the dog his heartworm pill"). Neither
 is written to Google. Sending is the caller's port; this keeps the schedule."""
 
 import calendar

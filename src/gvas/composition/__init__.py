@@ -140,6 +140,7 @@ from gvas.scheduling.household.house_pros import FindPros
 from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.places import FindPlace
 from gvas.scheduling.household.weather import FetchForecast
+from gvas.scheduling.household.words import HouseholdWords
 
 
 @dataclass(frozen=True)
@@ -420,7 +421,9 @@ def build_application(
     answering: OwnerAnswering | None = owner_assistant
     mom_bot: OwnerAssistant | None = None
     if owner_assistant is not None and ports.owner_assistant is not None:
-        words = oma_words(ports.household_pilot)
+        words = oma_words(
+            ports.household_pilot, None if ports.household_pilot else HouseholdWords(sessions).of
+        )
         mom_bot = OwnerAssistant(
             unit_of_work_factory,
             ports.owner_assistant,
@@ -446,6 +449,7 @@ def build_application(
             ),
             read_tools=words.read_tools,
             system_prompt=words.prompt,
+            words=None if words.words is None else words.say,
             no_false_confirms=True,
             now=now,
         )

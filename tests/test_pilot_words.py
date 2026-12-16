@@ -36,9 +36,9 @@ from gvas.scheduling.household.pictures import CATEGORIES, HouseholdPictures
 from scheduling_fixtures import seed_business
 
 # The household's words; a new hash here is a deliberate change to them.
-HOUSEHOLD_PROMPT = "08fd275c423ea88c50287881d2a5a69936475c6e6dbbb960561bf6c7d9143157"
-HOUSEHOLD_READER = "2a230e8306fe751ef0ea7759df92dd787e1261e6db84df1bd86b463b8ebc308a"
-HOUSEHOLD_READ_TOOLS = "9bb8f234b61d6cf77bb99e96c754d34bc0ba854e7f9d8974d2e7ddaf2b1697a7"
+HOUSEHOLD_PROMPT = "e7221460b29d078719b52fb8457dd959ae9525e6b1fad2fc1a8eb3e4463284e4"
+HOUSEHOLD_READER = "a08a549a72ee304f8d03247be6ef1aa1dba0de63274ceea499b82a8153c58a7a"
+HOUSEHOLD_READ_TOOLS = "bb4a3040c7bf10a1d662871723c174d266c03654fe4104ee72ea3c0ab0cf9c75"
 OURS = re.compile(r"\b(Cam|Cameron|Emily|Murphy|Concord)\b")
 
 
@@ -52,7 +52,7 @@ def test_the_household_words_are_exactly_what_they_were() -> None:
     assert sha(repr(READ_TOOLS)) == HOUSEHOLD_READ_TOOLS
     assert CATEGORIES == (
         "Family",
-        "Murphy and pets",
+        "Biscuit and pets",
         "Food",
         "Holidays",
         "Places",
@@ -102,8 +102,9 @@ def test_the_household_application_builds_oma_as_before(
     assert oma._system_prompt is MOM_BOT_PROMPT and oma._read_specs is READ_TOOLS
     names = [name for name in oma._changes]
     assert {"change_set_flight", "change_house", "change_house_profile"} <= set(names)
-    assert all(type(change).__module__ == "gvas.composition.household_tools"
+    assert all(type(change._tool).__module__ == "gvas.composition.household_tools"  # type: ignore[attr-defined]
                for change in oma._changes.values())  # fmt: skip
+    assert oma._words is not None
 
     pilot = build_application(_ports(True), session_factory=session_factory).mom_bot
     assert pilot is not None and pilot._system_prompt is PILOT_PROMPT
@@ -135,7 +136,7 @@ def test_pilot_oma_has_no_household_names_house_jobs_or_flight() -> None:
 
 
 class Refuses:
-    spec = OwnerAssistantTool("change_todo", "Propose a to-do (e.g. Cam).", {})
+    spec = OwnerAssistantTool("change_todo", "Propose a to-do (e.g. Alex).", {})
     sensitive = False
 
     def __init__(self, said: str) -> None:
@@ -150,7 +151,7 @@ class Refuses:
 
 @pytest.mark.asyncio
 async def test_pilot_refusals_lose_our_examples_but_keep_the_familys_own_names() -> None:
-    said = "Cam can't have to-dos. Say Cam, Emily or Family instead."
+    said = "Cam can't have to-dos. Say Alex, Sam or Family instead."
     (tool,) = oma_words(True).changes((Refuses(said),))  # type: ignore[arg-type]
     assert tool.spec.description == "Propose a to-do (e.g. Alex)."
     with pytest.raises(OwnerChangeRefusedError) as refused:

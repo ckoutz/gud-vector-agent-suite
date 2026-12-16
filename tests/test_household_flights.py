@@ -128,10 +128,10 @@ async def test_oma_sets_cams_flight_by_text_after_yes(
     with pytest.raises(OwnerChangeRefusedError, match="flight number"):
         await tool.prepare(business, {"flight": "tomorrow"})
     plan = await tool.prepare(business, {"flight": "eja917"})
-    assert plan.summary == "Show flight EJA917 as Cam's flight today on the counter screen?"
+    assert plan.summary == "Show flight EJA917 as Alex's flight today on the counter screen?"
     assert await flights.today(business_id, start.date()) is None  # nothing until YES
     said = await tool.apply(business, plan.arguments)
-    assert said == "EJA917 is on the counter screen as Cam's flight today; tap the plane."
+    assert said == "EJA917 is on the counter screen as Alex's flight today; tap the plane."
     flight = await flights.today(business_id, start.date())  # LA's day, not UTC's
     assert flight is not None and flight.callsign == "EJA917"
 

@@ -1,5 +1,5 @@
 import io
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -64,6 +64,7 @@ class Reader:
         people: Sequence[str],
         today: date,
         categories: Sequence[str] = (),
+        say: Callable[[str], str] | None = None,
     ) -> PictureReading:
         self.captions.append(caption)
         self.categories = list(categories)
