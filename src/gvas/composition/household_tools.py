@@ -2627,9 +2627,10 @@ class MoveEvent:
         view = await self._calendar.view(household, first, first + timedelta(days=1))
         members = {member.id: member for member in view.members}
         there = target or next((m.id for m in view.members if m.is_group), None)
-        found = [e for e in view.events if e.external_id and e.member_id != there]
-        exact = [e for e in found if e.title.casefold() == wanted.casefold()]
-        found = exact or [e for e in found if wanted.casefold() in e.title.casefold()]
+        named = [e for e in view.events if e.external_id]
+        exact = [e for e in named if e.title.casefold() == wanted.casefold()]
+        named = exact or [e for e in named if wanted.casefold() in e.title.casefold()]
+        found = [e for e in named if e.member_id != there]
         if not found:
             raise OwnerChangeRefusedError(
                 f"I don't see \"{wanted}\" to move then, or it's already on {calendar}."

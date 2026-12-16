@@ -143,6 +143,10 @@ async def test_moves_refuse_emily_repeats_already_there_and_ask_which() -> None:
         await _tool([_event(EMILY, "Yoga", 9, "yoga")])[0].prepare(
             BUSINESS, {"title": "Yoga", "day": "2026-12-17", "to": "family"}
         )
+    on_cam = _tool([_event(CAM, "Dentist", 14, "cam-dentist"),
+                    _event(FAMILY, "Dentist cleaning", 16, "fam-cleaning")])[0]  # fmt: skip
+    with pytest.raises(OwnerChangeRefusedError, match="already on Cam's calendar"):
+        await on_cam.prepare(BUSINESS, {"title": "Dentist", "day": "2026-12-17", "to": "cam"})
     two = _tool([dentist, _event(FAMILY, "Dentist", 16, "fam-dentist-2")])[0]
     with pytest.raises(OwnerChangeRefusedError, match=r"I found 2: 1\) .*2:30 PM.*2\) .*4:30 PM"):
         await two.prepare(BUSINESS, {"title": "Dentist", "day": "2026-12-17", "to": "cam"})
