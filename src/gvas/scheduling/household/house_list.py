@@ -26,6 +26,8 @@ VERSION = 1
 _ITEM = {"key", "name", "group", "every", "low", "high", "reason", "source", "kind", "season",
          "ask", "hint", "on", "ends", "detail", "report"}  # fmt: skip
 _DETAIL = {"how", "diy", "hired", "who", "trade", "lead"}
+#: As ``household_house_items.key`` keeps it.
+KEY_MOST = 40
 _LIST = {"version", "items", "groups", "old_house", "intro", "rough"}
 
 
@@ -88,6 +90,8 @@ def _item(raw: Any) -> HouseItem:
     if not isinstance(raw, Mapping):
         raise HouseListError("each job must be an object")
     key = _text(raw, "key")
+    if len(key) > KEY_MOST:
+        raise HouseListError(f"job keys are at most {KEY_MOST} characters")
     try:
         if set(raw) - _ITEM:
             raise HouseListError(f"unknown {', '.join(sorted(set(raw) - _ITEM))}")
