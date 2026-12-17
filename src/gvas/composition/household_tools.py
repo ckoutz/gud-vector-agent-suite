@@ -98,6 +98,7 @@ from gvas.scheduling.household.reminders import (
     repeat_words,
 )
 from gvas.scheduling.household.routines import (
+    ChoreDay,
     HouseholdChoreRules,
     say_days,
     say_weekdays,
@@ -1832,13 +1833,22 @@ class DoneChartDay(_Small, _Change):
         named = {m for m, n in names.items() if n.lower() in said}
         words = " ".join(w for w in said if w not in people)
         today = await self._rules.today(household)
-        # "trash" or "take out the trash"; else every longer word, as in "the trash is out".
-        long_words = {w for w in words.split() if len(w) > 3} - _DONE_WORDS
-        found = [d for d in today if words and words in d.text.lower()] or [
-            d for d in today if long_words and long_words <= set(d.text.lower().split())
-        ]
-        if named:
-            found = [d for d in found if d.member_id in named]
+
+        def matching(days: list[ChoreDay], words: str) -> list[ChoreDay]:
+            # "trash" or "take out the trash"; else every longer word, as in "the trash is out".
+            long_words = {w for w in words.split() if len(w) > 3} - _DONE_WORDS
+            return [d for d in days if words and words in d.text.lower()] or [
+                d for d in days if long_words and long_words <= set(d.text.lower().split())
+            ]
+
+        # "Emily's dishes" looks only at Emily's chores; a name in the chore's own
+        # title, as in "feed Murphy", still finds that chore.
+        found = (
+            matching([d for d in today if d.member_id in named], words)
+            or matching(today, " ".join(said))
+            if named
+            else matching(today, words)
+        )
         if not found:
             whose = " or ".join(names[m] for m in named)
             raise OwnerChangeRefusedError(

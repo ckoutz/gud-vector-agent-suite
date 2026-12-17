@@ -201,6 +201,12 @@ async def test_a_chart_day_is_never_swapped_for_another_and_same_names_say_whose
         SENDER.reset(token)
     with pytest.raises(OwnerChangeRefusedError, match="isn't on Murphy's chore chart today"):
         await done.prepare(business, {"what": "Murphy's trash"})
+    await rules.add(business_id, "Feed Murphy", kind="fixed", people=[cam], weekdays=wednesday)
+    plan = await done.prepare(business, {"what": "feed Murphy"})  # a name in the title
+    assert plan.summary == 'Cross off "Feed Murphy" on the chore chart?'
+    await rules.add(business_id, "Take trash out", kind="fixed", people=[cam], weekdays=wednesday)
+    plan = await done.prepare(business, {"what": "Emily's trash out"})  # only her chores
+    assert plan.summary == 'Cross off "Trash" on the chore chart?'
     [emilys] = [
         d for d in await rules.today(business_id) if d.text == "Dishes" and d.member_id == emily
     ]
