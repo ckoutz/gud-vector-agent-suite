@@ -1395,11 +1395,11 @@ class CheckGroceries(_Small, _Change):
         for word in filter(None, words):
             # "milk" means milk, not oat milk, when milk itself is on the list.
             exact = [g for g in open_items if g.text.lower() == word]
-            found += [
-                g
-                for g in exact or [g for g in open_items if word in g.text.lower()]
-                if g not in found
-            ]
+            partial = [g for g in open_items if word in g.text.lower()]
+            if not exact and len(partial) > 1:
+                # Checked off at once, so "milk" doesn't take oat milk and almond milk.
+                raise OwnerChangeRefusedError(f"Which one: {' or '.join(g.text for g in partial)}?")
+            found += [g for g in exact or partial if g not in found]
         if not found:
             raise OwnerChangeRefusedError("That's not on the shopping list.")
         return OwnerChangePlan(
