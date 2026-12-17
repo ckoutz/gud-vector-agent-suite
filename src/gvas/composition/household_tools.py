@@ -1838,30 +1838,40 @@ class DoneChartDay(_Small, _Change):
             d for d in today if long_words and long_words <= set(d.text.lower().split())
         ]
         found = [d for d in found if d.member_id in named] or found
-        found = [d for d in found if d.text.lower() == words] or found
         if not found:
             raise OwnerChangeRefusedError("That isn't on today's chore chart.")
-        open_days = [d for d in found if d.done_at is None]
-        if not open_days:
-            raise OwnerChangeRefusedError(f'"{found[0].text}" is crossed off already.')
-        done_already = {d.text for d in found} - {d.text for d in open_days}
-        if done_already:
-            # "trash" with "Take out the trash" done: never "Trash cans" in its place.
-            raise OwnerChangeRefusedError(
-                f'"{min(done_already)}" is crossed off already. Did you mean "{open_days[0].text}"?'
+        sender = SENDER.get()
+        # One chore, else the texter's own, else the one named exactly; otherwise ask.
+        day = next(
+            (
+                only[0]
+                for only in (
+                    found,
+                    [d for d in found if sender is not None and d.member_id == sender],
+                    [d for d in found if d.text.lower() == words],
+                )
+                if len(only) == 1
+            ),
+            None,
+        )
+        if day is not None and day.done_at is not None:
+            raise OwnerChangeRefusedError(f'"{day.text}" is crossed off already.')
+        if day is None:
+            open_days = sorted(
+                (d for d in found if d.done_at is None),
+                key=lambda d: (d.text.lower(), names.get(d.member_id or d.id, "")),
             )
-        mine = [d for d in open_days if d.member_id is not None and d.member_id == SENDER.get()]
-        if len(open_days) > 1 and len(mine) == 1:
-            open_days = mine
-        if len(open_days) > 1:
+            done = [d for d in found if d.done_at is not None]
+            if not open_days:
+                raise OwnerChangeRefusedError(f'"{done[0].text}" is crossed off already.')
+            already = f'"{done[0].text}" is crossed off already. ' if done else ""
+            if len(open_days) == 1:
+                raise OwnerChangeRefusedError(f'{already}Did you mean "{open_days[0].text}"?')
             choices = " or ".join(
                 f"{names.get(d.member_id, 'Family')}'s {d.text}" if d.member_id else d.text
-                for d in sorted(
-                    open_days, key=lambda d: (d.text, names.get(d.member_id or d.id, ""))
-                )
+                for d in open_days
             )
-            raise OwnerChangeRefusedError(f"Which one: {choices}?")
-        [day] = open_days
+            raise OwnerChangeRefusedError(f"{already}Which one: {choices}?")
         return OwnerChangePlan(
             summary=f'Cross off "{day.text}" on the chore chart?', arguments={"day": str(day.id)}
         )
