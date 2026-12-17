@@ -1392,10 +1392,12 @@ class CheckGroceries(_Small, _Change):
         ]
         open_items = [g for g in await self._groceries.items(household) if not g.done_at]
         found: list[Grocery] = []
+        # A line named in full ("chocolate milk") isn't also a guess for "milk".
+        named = {g.id for g in open_items if g.text.lower() in words}
         for word in filter(None, words):
             # "milk" means milk, not oat milk, when milk itself is on the list.
             exact = [g for g in open_items if g.text.lower() == word]
-            partial = [g for g in open_items if word in g.text.lower()]
+            partial = [g for g in open_items if word in g.text.lower() and g.id not in named]
             if not exact and len(partial) > 1:
                 # Checked off at once, so "milk" doesn't take oat milk and almond milk.
                 raise OwnerChangeRefusedError(f"Which one: {' or '.join(g.text for g in partial)}?")
