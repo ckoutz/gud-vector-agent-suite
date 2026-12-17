@@ -161,6 +161,18 @@ async def test_a_chart_day_is_never_swapped_for_another_and_same_names_say_whose
     plan = await done.prepare(business, {"what": "the counters are done"})
     assert plan.summary == 'Cross off "Wipe the kitchen counters" on the chore chart?'
 
+    await rules.add(
+        business_id, "Wipe the counters", kind="fixed", people=[cam], weekdays=wednesday
+    )
+    [wiped] = [d for d in await rules.today(business_id) if d.text == "Wipe the counters"]
+    await rules.mark(business_id, wiped.id, done=True, by="Kitchen")
+    with pytest.raises(OwnerChangeRefusedError, match='Did you mean "Wipe the kitchen counters"'):
+        await done.prepare(business, {"what": "counters"})
+    with pytest.raises(OwnerChangeRefusedError, match="crossed off already"):
+        await done.prepare(business, {"what": "wipe the counters"})
+    plan = await done.prepare(business, {"what": "wipe the kitchen counters"})
+    assert plan.summary == 'Cross off "Wipe the kitchen counters" on the chore chart?'
+
     with pytest.raises(OwnerChangeRefusedError, match="Which one: Cam's Dishes or Emily's Dishes"):
         await done.prepare(business, {"what": "dishes"})
     days = {d.member_id: str(d.id) for d in await rules.today(business_id) if d.text == "Dishes"}

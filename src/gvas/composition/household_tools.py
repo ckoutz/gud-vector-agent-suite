@@ -1838,11 +1838,18 @@ class DoneChartDay(_Small, _Change):
             d for d in today if long_words and long_words <= set(d.text.lower().split())
         ]
         found = [d for d in found if d.member_id in named] or found
+        found = [d for d in found if d.text.lower() == words] or found
         if not found:
             raise OwnerChangeRefusedError("That isn't on today's chore chart.")
         open_days = [d for d in found if d.done_at is None]
         if not open_days:
             raise OwnerChangeRefusedError(f'"{found[0].text}" is crossed off already.')
+        done_already = {d.text for d in found} - {d.text for d in open_days}
+        if done_already:
+            # "trash" with "Take out the trash" done: never "Trash cans" in its place.
+            raise OwnerChangeRefusedError(
+                f'"{min(done_already)}" is crossed off already. Did you mean "{open_days[0].text}"?'
+            )
         mine = [d for d in open_days if d.member_id is not None and d.member_id == SENDER.get()]
         if len(open_days) > 1 and len(mine) == 1:
             open_days = mine
