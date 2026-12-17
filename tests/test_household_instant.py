@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.composition.household_tools import DoneChore, LogDone
 from gvas.composition.pilot import _PilotWords
+from gvas.domain.owner_assistant import OwnerChangeRefusedError
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.reminders import WEEKLY, HouseholdReminders
 from scheduling_fixtures import Clock
@@ -81,6 +82,8 @@ async def test_a_chore_is_crossed_off_at_once_and_undo_puts_it_back(
     assert said == 'Crossed off "fold the laundry".'
     [row] = await chores.board(business_id, LA)
     assert row.done_at is not None
+    with pytest.raises(OwnerChangeRefusedError, match="crossed off already"):
+        await done.prepare(business, {"chore_id": str(chore)})
 
     assert await done.undo(business, made) == 'Put "fold the laundry" back on the board.'
     [row] = await chores.board(business_id, LA)

@@ -1732,6 +1732,8 @@ class DoneChore(_Small, _Change):
         )
         if chore is None:
             raise OwnerChangeRefusedError("I can't find that chore.")
+        if chore.done_at is not None:
+            raise OwnerChangeRefusedError(f'"{chore.text}" is crossed off already.')
         return OwnerChangePlan(
             summary=f'Cross off "{chore.text}"?', arguments={"chore": str(chore.id)}
         )
