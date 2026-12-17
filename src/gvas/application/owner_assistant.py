@@ -24,6 +24,7 @@ from gvas.domain.owner_assistant import (
     OWNER_ASSISTANT_REPLY_MAX_CHARS,
     BusinessCalendarPort,
     OwnerAssistantAlertPort,
+    OwnerAssistantAnswer,
     OwnerAssistantError,
     OwnerAssistantPort,
     OwnerAssistantRequest,
@@ -686,8 +687,13 @@ class OwnerAssistant:
             return said() if done else SETUP_REPLY
         except OwnerAssistantError:
             logger.warning("owner assistant failed", exc_info=True)
-            # A change already made is still said, so it isn't asked for twice.
-            return said() if done else UNAVAILABLE_REPLY
+            # A change already made is still said, so it isn't asked for twice;
+            # one already proposed still asks for its YES.
+            if done:
+                return said()
+            if not staged:
+                return UNAVAILABLE_REPLY
+            answer = OwnerAssistantAnswer(text="")
         if done:
             if len(done) == 1:
                 change, command = done[0]
