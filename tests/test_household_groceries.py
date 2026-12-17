@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.composition.household_tools import AddGroceries, CheckGroceries
+from gvas.composition.pilot import _PilotWords
 from gvas.domain.owner_assistant import OwnerChangeRefusedError
 from gvas.interfaces.http.household import create_household_display_router
 from gvas.scheduling.household.calendar import HouseholdCalendar
@@ -119,7 +120,7 @@ async def test_oma_adds_and_checks_off_groceries_after_yes(
     await groceries.add(business_id, ["oat milk"], by="Text")
     got = await check.prepare(business, {"items": ["milk"]})
     assert got.summary == "Check off milk?"
-    assert await check.apply(business, got.arguments) == "Checked off."
+    assert await check.apply(business, got.arguments) == "Checked off milk."
     assert sorted((g.done_at is not None, g.text) for g in await groceries.items(business_id)) == [
         (False, "eggs"),
         (False, "oat milk"),
@@ -154,3 +155,36 @@ async def test_small_changes_are_made_at_once_with_undo_unless_yes_is_turned_on(
     assert await add.instant(business) is False
     await reminders.set_ask_yes(business_id, on=False)
     assert await add.instant(business) is True
+
+
+@pytest.mark.asyncio
+async def test_checking_off_is_done_at_once_with_undo_but_a_pilot_family_says_yes(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    start = datetime(2026, 12, 1, 17, tzinfo=LA)
+    business_id, _ = await _household(factory, Clock(start))
+    reminders = HouseholdReminders(factory, clock=Clock(start))
+    groceries = HouseholdGroceries(factory, clock=Clock(start))
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    check = CheckGroceries(reminders, groceries)
+    await groceries.add(business_id, ["milk", "eggs", "bread"], by="Text")
+
+    assert await check.instant(business) is True
+    plan = await check.prepare(business, {"items": ["milk", "eggs"]})
+    said, made = await check.apply_now(business, plan.arguments)
+    assert said == "Checked off milk, eggs."
+    assert {g.text for g in await groceries.items(business_id) if g.done_at} == {"milk", "eggs"}
+    assert await check.undo(business, made) == "Put milk, eggs back on the shopping list."
+    assert all(g.done_at is None for g in await groceries.items(business_id))
+
+    await groceries.add(business_id, ["oat milk", "oat bread"], by="Text")
+    with pytest.raises(OwnerChangeRefusedError, match="Which one: oat milk or oat bread"):
+        await check.prepare(business, {"items": ["oat"]})
+    await groceries.add(business_id, ["cheddar cheese", "cream cheese"], by="Text")
+    plan = await check.prepare(business, {"items": ["cheese", "cream cheese"]})
+    assert plan.summary == "Check off cheddar cheese, cream cheese?"
+
+    assert await _PilotWords(check).instant(business) is False
+    await reminders.set_ask_yes(business_id, on=True)
+    assert await check.instant(business) is False

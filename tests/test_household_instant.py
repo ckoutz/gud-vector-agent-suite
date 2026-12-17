@@ -1,0 +1,92 @@
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from gvas.composition.household_tools import DoneChore, LogDone
+from gvas.composition.pilot import _PilotWords
+from gvas.domain.owner_assistant import OwnerChangeRefusedError
+from gvas.scheduling.household.chores import HouseholdChores
+from gvas.scheduling.household.reminders import WEEKLY, HouseholdReminders
+from scheduling_fixtures import Clock
+from test_household_reminders import _household
+
+LA = ZoneInfo("America/Los_Angeles")
+
+
+@pytest.mark.asyncio
+async def test_done_after_a_reminder_marks_it_off_at_once_and_undo_puts_it_back(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 16, 18, 1, tzinfo=LA))
+    business_id, ids = await _household(factory, clock)
+    reminders = HouseholdReminders(factory, clock=clock)
+    trash = await reminders.add(
+        business_id, title="take out the trash", due_at=datetime(2026, 12, 23, 18, tzinfo=LA),
+        repeat=WEEKLY, member_id=ids["Cam"], zone=LA,
+    )  # fmt: skip
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    log = LogDone(reminders)
+
+    assert await log.instant(business) is True
+    args = {"what": "take out the trash", "about": None, "reminder_id": str(trash), "when": None}
+    plan = await log.prepare(business, args)
+    said, made = await log.apply_now(business, plan.arguments)
+    assert said == 'Marked off "take out the trash".'
+    assert (await reminders.get(business_id, trash)).last_done_at == clock()  # type: ignore[union-attr]
+    assert [e.text for e in await reminders.logs(business_id)] == ["take out the trash"]
+
+    assert await log.undo(business, made) == 'Took back "take out the trash".'
+    assert (await reminders.get(business_id, trash)).last_done_at is None  # type: ignore[union-attr]
+    assert await reminders.logs(business_id) == []
+    assert await log.undo(business, made) == "That's taken back already."
+
+    # Taking back a second "done" leaves the first one.
+    first = clock()
+    await reminders.log(business_id, "take out the trash", reminder_id=trash)
+    clock.advance(timedelta(hours=1))
+    _, made = await log.apply_now(business, plan.arguments)
+    await log.undo(business, made)
+    assert (await reminders.get(business_id, trash)).last_done_at == first  # type: ignore[union-attr]
+
+    pill = {"what": "gave Murphy his pill", "about": "Murphy", "reminder_id": None, "when": None}
+    plan = await log.prepare(business, pill)
+    assert (await log.apply_now(business, plan.arguments))[0] == 'Logged: "gave Murphy his pill".'
+
+    assert await _PilotWords(log).instant(business) is False
+    await reminders.set_ask_yes(business_id, on=True)
+    assert await log.instant(business) is False
+    assert await log.apply(business, plan.arguments) == 'Logged: "gave Murphy his pill".'
+
+
+@pytest.mark.asyncio
+async def test_a_chore_is_crossed_off_at_once_and_undo_puts_it_back(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 16, 18, tzinfo=LA))
+    business_id, ids = await _household(factory, clock)
+    reminders = HouseholdReminders(factory, clock=clock)
+    chores = HouseholdChores(factory, clock=clock)
+    chore = await chores.add(business_id, "fold the laundry", member_id=ids["Cam"])
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    done = DoneChore(reminders, chores)
+
+    assert await done.instant(business) is True
+    plan = await done.prepare(business, {"chore_id": str(chore)})
+    said, made = await done.apply_now(business, plan.arguments)
+    assert said == 'Crossed off "fold the laundry".'
+    [row] = await chores.board(business_id, LA)
+    assert row.done_at is not None
+    with pytest.raises(OwnerChangeRefusedError, match="crossed off already"):
+        await done.prepare(business, {"chore_id": str(chore)})
+
+    assert await done.undo(business, made) == 'Put "fold the laundry" back on the board.'
+    [row] = await chores.board(business_id, LA)
+    assert row.done_at is None
+
+    assert await _PilotWords(done).instant(business) is False

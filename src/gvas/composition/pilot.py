@@ -17,7 +17,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.composition.household_tools import MOM_BOT_PROMPT, READ_TOOLS
+from gvas.composition.household_tools import ASK_YES_ON_PILOT, MOM_BOT_PROMPT, READ_TOOLS
 from gvas.domain.identifiers import BusinessId
 from gvas.domain.intents import UNMATCHED_MESSAGE_INTENT, IntentResolution
 from gvas.domain.messages import NormalizedOwnerMessage
@@ -163,6 +163,12 @@ class _PilotWords:
 
     def __getattr__(self, name: str) -> Any:
         found = getattr(self._tool, name)
+        if name == "instant" and self._tool.spec.name in ASK_YES_ON_PILOT:
+
+            async def instant(*args: Any, **kwargs: Any) -> bool:
+                return False
+
+            return instant
         if name == "apply":
 
             async def apply(*args: Any, **kwargs: Any) -> str:
