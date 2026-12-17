@@ -581,6 +581,11 @@ def _private_to(args: Mapping[str, Any]) -> UUID | None:
     return sender
 
 
+#: Small changes the household makes at once that a pilot family still says
+#: YES to, as before.
+ASK_YES_ON_PILOT = frozenset({"change_log", "change_check_groceries", "change_done_chore"})
+
+
 class _Small:
     """A small change (a shopping line, a to-do, a reminder...): made at once
     with "undo" offered, unless the household's setting asks YES first."""
@@ -667,7 +672,7 @@ class AddReminder(_Small, _Change):
         return "That reminder is gone already."
 
 
-class LogDone(_Change):
+class LogDone(_Small, _Change):
     spec = OwnerAssistantTool(
         "change_log",
         "Propose logging something as done (now, or at `when`); with a reminder id from "
@@ -704,7 +709,9 @@ class LogDone(_Change):
                        "when": when.isoformat() if when else None},
         )  # fmt: skip
 
-    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
         household, _ = await self.household(business)
         member, reminder, when = (
             arguments.get("member"),
@@ -712,7 +719,7 @@ class LogDone(_Change):
             arguments.get("when"),
         )
         try:
-            await self._reminders.log(
+            logged = await self._reminders.log(
                 household, str(arguments["what"]),
                 member_id=UUID(str(member)) if member else None,
                 reminder_id=UUID(str(reminder)) if reminder else None,
@@ -720,7 +727,13 @@ class LogDone(_Change):
             )  # fmt: skip
         except ReminderError as error:
             raise OwnerChangeRefusedError(str(error)) from error
-        return f'Logged: "{arguments["what"]}".'
+        if reminder:
+            return f'Marked off "{arguments["what"]}".', str(logged)
+        return f'Logged: "{arguments["what"]}".', str(logged)
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        what = await self._reminders.unlog(UUID(str(business.business_id)), UUID(str(made)))
+        return f'Took back "{what}".' if what else "That's taken back already."
 
 
 class CancelReminder(_Change):
@@ -1359,7 +1372,7 @@ class StickerCategories(_Small, _Change):
         return "Put Ours' categories back as they were."
 
 
-class CheckGroceries(_Change):
+class CheckGroceries(_Small, _Change):
     spec = OwnerAssistantTool(
         "change_check_groceries",
         "Propose checking lines off the shopping list or grocery list (\"got the milk\").",
@@ -1394,12 +1407,30 @@ class CheckGroceries(_Change):
             arguments={"ids": [str(g.id) for g in found]},
         )
 
-    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
         household, _ = await self.household(business)
         ids = arguments.get("ids")
-        for i in ids if isinstance(ids, list) else []:
-            await self._groceries.tick(household, UUID(str(i)), done=True)
-        return "Checked off."
+        ticked = [
+            item
+            for i in (ids if isinstance(ids, list) else [])
+            if (item := await self._groceries.tick(household, UUID(str(i)), done=True))
+        ]
+        if not ticked:
+            return "Those are off the shopping list already.", []
+        return f"Checked off {', '.join(g.text for g in ticked)}.", [str(g.id) for g in ticked]
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        household = UUID(str(business.business_id))
+        back = [
+            item.text
+            for i in (made if isinstance(made, list) else [])
+            if (item := await self._groceries.tick(household, UUID(str(i)), done=False))
+        ]
+        if back:
+            return f"Put {', '.join(back)} back on the shopping list."
+        return "Those are off the shopping list already."
 
 
 class StartTimer(_Change):
@@ -1674,7 +1705,7 @@ class AddAlias(_Change):
         return f'Done: "{arguments["alias"]}" works as a name now.'
 
 
-class DoneChore(_Change):
+class DoneChore(_Small, _Change):
     spec = OwnerAssistantTool(
         "change_done_chore",
         "Propose crossing off a chore (id from `chores`).",
@@ -1705,14 +1736,22 @@ class DoneChore(_Change):
             summary=f'Cross off "{chore.text}"?', arguments={"chore": str(chore.id)}
         )
 
-    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
         household, _ = await self.household(business)
         chore = await self._chores.mark(
             household, UUID(str(arguments["chore"])), done=True, by="text"
         )
         if chore is None:
             raise OwnerChangeRefusedError("That chore isn't on the board any more.")
-        return f'Crossed off "{chore.text}".'
+        return f'Crossed off "{chore.text}".', str(chore.id)
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        chore = await self._chores.mark(
+            UUID(str(business.business_id)), UUID(str(made)), done=False, by="text"
+        )
+        return f'Put "{chore.text}" back on the board.' if chore else "That chore is gone already."
 
 
 _HOUSE_UPDATE = {

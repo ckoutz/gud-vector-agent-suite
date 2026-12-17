@@ -11,7 +11,7 @@ from typing import Protocol
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -439,6 +439,28 @@ class HouseholdReminders:
                 )
             )  # fmt: skip
         return log_id
+
+    async def unlog(self, business_id: UUID, log_id: UUID) -> str | None:
+        """Takes back a log (an undo): its reminder is done as of the log before,
+        if any. None when the log is gone already."""
+
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdLogRecord, log_id, with_for_update=True)
+            if row is None or row.business_id != business_id:
+                return None
+            await session.delete(row)
+            await session.flush()
+            if row.reminder_id is not None:
+                reminder = await session.get(
+                    HouseholdReminderRecord, row.reminder_id, with_for_update=True
+                )
+                if reminder is not None and reminder.last_done_at == row.logged_at:
+                    reminder.last_done_at = await session.scalar(
+                        select(func.max(HouseholdLogRecord.logged_at)).where(
+                            HouseholdLogRecord.reminder_id == row.reminder_id
+                        )
+                    )
+            return row.text
 
     async def logs(
         self, business_id: UUID, *, search: str = "", limit: int = 10, viewer: UUID | None = None

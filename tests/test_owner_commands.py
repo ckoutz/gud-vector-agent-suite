@@ -542,6 +542,17 @@ async def test_a_small_change_is_done_at_once_and_says_how_to_undo(small: Setup)
 
 
 @pytest.mark.asyncio
+async def test_a_small_change_is_still_said_with_its_undo_when_the_model_then_says_nothing(
+    small: Setup,
+) -> None:
+    reply = await small.text("quiet milk")
+
+    assert reply == f'Done: added the note "milk". {UNDO_NOTE}'
+    assert small.tool.applied == [(small.business_id, {"text": "milk"})]
+    assert await small.text("undo") == "Took the note back."
+
+
+@pytest.mark.asyncio
 async def test_undo_only_reaches_back_ten_minutes(small: Setup) -> None:
     await small.text("note milk")
     small.clock.advance(timedelta(minutes=11))

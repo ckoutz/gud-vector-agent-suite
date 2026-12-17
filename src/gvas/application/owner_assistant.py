@@ -687,11 +687,9 @@ class OwnerAssistant:
             return said() if done else SETUP_REPLY
         except OwnerAssistantError:
             logger.warning("owner assistant failed", exc_info=True)
-            # A change already made is still said, so it isn't asked for twice;
-            # one already proposed still asks for its YES.
-            if done:
-                return said()
-            if not staged:
+            # A change already made is still said (with its undo), so it isn't
+            # asked for twice; one already proposed still asks for its YES.
+            if not done and not staged:
                 return UNAVAILABLE_REPLY
             answer = OwnerAssistantAnswer(text="")
         if done:
