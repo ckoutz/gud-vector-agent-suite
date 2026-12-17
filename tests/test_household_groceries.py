@@ -178,9 +178,9 @@ async def test_checking_off_is_done_at_once_with_undo_but_a_pilot_family_says_ye
     assert await check.undo(business, made) == "Put milk, eggs back on the shopping list."
     assert all(g.done_at is None for g in await groceries.items(business_id))
 
-    await groceries.add(business_id, ["oat milk", "almond milk"], by="Text")
-    with pytest.raises(OwnerChangeRefusedError, match="Which one: oat milk or almond milk"):
-        await check.prepare(business, {"items": ["milk"]})
+    await groceries.add(business_id, ["oat milk", "oat bread"], by="Text")
+    with pytest.raises(OwnerChangeRefusedError, match="Which one: oat milk or oat bread"):
+        await check.prepare(business, {"items": ["oat"]})
 
     assert await _PilotWords(check).instant(business) is False
     await reminders.set_ask_yes(business_id, on=True)
