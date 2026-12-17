@@ -59,6 +59,7 @@ HOUSE_ONLY_TOOLS = frozenset(
         "change_house",
         "change_house_profile",
         "change_set_flight",
+        "change_done_chart_day",
     }
 )
 _HOUSE_START = "- House jobs (upkeep"

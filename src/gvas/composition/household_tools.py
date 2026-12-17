@@ -583,7 +583,15 @@ def _private_to(args: Mapping[str, Any]) -> UUID | None:
 
 #: Small changes the household makes at once that a pilot family still says
 #: YES to, as before.
-ASK_YES_ON_PILOT = frozenset({"change_log", "change_check_groceries", "change_done_chore"})
+ASK_YES_ON_PILOT = frozenset(
+    {
+        "change_log",
+        "change_check_groceries",
+        "change_done_chore",
+        "change_start_timer",
+        "change_stop_timer",
+    }
+)
 
 
 class _Small:
@@ -1435,7 +1443,7 @@ class CheckGroceries(_Small, _Change):
         return "Those are off the shopping list already."
 
 
-class StartTimer(_Change):
+class StartTimer(_Small, _Change):
     spec = OwnerAssistantTool(
         "change_start_timer",
         "Propose a kitchen timer on the counter screen; it rings there, never by text.",
@@ -1460,7 +1468,9 @@ class StartTimer(_Change):
             arguments={"label": label, "seconds": seconds},
         )
 
-    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
         household, zone = await self.household(business)
         try:
             timer = await self._timers.start(
@@ -1469,7 +1479,13 @@ class StartTimer(_Change):
         except TimerError as error:
             raise OwnerChangeRefusedError(str(error)) from error
         ends = timer.ends_at.astimezone(zone).strftime("%-I:%M %p")
-        return f'"{timer.label}" timer started; it rings on the counter screen at {ends}.'
+        said = f'"{timer.label}" timer started; it rings on the counter screen at {ends}.'
+        return said, [str(timer.id), timer.label]
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        timer_id, label = made if isinstance(made, list) else ("", "")
+        stopped = await self._timers.stop(UUID(str(business.business_id)), UUID(str(timer_id)))
+        return f'Stopped the "{label}" timer.' if stopped else f'"{label}" had stopped already.'
 
 
 class SetFlight(_Change):
@@ -1515,7 +1531,7 @@ class SetFlight(_Change):
         return f"{flight.callsign} is on the counter screen as Alex's flight today; tap the plane."
 
 
-class StopTimer(_Change):
+class StopTimer(_Small, _Change):
     spec = OwnerAssistantTool(
         "change_stop_timer",
         "Propose stopping kitchen timers on the counter screen, by name or all of them.",
@@ -1537,14 +1553,39 @@ class StopTimer(_Change):
             arguments={"ids": [str(t.id) for t in found]},
         )
 
-    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
         household, _ = await self.household(business)
         ids = arguments.get("ids")
+        wanted = {str(i) for i in (ids if isinstance(ids, list) else [])}
         stopped = [
-            await self._timers.stop(household, UUID(str(i)))
-            for i in (ids if isinstance(ids, list) else [])
+            t
+            for t in await self._timers.running(household)
+            if str(t.id) in wanted and await self._timers.stop(household, t.id)
         ]
-        return "Stopped." if any(stopped) else "Those timers had already stopped."
+        if not stopped:
+            return "Those timers had already stopped.", []
+        names = ", ".join(f'"{t.label}"' for t in stopped)
+        # Undo starts each again with the time it had left (one already ringing stays off).
+        left: list[JsonValue] = [[t.label, self._timers.left(t)] for t in stopped]
+        return f"Stopped the {names} timer{'s' * (len(stopped) > 1)}.", left
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        household = UUID(str(business.business_id))
+        again = []
+        for entry in made if isinstance(made, list) else []:
+            if not isinstance(entry, list) or len(entry) != 2:
+                continue
+            label, seconds = str(entry[0]), int(str(entry[1]))
+            if seconds < 1:
+                continue
+            try:
+                await self._timers.start(household, label, seconds, by="Text")
+            except TimerError as error:
+                return str(error)
+            again.append(f'"{label}" ({_length(seconds)} left)')
+        return f"Started {', '.join(again)} again." if again else "Nothing to start again."
 
 
 class AddChoreRule(_Change):
@@ -1756,6 +1797,57 @@ class DoneChore(_Small, _Change):
             UUID(str(business.business_id)), UUID(str(made)), done=False, by="text"
         )
         return f'Put "{chore.text}" back on the board.' if chore else "That chore is gone already."
+
+
+class DoneChartDay(_Small, _Change):
+    spec = OwnerAssistantTool(
+        "change_done_chart_day",
+        "Cross off today's chore on the weekly chore chart (a recurring chore from "
+        "`chore_rules`, like the trash) when someone says it's done.",
+        {"what": {"type": "string", "description": "Words from the chore's name."}},
+    )
+
+    def __init__(self, reminders: HouseholdReminders, rules: HouseholdChoreRules) -> None:
+        super().__init__(reminders)
+        self._rules = rules
+
+    async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
+        household, _ = await self.household(business)
+        words = " ".join(str(args.get("what") or "").lower().split())
+        today = await self._rules.today(household)
+        # "trash" or "take out the trash"; else a shared word, as in "the trash is out".
+        long_words = {w for w in words.split() if len(w) > 3}
+        found = [d for d in today if words and words in d.text.lower()] or [
+            d for d in today if long_words & set(d.text.lower().split())
+        ]
+        if not found:
+            raise OwnerChangeRefusedError("That isn't on today's chore chart.")
+        open_days = [d for d in found if d.done_at is None]
+        if not open_days:
+            raise OwnerChangeRefusedError(f'"{found[0].text}" is crossed off already.')
+        if len(open_days) > 1:
+            raise OwnerChangeRefusedError(f"Which one: {' or '.join(d.text for d in open_days)}?")
+        [day] = open_days
+        return OwnerChangePlan(
+            summary=f'Cross off "{day.text}" on the chore chart?', arguments={"day": str(day.id)}
+        )
+
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
+        household, _ = await self.household(business)
+        day = await self._rules.mark(household, UUID(str(arguments["day"])), done=True, by="Text")
+        if day is None:
+            raise OwnerChangeRefusedError("That chore chart day is over.")
+        return f'Marked off "{day.text}".', str(day.id)
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        day = await self._rules.mark(
+            UUID(str(business.business_id)), UUID(str(made)), done=False, by="Text"
+        )
+        return (
+            f'Put "{day.text}" back on the chore chart.' if day else "That chore chart day is over."
+        )
 
 
 _HOUSE_UPDATE = {
@@ -2852,6 +2944,7 @@ def mom_bot_change_tools(
         RemoveChoreRule(reminders, rules),
         AddAlias(reminders),
         DoneChore(reminders, chores),
+        DoneChartDay(reminders, rules),
         ChangeHouse(reminders, house := HouseholdHouse(sessions, clock=now), now),
         ChangeHouseProfile(reminders, house),
         LogDone(reminders),

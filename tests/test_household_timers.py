@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.composition.household_tools import StartTimer, StopTimer
+from gvas.composition.pilot import _PilotWords
 from gvas.domain.owner_assistant import OwnerChangeRefusedError
 from gvas.interfaces.http.household import create_household_display_router
 from gvas.scheduling.household.calendar import HouseholdCalendar
@@ -120,7 +121,48 @@ async def test_oma_starts_and_stops_timers_by_text_after_yes(
         await end.prepare(business, {"label": "eggs"})
     stop = await end.prepare(business, {"label": "pasta"})
     assert stop.summary == 'Stop the "Pasta" timer?'
-    assert await end.apply(business, stop.arguments) == "Stopped."
+    assert await end.apply(business, stop.arguments) == 'Stopped the "Pasta" timer.'
     assert [t.label for t in await timers.running(business_id)] == ["Roast"]
     every = await end.prepare(business, {})
     assert every.summary == 'Stop the "Roast" timer?'
+
+
+@pytest.mark.asyncio
+async def test_timers_start_and_stop_at_once_with_undo_but_a_pilot_family_says_yes(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 1, 17, 30, tzinfo=LA))
+    business_id, _ = await _household(factory, clock)
+    reminders = HouseholdReminders(factory, clock=clock)
+    timers = HouseholdTimers(factory, clock=clock)
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    begin, end = StartTimer(reminders, timers), StopTimer(reminders, timers)
+    assert await begin.instant(business) is True
+    assert await end.instant(business) is True
+
+    plan = await begin.prepare(business, {"label": "Pasta", "minutes": 9})
+    said, made = await begin.apply_now(business, plan.arguments)
+    assert said == '"Pasta" timer started; it rings on the counter screen at 5:39 PM.'
+    assert await begin.undo(business, made) == 'Stopped the "Pasta" timer.'
+    assert await timers.running(business_id) == []
+    assert await begin.undo(business, made) == '"Pasta" had stopped already.'
+
+    await begin.apply_now(business, plan.arguments)
+    clock.advance(timedelta(minutes=5))
+    stop = await end.prepare(business, {"label": "pasta"})
+    said, made = await end.apply_now(business, stop.arguments)
+    assert said == 'Stopped the "Pasta" timer.'
+    assert await timers.running(business_id) == []
+    assert await end.undo(business, made) == 'Started "Pasta" (4 minutes left) again.'
+    [again] = await timers.running(business_id)
+    assert (again.label, again.ends_at) == ("Pasta", datetime(2026, 12, 1, 17, 39, tzinfo=LA))
+    assert await end.apply_now(business, stop.arguments) == (
+        "Those timers had already stopped.",
+        [],
+    )
+
+    for tool in (begin, end):
+        assert await _PilotWords(tool).instant(business) is False
+    await reminders.set_ask_yes(business_id, on=True)
+    assert await begin.instant(business) is False

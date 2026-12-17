@@ -80,6 +80,10 @@ class HouseholdTimers:
             row.stopped_at = self._clock()
             return True
 
+    def left(self, timer: Timer) -> int:
+        """Seconds still to count down; 0 once it is ringing."""
+        return max(0, round((timer.ends_at - self._clock()).total_seconds()))
+
     async def find(self, business_id: UUID, label: str | None) -> list[Timer]:
         """Running timers whose name contains the words, or all with no words."""
         timers = await self.running(business_id)
