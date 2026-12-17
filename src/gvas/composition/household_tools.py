@@ -1837,11 +1837,18 @@ class DoneChartDay(_Small, _Change):
         found = [d for d in today if words and words in d.text.lower()] or [
             d for d in today if long_words and long_words <= set(d.text.lower().split())
         ]
-        found = [d for d in found if d.member_id in named] or found
+        if named:
+            found = [d for d in found if d.member_id in named]
         if not found:
-            raise OwnerChangeRefusedError("That isn't on today's chore chart.")
+            whose = " or ".join(names[m] for m in named)
+            raise OwnerChangeRefusedError(
+                f"That isn't on {whose}'s chore chart today."
+                if named
+                else "That isn't on today's chore chart."
+            )
         sender = SENDER.get()
-        # One chore, else the texter's own, else the one named exactly; otherwise ask.
+        # One chore, else the texter's own, else the one named exactly (the open one
+        # if several have that name); otherwise ask.
         day = next(
             (
                 only[0]
@@ -1849,6 +1856,7 @@ class DoneChartDay(_Small, _Change):
                     found,
                     [d for d in found if sender is not None and d.member_id == sender],
                     [d for d in found if d.text.lower() == words],
+                    [d for d in found if d.text.lower() == words and d.done_at is None],
                 )
                 if len(only) == 1
             ),
