@@ -1538,15 +1538,25 @@ class StopTimer(_Small, _Change):
         {"label": {"type": "string", "description": "Words from its name; empty for all."}},
     )  # fmt: skip
 
-    def __init__(self, reminders: HouseholdReminders, timers: HouseholdTimers) -> None:
+    def __init__(
+        self, reminders: HouseholdReminders, timers: HouseholdTimers, *, narrow: bool = True
+    ) -> None:
         super().__init__(reminders)
         self._timers = timers
+        # Stopped at once, so "pasta" means the Pasta timer, not Pasta sauce too.
+        # The pilot service (narrow=False) keeps listing every match before its YES.
+        self._narrow = narrow
 
     async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
         household, _ = await self.household(business)
-        found = await self._timers.find(household, str(args.get("label") or ""))
+        label = " ".join(str(args.get("label") or "").lower().split())
+        found = await self._timers.find(household, label)
         if not found:
             raise OwnerChangeRefusedError("No timer like that is going.")
+        if self._narrow and label and len(found) > 1:
+            found = [t for t in found if t.label.lower() == label] or found
+            if len(found) > 1:
+                raise OwnerChangeRefusedError(f"Which one: {' or '.join(t.label for t in found)}?")
         names = ", ".join(f'"{t.label}"' for t in found)
         return OwnerChangePlan(
             summary=f"Stop the {names} timer{'s' * (len(found) > 1)}?",
@@ -1799,6 +1809,9 @@ class DoneChore(_Small, _Change):
         return f'Put "{chore.text}" back on the board.' if chore else "That chore is gone already."
 
 
+_DONE_WORDS = frozenset({"done", "finished", "already", "took", "taken", "today"})
+
+
 class DoneChartDay(_Small, _Change):
     spec = OwnerAssistantTool(
         "change_done_chart_day",
@@ -1813,20 +1826,34 @@ class DoneChartDay(_Small, _Change):
 
     async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
         household, _ = await self.household(business)
-        words = " ".join(str(args.get("what") or "").lower().split())
+        names = await self._reminders.names(household)
+        said = str(args.get("what") or "").lower().replace("'s ", " ").split()
+        people = {n.lower() for n in names.values()}
+        named = {m for m, n in names.items() if n.lower() in said}
+        words = " ".join(w for w in said if w not in people)
         today = await self._rules.today(household)
-        # "trash" or "take out the trash"; else a shared word, as in "the trash is out".
-        long_words = {w for w in words.split() if len(w) > 3}
+        # "trash" or "take out the trash"; else every longer word, as in "the trash is out".
+        long_words = {w for w in words.split() if len(w) > 3} - _DONE_WORDS
         found = [d for d in today if words and words in d.text.lower()] or [
-            d for d in today if long_words & set(d.text.lower().split())
+            d for d in today if long_words and long_words <= set(d.text.lower().split())
         ]
+        found = [d for d in found if d.member_id in named] or found
         if not found:
             raise OwnerChangeRefusedError("That isn't on today's chore chart.")
         open_days = [d for d in found if d.done_at is None]
         if not open_days:
             raise OwnerChangeRefusedError(f'"{found[0].text}" is crossed off already.')
+        mine = [d for d in open_days if d.member_id is not None and d.member_id == SENDER.get()]
+        if len(open_days) > 1 and len(mine) == 1:
+            open_days = mine
         if len(open_days) > 1:
-            raise OwnerChangeRefusedError(f"Which one: {' or '.join(d.text for d in open_days)}?")
+            choices = " or ".join(
+                f"{names.get(d.member_id, 'Family')}'s {d.text}" if d.member_id else d.text
+                for d in sorted(
+                    open_days, key=lambda d: (d.text, names.get(d.member_id or d.id, ""))
+                )
+            )
+            raise OwnerChangeRefusedError(f"Which one: {choices}?")
         [day] = open_days
         return OwnerChangePlan(
             summary=f'Cross off "{day.text}" on the chore chart?', arguments={"day": str(day.id)}
@@ -2934,7 +2961,7 @@ def mom_bot_change_tools(
         AddChore(reminders, chores),
         AddChoreRule(reminders, rules),
         StartTimer(reminders, timers),
-        StopTimer(reminders, timers),
+        StopTimer(reminders, timers, narrow=not writes_all),
         AddGroceries(reminders, groceries),
         CheckGroceries(reminders, groceries),
         AddSticker(reminders, HouseholdScreen(sessions, clock=now)),

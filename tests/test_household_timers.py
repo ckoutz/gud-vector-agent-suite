@@ -162,6 +162,20 @@ async def test_timers_start_and_stop_at_once_with_undo_but_a_pilot_family_says_y
         [],
     )
 
+    # Stopped at once, so a name stops that timer only, or asks which.
+    await timers.stop(business_id, again.id)
+    for label in ("Pasta", "Pasta sauce", "Pasta water"):
+        await begin.apply_now(business, {"label": label, "seconds": 600})
+    stop = await end.prepare(business, {"label": "pasta"})
+    assert stop.summary == 'Stop the "Pasta" timer?'
+    await end.apply_now(business, stop.arguments)
+    with pytest.raises(OwnerChangeRefusedError, match="Which one: Pasta sauce or Pasta water"):
+        await end.prepare(business, {"label": "pasta"})
+    pilot = StopTimer(reminders, timers, narrow=False)
+    listed = await pilot.prepare(business, {"label": "pasta"})
+    assert listed.summary == 'Stop the "Pasta sauce", "Pasta water" timers?'
+    assert (await end.prepare(business, {})).summary == listed.summary
+
     for tool in (begin, end):
         assert await _PilotWords(tool).instant(business) is False
     await reminders.set_ask_yes(business_id, on=True)

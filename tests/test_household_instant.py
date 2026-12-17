@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.composition.household_tools import DoneChartDay, DoneChore, LogDone
+from gvas.composition.household_tools import SENDER, DoneChartDay, DoneChore, LogDone
 from gvas.composition.pilot import HOUSE_ONLY_TOOLS, _PilotWords
 from gvas.domain.owner_assistant import OwnerChangeRefusedError
 from gvas.scheduling.household.chores import HouseholdChores
@@ -136,3 +136,38 @@ async def test_trash_is_out_crosses_off_the_chart_day_at_once_and_undo_puts_it_b
 
     # Pilot families don't get it at all.
     assert done.spec.name in HOUSE_ONLY_TOOLS
+
+
+@pytest.mark.asyncio
+async def test_a_chart_day_is_never_swapped_for_another_and_same_names_say_whose(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 16, 18, tzinfo=LA))  # a Wednesday
+    business_id, ids = await _household(factory, clock)
+    reminders = HouseholdReminders(factory, clock=clock)
+    rules = HouseholdChoreRules(factory, clock=clock)
+    wednesday = weekday_mask(["Wednesday"])
+    cam, emily = ids["Cam"], ids["Emily"]
+    for text, who in (("Wipe the kitchen counters", cam), ("Dishes", cam), ("Dishes", emily)):
+        await rules.add(business_id, text, kind="fixed", people=[who], weekdays=wednesday)
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    done = DoneChartDay(reminders, rules)
+
+    # Not today's chore: nothing else stands in for it.
+    for said in ("kitchen trash", "the trash is out", "counters and trash"):
+        with pytest.raises(OwnerChangeRefusedError, match="isn't on today's chore chart"):
+            await done.prepare(business, {"what": said})
+    plan = await done.prepare(business, {"what": "the counters are done"})
+    assert plan.summary == 'Cross off "Wipe the kitchen counters" on the chore chart?'
+
+    with pytest.raises(OwnerChangeRefusedError, match="Which one: Cam's Dishes or Emily's Dishes"):
+        await done.prepare(business, {"what": "dishes"})
+    days = {d.member_id: str(d.id) for d in await rules.today(business_id) if d.text == "Dishes"}
+    plan = await done.prepare(business, {"what": "Emily's dishes"})
+    assert plan.arguments == {"day": days[emily]}
+    token = SENDER.set(cam)
+    try:
+        assert (await done.prepare(business, {"what": "dishes"})).arguments == {"day": days[cam]}
+    finally:
+        SENDER.reset(token)
