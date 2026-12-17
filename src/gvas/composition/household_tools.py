@@ -1843,9 +1843,10 @@ class DoneChartDay(_Small, _Change):
 
         # "Emily's dishes" looks only at Emily's chores; a name in the chore's own
         # title, as in "feed Murphy", still finds that chore.
+        phrase = " ".join(said)
         found = (
             matching([d for d in today if d.member_id in named], words)
-            or matching(today, " ".join(said))
+            or [d for d in today if phrase in d.text.lower()]
             if named
             else matching(today, words)
         )
@@ -1865,8 +1866,8 @@ class DoneChartDay(_Small, _Change):
                 for only in (
                     found,
                     [d for d in found if sender is not None and d.member_id == sender],
-                    [d for d in found if d.text.lower() == words],
-                    [d for d in found if d.text.lower() == words and d.done_at is None],
+                    [d for d in found if d.text.lower() in (words, phrase)],
+                    [d for d in found if d.text.lower() in (words, phrase) and d.done_at is None],
                 )
                 if len(only) == 1
             ),
