@@ -36,6 +36,7 @@ from gvas.domain.identifiers import BusinessId, JsonValue
 from gvas.domain.messages import TextPart
 from gvas.domain.owner_assistant import (
     OwnerAssistantAnswer,
+    OwnerAssistantError,
     OwnerAssistantRequest,
     OwnerAssistantTool,
     OwnerChangePlan,
@@ -120,6 +121,10 @@ class ModelFake:
             for text in words[1:]:
                 self.results.append(await run_tool("change_note", {"text": text}))
             return OwnerAssistantAnswer(text="Done! All changed.", tools_called=("change_note",))
+        if words[:1] == ["quiet"]:
+            # The model proposes, then gives no words at all (as OpenAI sometimes does).
+            self.results.append(await run_tool("change_note", {"text": words[1]}))
+            raise OwnerAssistantError("openai gave no text answer")
         if request.text == "rename it":
             return OwnerAssistantAnswer(
                 text="I can rename it to Larkspur Gardens. Reply YES to confirm."
@@ -204,6 +209,18 @@ async def test_a_change_is_only_proposed_in_words_written_by_code(setup: Setup) 
     assert setup.tool.applied == []
     assert await setup.commands() == [(OwnerCommandState.PROPOSED, None)]
     assert "change_note" in {tool.name for tool in setup.model.requests[0].tools}
+
+
+@pytest.mark.asyncio
+async def test_a_proposed_change_still_asks_for_yes_when_the_model_then_says_nothing(
+    setup: Setup,
+) -> None:
+    reply = await setup.text("quiet gate")
+
+    assert reply == f'I will add the note "gate".\n\n{CONFIRM_PROMPT}'
+    assert await setup.commands() == [(OwnerCommandState.PROPOSED, None)]
+    assert await setup.text("YES") == 'Done: added the note "gate".'
+    assert setup.tool.applied == [(setup.business_id, {"text": "gate"})]
 
 
 @pytest.mark.asyncio
