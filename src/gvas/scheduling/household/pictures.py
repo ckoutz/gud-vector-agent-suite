@@ -72,6 +72,8 @@ MINE_KIND = "mine:"
 STICKER_WORD = re.compile(r"\bstickers?\b", re.IGNORECASE)
 #: "That's a sticker" this soon after a picture means that picture.
 STICKER_AFTER = timedelta(minutes=10)
+#: With none that recent, "that's a sticker" means the newest picture from this long.
+STICKER_EARLIER = timedelta(days=1)
 PICTURE_PREFIX = "[picture:"
 FILLER = {"the", "a", "my", "that", "this", "card", "picture", "down", "take"}
 # "this is the back of the party flyer" with a picture puts it on that card's back.
@@ -95,6 +97,10 @@ _CHOICE_WORDS = {
 
 class PictureError(Exception):
     """Plain words for the owner or the screen."""
+
+
+class NoRecentPictureError(PictureError):
+    """No picture was texted in the last few minutes."""
 
 
 @dataclass(frozen=True)
@@ -1224,7 +1230,7 @@ class HouseholdPictures:
                 .limit(1)
             )
         if row is None:
-            raise PictureError(
+            raise NoRecentPictureError(
                 "I don't see a picture from the last few minutes. "
                 "Text it again with the word sticker."
             )
@@ -1232,6 +1238,30 @@ class HouseholdPictures:
             raise PictureError("That picture is a sticker already.")
         if row.state not in ("board", "shelf") or row.purged_at is not None:
             raise PictureError("I couldn't use that picture. Text it again with the word sticker.")
+        return _card(row)
+
+    async def earlier_sticker_candidate(self, business_id: UUID) -> Card:
+        """With no picture in the last few minutes: the newest picture from the
+        last STICKER_EARLIER still up or on the shelf that isn't a sticker yet."""
+
+        async with self._sessions() as session:
+            row = await session.scalar(
+                select(HouseholdPictureRecord)
+                .where(
+                    HouseholdPictureRecord.business_id == business_id,
+                    HouseholdPictureRecord.created_at >= self._clock() - STICKER_EARLIER,
+                    HouseholdPictureRecord.state.in_(("board", "shelf")),
+                    HouseholdPictureRecord.deleted_at.is_(None),
+                    HouseholdPictureRecord.purged_at.is_(None),
+                )
+                .order_by(HouseholdPictureRecord.created_at.desc())
+                .limit(1)
+            )
+        if row is None:
+            raise PictureError(
+                "Which picture? Say a word from it, like the owl picture, "
+                "or text it again with the word sticker."
+            )
         return _card(row)
 
     async def make_sticker(

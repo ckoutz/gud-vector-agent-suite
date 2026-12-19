@@ -1,6 +1,7 @@
 import io
 from datetime import datetime, timedelta
-from typing import cast
+from types import SimpleNamespace
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -8,9 +9,12 @@ from PIL import Image, ImageDraw, ImageFilter
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.application.owner_assistant import NOTHING_CHANGED_REPLY, _unconfirmed
+from gvas.composition.household_tools import MakeSticker
+from gvas.domain.owner_assistant import OwnerChangeRefusedError
 from gvas.infrastructure.household_pictures import PillowPictureCleaner, _sticker_outline
 from gvas.scheduling.household.pictures import MINE_MAX, NO_LIFT, PictureError, PictureReading
 from gvas.scheduling.household.records import HouseholdStickerRecord
+from gvas.scheduling.household.reminders import HouseholdReminders
 from gvas.scheduling.household.screen import HouseholdScreen
 from scheduling_fixtures import Clock
 from test_household_pictures import _jpeg, _service
@@ -412,6 +416,47 @@ async def test_a_picture_pinned_then_called_a_sticker_becomes_one_and_undo_puts_
     await pictures.process(business_id, [bear], "sticker")
     with pytest.raises(PictureError, match="a sticker already"):
         await pictures.sticker_candidate(business_id)
+
+
+@pytest.mark.asyncio
+async def test_sticker_an_hour_after_the_picture_means_the_last_one_and_says_which(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock(datetime(2026, 12, 7, 15, 20, tzinfo=LA))
+    business_id, _ = await _household(postgres_session_factory, clock)
+    pictures, _, reader = _service(postgres_session_factory, clock)
+    tool = MakeSticker(HouseholdReminders(postgres_session_factory, clock=clock), pictures)
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+
+    reader.next.append(PictureReading("photo", "Owl"))
+    [owl] = await pictures.intake(business_id, [(_cut_out_jpeg(), "image/jpeg")])
+    await pictures.process(business_id, [owl], "")
+    clock.advance(timedelta(minutes=1))
+    reader.next.append(PictureReading("photo", "Child in suspenders"))
+    [child] = await pictures.intake(business_id, [(_cut_out_jpeg(shift=30), "image/jpeg")])
+    await pictures.process(business_id, [child], "")
+
+    # Within the last few minutes, as before.
+    plan = await tool.prepare(business, {"which": None})
+    assert plan.arguments == {"card": str(child), "name": "Child in suspenders"}
+
+    # An hour later: the last picture, and the reply says which.
+    clock.advance(timedelta(hours=1))
+    plan = await tool.prepare(business, {"which": None})
+    assert plan.arguments == {"card": str(child), "name": "Child in suspenders", "earlier": True}
+    said, made = await tool.apply_now(business, plan.arguments)
+    assert said.startswith(
+        "Used your last picture, Child in suspenders. Took down the framed photo. "
+    )
+    # Its photo is down, so the next one back is the owl.
+    assert (await tool.prepare(business, {"which": None})).arguments["card"] == str(owl)
+    await tool.undo(business, made)
+
+    # A day on, Oma asks which instead of guessing.
+    clock.advance(timedelta(days=1))
+    with pytest.raises(OwnerChangeRefusedError, match="Which picture"):
+        await tool.prepare(business, {"which": None})
+    assert (await tool.prepare(business, {"which": "owl"})).arguments["card"] == str(owl)
 
 
 @pytest.mark.parametrize(
