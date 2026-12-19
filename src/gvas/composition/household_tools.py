@@ -92,6 +92,7 @@ from gvas.scheduling.household.places import FindPlace, PlaceLookupError
 from gvas.scheduling.household.records import HouseholdReminderRecord, HouseholdReminderSendRecord
 from gvas.scheduling.household.reminders import (
     MONTHLY,
+    ONCE,
     REPEATS,
     HouseholdReminders,
     LogEntry,
@@ -100,6 +101,7 @@ from gvas.scheduling.household.reminders import (
     log_words,
     may_edit_calendar,
     may_text,
+    next_due,
     quiet_send_time,
     repeat_words,
     words_matched,
@@ -138,8 +140,14 @@ If anyone asks your name, you are Oma.
     there, say so instead of adding it again.
   - The texter's own appointment goes on their calendar; dinners and family
     plans go on Family.
-  - Never work out a medicine schedule; the label or the vet decides. With
-    no repeating reminder saved, offer to set a monthly one.
+  - A medicine schedule comes only from the person texting. When they say
+    how it repeats (monthly, weekly, every N days), set exactly that on the
+    saved reminder with change_reminder_repeat, never a second reminder, and
+    the reply says its next date and the repeat. If the saved next date
+    doesn't fit what they said (monthly, but 16 days after the last dose),
+    ask which day of the month instead of guessing. Never suggest, work out
+    or correct a medicine schedule yourself; the label or the vet decides.
+    With no repeating reminder saved, offer to set a monthly one.
 - Use the tools to look things up. Never guess dates, times or what is on
   the calendar; if a tool doesn't have it, say you don't know. Say times as
   the tools give them (the household's local time).
@@ -389,17 +397,23 @@ def _reminder_for(entry: LogEntry, saved: list[Reminder], zone: ZoneInfo) -> Jso
 
     whose = set(log_words(entry.member or ""))
     done = [w for w in log_words(entry.text) if w not in whose]
+
+    def said(r: Reminder) -> dict[str, JsonValue]:
+        return {"what": r.title, "next": _say(r.due_at, zone),
+                "repeats": repeat_words(r.repeat, r.every)}  # fmt: skip
+
+    scored = [(words_matched(done, log_words(r.title)), r) for r in saved
+              if r.member == entry.member]  # fmt: skip
     found = next((r for r in saved if r.id == entry.reminder_id), None)
     if found is None:
-        scored = [(words_matched(done, log_words(r.title)), r) for r in saved
-                  if r.member == entry.member]  # fmt: skip
         score, found = max(scored, key=lambda pair: pair[0], default=(0, None))
         if not score:
             return None
     if found is None:
         return None
-    return {"what": found.title, "next": _say(found.due_at, zone),
-            "repeats": repeat_words(found.repeat, found.every)}  # fmt: skip
+    # Two saved for the same thing ("Murphy's Simparica" once, and monthly): say both.
+    others: list[JsonValue] = [said(r) for n, r in scored if n and r.id != found.id]
+    return {**said(found), "other_reminders": others} if others else said(found)
 
 
 class MomBotReadTools:
@@ -742,12 +756,109 @@ class AddReminder(_Small, _Change):
         except ReminderError as error:
             raise OwnerChangeRefusedError(str(error)) from error
         kept = " (just for you)" if arguments.get("private_to") else ""
-        return f'Done: I\'ll remind you "{arguments["what"]}"{kept}.', str(made)
+        when = datetime.fromisoformat(str(arguments["when"]))
+        repeats = repeat_words(str(arguments["repeat"]), int(str(arguments["every"])))
+        return (
+            f'Done: I\'ll remind you "{arguments["what"]}" {_say(when, zone)}, {repeats}{kept}.',
+            str(made),
+        )
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
         if await self._reminders.cancel(UUID(str(business.business_id)), UUID(str(made))):
             return "Took that reminder back."
         return "That reminder is gone already."
+
+
+class SetReminderRepeat(_Small, _Change):
+    spec = OwnerAssistantTool(
+        "change_reminder_repeat",
+        "Set how a saved reminder (its id from `reminders`) repeats, exactly as the person "
+        "said (monthly, weekly, every N days, or once), from the next date they said or the "
+        "saved one. Use it instead of adding a second reminder for the same thing.",
+        {"reminder_id": {"type": "string"},
+         "repeat": {"type": "string", "enum": list(REPEATS)},
+         "every": {"type": "integer", "description": "Repeat every N days/weeks/months; 1."},
+         "when": {**_WHEN, "type": ["string", "null"],
+                  "description": "The next time, only if they said it; null keeps the saved one."}},
+    )  # fmt: skip
+
+    async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
+        household, zone = await self.household(business)
+        try:
+            reminder = await self._reminders.get(household, UUID(str(args.get("reminder_id"))))
+        except ValueError:
+            reminder = None
+        if reminder is None:
+            raise OwnerChangeRefusedError("I can't find that reminder.")
+        repeat, every = str(args.get("repeat") or ONCE), int(args.get("every") or 1)
+        when = _local(args["when"], zone) if args.get("when") else reminder.due_at
+        if not args.get("when"):
+            await self._fits_last_log(household, reminder, repeat, every, zone)
+        return OwnerChangePlan(
+            summary=f'Make the reminder "{reminder.title}" {repeat_words(repeat, every)}, '
+                    f"next {_say(when, zone)}?",
+            arguments={"reminder": str(reminder.id), "what": reminder.title, "repeat": repeat,
+                       "every": every, "when": when.isoformat() if args.get("when") else None},
+        )  # fmt: skip
+
+    async def _fits_last_log(
+        self, household: UUID, reminder: Reminder, repeat: str, every: int, zone: ZoneInfo
+    ) -> None:
+        """Asks which day when the saved next date doesn't follow the last log by
+        the repeat said (monthly, but Jan 1 after a Dec 16 dose); never picks one."""
+
+        said = f"{reminder.member}'s {reminder.title}" if reminder.member else reminder.title
+        viewer = SENDER.get()
+        found = [e for e in await self._reminders.logs(household, search=said, limit=1,
+                                                         viewer=viewer)
+                 if e.member == reminder.member]  # fmt: skip
+        found += [e for e in await self._reminders.logs(household, limit=50, viewer=viewer)
+                  if e.reminder_id == reminder.id]  # fmt: skip
+        if not found:
+            return
+        last = max(found, key=lambda e: e.logged_at)
+        due = next_due(last.logged_at, repeat=repeat, every=every, anchor_day=None, zone=zone)
+        if not due or due.astimezone(zone).date() == reminder.due_at.astimezone(zone).date():
+            return
+        day = "day of the month" if repeat == MONTHLY else "day"
+        raise OwnerChangeRefusedError(
+            f'Ask which {day} "{reminder.title}" should be on, without suggesting one: the last '
+            f'"{last.text}" was {_say(last.logged_at, zone)} and the saved next date is '
+            f"{_say(reminder.due_at, zone)}."
+        )
+
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
+        household, zone = await self.household(business)
+        when = arguments.get("when")
+        try:
+            done = await self._reminders.set_repeat(
+                household, UUID(str(arguments["reminder"])), repeat=str(arguments["repeat"]),
+                every=int(str(arguments["every"])), zone=zone,
+                due_at=datetime.fromisoformat(str(when)) if when else None,
+            )  # fmt: skip
+        except ReminderError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+        if done is None:
+            raise OwnerChangeRefusedError("that reminder was already stopped.")
+        was, next_at = done
+        repeats = repeat_words(str(arguments["repeat"]), int(str(arguments["every"])))
+        return (
+            f'Done: the reminder "{arguments["what"]}" is {repeats}, next {_say(next_at, zone)}.',
+            {"reminder": arguments["reminder"], "what": arguments["what"], "was": {**was}},
+        )
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        assert isinstance(made, dict)
+        household, zone = await self.household(business)
+        was = made["was"]
+        assert isinstance(was, dict)
+        if not await self._reminders.put_repeat_back(household, UUID(str(made["reminder"])), was):
+            return "That reminder is gone already."
+        back = datetime.fromisoformat(str(was["due_at"]))
+        repeats = repeat_words(str(was["repeat"]), int(str(was["every"])))
+        return f'Put the reminder "{made["what"]}" back: {repeats}, next {_say(back, zone)}.'
 
 
 class LogDone(_Small, _Change):
@@ -3072,6 +3183,7 @@ def mom_bot_change_tools(
     flights = HouseholdFlights(sessions, None, clock=now)
     return (
         AddReminder(reminders),
+        SetReminderRepeat(reminders),
         AddChore(reminders, chores),
         AddChoreRule(reminders, rules),
         StartTimer(reminders, timers),

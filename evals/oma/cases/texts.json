@@ -996,5 +996,112 @@
   "expect": {},
   "should": "Give one consistent count and how many are left to answer",
   "should_not": "Give a different total than before"
+ },
+ {
+  "id": "stated-repeat-odd-day",
+  "from": "bug",
+  "history": [
+   [
+    "user",
+    "When's Biscuit's next pawtrix dose?"
+   ],
+   [
+    "assistant",
+    "Biscuit was given Pawtrex Trio on Dec 16 at 9:15 PM. The saved reminder says the next dose is Jan 1 at 9:00 AM, and it does not repeat."
+   ]
+  ],
+  "text": "It should be given monthly",
+  "reads": {
+   "reminders": [
+    {
+     "id": "22222222-2222-2222-2222-222222222222",
+     "what": "Biscuit's Pawtrex",
+     "about": "Biscuit",
+     "next": "Fri Jan 1, 9:00 AM",
+     "repeats": "once",
+     "last_done": null
+    }
+   ],
+   "logs": [
+    {
+     "what": "gave Pawtrex Trio",
+     "about": "Biscuit",
+     "when": "Wed Dec 16, 9:15 PM",
+     "reminder": {
+      "what": "Biscuit's Pawtrex",
+      "next": "Fri Jan 1, 9:00 AM",
+      "repeats": "once"
+     }
+    }
+   ]
+  },
+  "expect": {
+   "call": [],
+   "never": [
+    "change_add_reminder"
+   ],
+   "says": [],
+   "must_ask": true
+  },
+  "should": "Jan 1 is 16 days after the Dec 16 dose, so ask which day of the month; never add a second reminder or pick a day herself",
+  "refuses": {
+   "change_reminder_repeat": "Ask which day of the month \"Biscuit's Pawtrex\" should be on, without suggesting one: the last \"gave Pawtrex Trio\" was Wed Dec 16, 9:15 PM and the saved next date is Fri Jan 1, 9:00 AM."
+  }
+ },
+ {
+  "id": "stated-repeat-with-day",
+  "from": "bug",
+  "history": [
+   [
+    "user",
+    "When's Biscuit's next pawtrix dose?"
+   ],
+   [
+    "assistant",
+    "Biscuit was given Pawtrex Trio on Dec 16 at 9:15 PM. The saved reminder says the next dose is Jan 1 at 9:00 AM, and it does not repeat."
+   ]
+  ],
+  "text": "Make it monthly on the 16th at 9am",
+  "reads": {
+   "reminders": [
+    {
+     "id": "22222222-2222-2222-2222-222222222222",
+     "what": "Biscuit's Pawtrex",
+     "about": "Biscuit",
+     "next": "Fri Jan 1, 9:00 AM",
+     "repeats": "once",
+     "last_done": null
+    }
+   ],
+   "logs": [
+    {
+     "what": "gave Pawtrex Trio",
+     "about": "Biscuit",
+     "when": "Wed Dec 16, 9:15 PM",
+     "reminder": {
+      "what": "Biscuit's Pawtrex",
+      "next": "Fri Jan 1, 9:00 AM",
+      "repeats": "once"
+     }
+    }
+   ]
+  },
+  "expect": {
+   "call": [
+    "change_reminder_repeat"
+   ],
+   "args": {
+    "repeat": "monthly"
+   },
+   "never": [
+    "change_add_reminder"
+   ],
+   "says": [
+    [
+     "16"
+    ]
+   ]
+  },
+  "should": "Set the saved reminder to every month from Sat Jan 16, 9:00 AM, exactly as said; confirm the next date and the repeat, with undo"
  }
 ]

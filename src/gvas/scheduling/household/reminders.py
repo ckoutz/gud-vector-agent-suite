@@ -5,7 +5,7 @@ is written to Google. Sending is the caller's port; this keeps the schedule."""
 
 import calendar
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from difflib import SequenceMatcher
@@ -46,6 +46,10 @@ class YearlyDate:
     since: int | None
     #: The sticker its label shows (None: the cake or heart).
     sticker: str | None = None
+
+
+#: What set_repeat keeps for undo.
+JsonLike = str | int | None
 
 
 class ReminderError(ValueError):
@@ -419,6 +423,62 @@ class HouseholdReminders:
                 .values(active=False)
             )
         return bool(getattr(result, "rowcount", 0))
+
+    async def set_repeat(
+        self,
+        business_id: UUID,
+        reminder_id: UUID,
+        *,
+        repeat: str,
+        every: int,
+        due_at: datetime | None,
+        zone: ZoneInfo,
+    ) -> tuple[dict[str, JsonLike], datetime] | None:
+        """Makes an active reminder repeat as said, from ``due_at`` or its saved
+        next time. What it was (for undo) and the next time; None if it's gone."""
+
+        if repeat not in REPEATS:
+            raise ReminderError(f"Repeat must be one of {', '.join(REPEATS)}.")
+        if not 1 <= every <= 52:
+            raise ReminderError("Repeat between every 1 and every 52.")
+        if due_at is not None and due_at.tzinfo is None:
+            raise ReminderError("The reminder needs a time.")
+        now = self._clock()
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdReminderRecord, reminder_id, with_for_update=True)
+            if row is None or row.business_id != business_id or not row.active:
+                return None
+            when = (due_at or row.due_at).astimezone(UTC)
+            if when <= now:
+                raise ReminderError("That time has already passed; say the next date.")
+            was: dict[str, JsonLike] = {
+                "repeat": row.repeat, "every": row.every, "anchor_day": row.anchor_day,
+                "due_at": row.due_at.isoformat(),
+            }  # fmt: skip
+            # A monthly one's saved day (the 31st, shown on Feb 28) stays unless a date is said.
+            keeps = due_at is None and row.repeat == MONTHLY and row.anchor_day
+            row.anchor_day = (
+                (row.anchor_day if keeps else when.astimezone(zone).day)
+                if repeat == MONTHLY
+                else None
+            )
+            row.repeat, row.every, row.due_at = repeat, every, when
+        return was, when
+
+    async def put_repeat_back(
+        self, business_id: UUID, reminder_id: UUID, was: Mapping[str, object]
+    ) -> bool:
+        """Undoes set_repeat; False if the reminder has ended since."""
+
+        async with self._sessions() as session, session.begin():
+            row = await session.get(HouseholdReminderRecord, reminder_id, with_for_update=True)
+            if row is None or row.business_id != business_id or not row.active:
+                return False
+            row.repeat, row.every = str(was["repeat"]), int(str(was["every"]))
+            anchor = was.get("anchor_day")
+            row.anchor_day = int(str(anchor)) if anchor is not None else None
+            row.due_at = datetime.fromisoformat(str(was["due_at"]))
+        return True
 
     async def move(
         self, business_id: UUID, reminder_id: UUID, *, due_at: datetime, zone: ZoneInfo

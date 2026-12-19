@@ -31,10 +31,11 @@ PEOPLE = [
 ]
 # The household's changes made at once (with undo); the rest wait for YES.
 INSTANT = frozenset(
-    "change_add_reminder change_add_chore change_start_timer change_stop_timer "
-    "change_add_groceries change_check_groceries change_add_sticker change_add_day_sticker "
-    "change_yearly_sticker change_done_chore change_done_chart_day change_house "
-    "change_house_profile change_log change_add_event change_add_yearly change_move_event".split()
+    "change_add_reminder change_reminder_repeat change_add_chore change_start_timer "
+    "change_stop_timer change_add_groceries change_check_groceries change_add_sticker "
+    "change_add_day_sticker change_yearly_sticker change_done_chore change_done_chart_day "
+    "change_house change_house_profile change_log change_add_event change_add_yearly "
+    "change_move_event".split()
 )
 CANT = re.compile(r"\b(can't|cannot|can not|unable|not able|don't have a (tool|way))\b", re.I)
 
@@ -65,6 +66,8 @@ def oma_tools() -> list[dict[str, Any]]:
 def canned(case: dict[str, Any], name: str, args: dict[str, Any]) -> Any:
     if name == "people":
         return PEOPLE
+    if name in case.get("refuses", {}):
+        return {"error": case["refuses"][name]}
     if name.startswith("change_"):
         what = next((str(args[k]) for k in ("title", "what", "items", "label") if args.get(k)), "")
         said = f"{name.removeprefix('change_').replace('_', ' ')}: {what}"
