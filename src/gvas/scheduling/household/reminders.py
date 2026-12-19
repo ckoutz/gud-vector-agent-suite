@@ -4,9 +4,11 @@ a log records that something was done ("gave the dog his heartworm pill"). Neith
 is written to Google. Sending is the caller's port; this keeps the schedule."""
 
 import calendar
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from difflib import SequenceMatcher
 from typing import Protocol
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -91,6 +93,40 @@ def next_due(
     return datetime.combine(day, local.time(), tzinfo=zone).astimezone(UTC)
 
 
+# Question words a search for a log can carry ("when's Murphy's next dose"), and
+# words that say only it was a medicine, never which one.
+_ASKING = frozenset(
+    "when whens what whats next last dose doses did does get got gave give given giving "
+    "had has have his her their the and for was time due "
+    "pill pills medicine meds tablet tablets chew chews shot shots".split()
+)
+
+
+def log_words(text: str) -> list[str]:
+    """The words a log is found by: lower case, no "'s", no question words."""
+
+    text = text.lower().replace("\u2019", "'").replace("'s", "")
+    return [
+        w
+        for w in re.findall(r"[a-z0-9]+", text)
+        if (len(w) > 2 or any(c.isdigit() for c in w)) and w not in _ASKING
+    ]
+
+
+def words_alike(said: str, kept: str) -> bool:
+    """The same word, or a longer one spelled nearly the same ("simparico")."""
+
+    return said == kept or (
+        min(len(said), len(kept)) >= 5 and SequenceMatcher(None, said, kept).ratio() >= 0.8
+    )
+
+
+def words_matched(said: list[str], kept: list[str]) -> int:
+    """How many of the words said are alike to one kept."""
+
+    return sum(any(words_alike(w, k) for k in kept) for w in said)
+
+
 def repeat_words(repeat: str, every: int) -> str:
     unit = {DAILY: "day", WEEKLY: "week", MONTHLY: "month"}.get(repeat)
     if unit is None:
@@ -117,6 +153,7 @@ class LogEntry:
     text: str
     member: str | None
     logged_at: datetime
+    reminder_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -465,7 +502,9 @@ class HouseholdReminders:
     async def logs(
         self, business_id: UUID, *, search: str = "", limit: int = 10, viewer: UUID | None = None
     ) -> list[LogEntry]:
-        """Recent logs; one made against a private reminder only for its owner."""
+        """Recent logs; one made against a private reminder only for its owner.
+        ``search`` finds a log by any of its words, forgiving a misspelling, and
+        a person's name in it keeps to their logs."""
 
         async with self._sessions() as session:
             names = await self._names(session, business_id)
@@ -483,14 +522,22 @@ class HouseholdReminders:
                     ),
                 )
             )
-            if search.strip():
-                query = query.where(HouseholdLogRecord.text.ilike(f"%{_like(search.strip())}%"))
-            rows = await session.scalars(
-                query.order_by(HouseholdLogRecord.logged_at.desc()).limit(limit)
+            said = search.strip()
+            rows = list(
+                await session.scalars(
+                    query.order_by(HouseholdLogRecord.logged_at.desc()).limit(
+                        _LOGS_SEARCHED if said else limit
+                    )
+                )
             )
+            if said:
+                scores = [_log_score(said, row, names) for row in rows]
+                best = max(scores, default=0)
+                rows = [row for row, score in zip(rows, scores, strict=True)
+                        if score and score == best][:limit]  # fmt: skip
             return [
                 LogEntry(row.id, row.text, names.get(row.member_id) if row.member_id else None,
-                         row.logged_at)
+                         row.logged_at, row.reminder_id)
                 for row in rows
             ]  # fmt: skip
 
@@ -773,5 +820,39 @@ class HouseholdReminders:
             ]
 
 
-def _like(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+_LOGS_SEARCHED = 500
+
+
+def _log_score(search: str, row: HouseholdLogRecord, names: dict[UUID, str]) -> int:
+    """How well a log fits a search: 0 not at all; the most words alike wins."""
+
+    asked = _plain(search)
+    # Longest names first, so "Sam Jr" is not also Sam (unless Sam is named too).
+    about: set[UUID] = set()
+    for m, name in sorted(names.items(), key=lambda item: -len(_plain(item[1]))):
+        if _has_name(asked, name):
+            about.add(m)
+            asked = re.sub(rf"\b{re.escape(_plain(name))}\b", " ", asked)
+    named = {w for m in about for w in _plain(names[m]).split()}
+    words = [w for w in log_words(search) if w not in named]
+    if (
+        about
+        and row.member_id not in about
+        and not any(_has_name(_plain(row.text), names[m]) for m in about)
+    ):
+        return 0
+    if search.lower() in row.text.lower():
+        return max(len(words), 1)
+    if not words:
+        return 1 if about else 0
+    return words_matched(words, log_words(row.text))
+
+
+def _plain(text: str) -> str:
+    text = text.lower().replace("\u2019", "'").replace("'s", "")
+    return " ".join(re.findall(r"[a-z0-9]+", text))
+
+
+def _has_name(text: str, name: str) -> bool:
+    name = _plain(name)
+    return bool(name) and re.search(rf"\b{re.escape(name)}\b", text) is not None
