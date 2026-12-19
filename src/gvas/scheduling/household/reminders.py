@@ -822,26 +822,34 @@ _LOGS_SEARCHED = 500
 def _log_score(search: str, row: HouseholdLogRecord, names: dict[UUID, str]) -> int:
     """How well a log fits a search: 0 not at all; the most words alike wins."""
 
-    if search.lower() in row.text.lower():
-        return _WHOLE_SEARCH
-    asked = " ".join(log_words(search))
-    about = {m for m, name in names.items() if _has_name(asked, name)}
-    named = {w for m in about for w in log_words(names[m])}
+    asked = _plain(search)
+    found = {m: _plain(name) for m, name in names.items() if _has_name(asked, name)}
+    # "Sam Jr" is not also Sam.
+    about = {
+        m
+        for m, name in found.items()
+        if not any(name != other and _has_name(other, name) for other in found.values())
+    }
+    named = {w for m in about for w in _plain(names[m]).split()}
     words = [w for w in log_words(search) if w not in named]
     if (
         about
         and row.member_id not in about
-        and not any(_has_name(row.text.lower(), names[m]) for m in about)
+        and not any(_has_name(_plain(row.text), names[m]) for m in about)
     ):
         return 0
+    if search.lower() in row.text.lower():
+        return max(len(words), 1)
     if not words:
         return 1 if about else 0
     return words_matched(words, log_words(row.text))
 
 
-_WHOLE_SEARCH = 1_000
+def _plain(text: str) -> str:
+    text = text.lower().replace("\u2019", "'").replace("'s", "")
+    return " ".join(re.findall(r"[a-z0-9]+", text))
 
 
 def _has_name(text: str, name: str) -> bool:
-    words = log_words(name)
-    return bool(words) and re.search(rf"\b{re.escape(' '.join(words))}\b", text) is not None
+    name = _plain(name)
+    return bool(name) and re.search(rf"\b{re.escape(name)}\b", text) is not None

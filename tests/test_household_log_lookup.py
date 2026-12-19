@@ -123,3 +123,28 @@ async def test_the_closest_log_and_reminder_win_over_a_shared_word_like_pill(
     tools = MomBotReadTools(factory, now=clock)
     [entry] = await tools.run(business, "logs", {"search": "heartworm"})
     assert entry["reminder"]["what"] == "Murphy's heartworm pill"
+
+
+@pytest.mark.asyncio
+async def test_a_newer_misspelled_log_still_counts_and_a_junior_is_not_his_father(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 1, 9, tzinfo=LA))
+    business_id, ids = await _household(factory, clock)
+    calendar = HouseholdCalendar(factory, clock=clock)
+    sam = await calendar.add_member(business_id, name="Sam", time_zone="America/Los_Angeles")
+    junior = await calendar.add_member(business_id, name="Sam Jr", time_zone="America/Los_Angeles")
+    reminders = HouseholdReminders(factory, clock=clock)
+    await reminders.log(business_id, "gave Pawtrex Trio", member_id=ids["Murphy"])
+    await reminders.log(business_id, "allergy syrup", member_id=sam)
+    clock.advance(timedelta(days=30))
+    await reminders.log(business_id, "gave pawtrix trio", member_id=ids["Murphy"])
+    await reminders.log(business_id, "allergy syrup", member_id=junior)
+
+    newest, older = await reminders.logs(business_id, search="Pawtrex")
+    assert (newest.text, older.text) == ("gave pawtrix trio", "gave Pawtrex Trio")
+    [mine] = await reminders.logs(business_id, search="Sam's allergy syrup")
+    assert mine.member == "Sam"
+    [his] = await reminders.logs(business_id, search="Sam Jr allergy syrup")
+    assert his.member == "Sam Jr"
