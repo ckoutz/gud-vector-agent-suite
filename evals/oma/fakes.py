@@ -14,11 +14,20 @@ def _calls(case: dict[str, Any]) -> list[Message]:
     wanted = expect.get("call", [])
     if not wanted:
         return []
-    args = {key: value for key, value in expect.get("args", {}).items()}
+    args = dict(expect.get("args", {}))
+    each = (
+        [
+            dict(zip(expect["each"], row, strict=True))
+            for row in zip(*expect["each"].values(), strict=True)
+        ]
+        if expect.get("each")
+        else []
+    )
+    calls = [{**args, **extra} for extra in each] or [args] * expect.get("times", 1)
     return [
         {"id": f"call-{n}", "type": "function",
-         "function": {"name": wanted[0], "arguments": json.dumps(args)}}
-        for n in range(expect.get("times", 1))
+         "function": {"name": wanted[0], "arguments": json.dumps(one)}}
+        for n, one in enumerate(calls)
     ]  # fmt: skip
 
 

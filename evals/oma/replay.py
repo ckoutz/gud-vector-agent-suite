@@ -156,6 +156,11 @@ def grade(case: dict[str, Any], result: Result) -> Grade:
         got = [str(args.get(key)) for name, args in result.calls if name in wanted]
         if not any(value.lower() in g.lower() for g in got):
             why.append(f"{key} not {value!r} (got {got})")
+    for key, values in expect.get("each", {}).items():
+        got = [str(args.get(key)) for name, args in result.calls if name in wanted]
+        for value in values:
+            if not any(g.startswith(value) for g in got):
+                why.append(f"no call with {key} {value!r}")
     if expect.get("notabout") and any(
         args.get("about") == expect["notabout"] for _, args in result.calls
     ):
