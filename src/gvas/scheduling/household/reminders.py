@@ -570,6 +570,8 @@ class HouseholdReminders:
                     )  # fmt: skip
                     if following is not None and following > now:
                         due_was, reminder.due_at = reminder.due_at, following
+                        # The text before this dose is answered.
+                        reminder.last_sent_at = None
                         if reminder.repeat == MONTHLY:
                             reminder.anchor_day = at.astimezone(zone).day
                 # One counted from its logs keeps its latest dose (a backfill doesn't move it).

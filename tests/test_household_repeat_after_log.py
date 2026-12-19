@@ -14,6 +14,7 @@ from gvas.composition.household_tools import (
 )
 from gvas.composition.pilot import HOUSE_ONLY_TOOLS
 from gvas.domain.owner_assistant import OwnerChangeRefusedError
+from gvas.scheduling.household.records import HouseholdReminderRecord
 from gvas.scheduling.household.reminders import (
     MONTHLY,
     ONCE,
@@ -108,6 +109,21 @@ async def test_monthly_after_the_last_dose_follows_each_logged_dose(
     assert await log.undo(business, late) == 'Took back "gave Murphy his Simparica".'
     [back] = await reminders.reminders(business_id)
     assert back.due_at == datetime(2027, 1, 16, 9, tzinfo=LA)
+
+    # Texted at 9, then logged that evening as given at 8 that morning: answered, not "no dose".
+    async with factory() as session, session.begin():
+        row = await session.get(HouseholdReminderRecord, pill)
+        assert row is not None
+        row.last_sent_at = datetime(2027, 1, 16, 9, tzinfo=LA)
+    clock.now = datetime(2027, 1, 16, 20, tzinfo=LA)
+    [texted] = await reminders.reminders(business_id)
+    assert "no dose logged since" in _next(texted, LA)
+    given = await reminders.log(
+        business_id, "Simparica", reminder_id=pill, logged_at=datetime(2027, 1, 16, 8, tzinfo=LA)
+    )
+    [answered] = await reminders.reminders(business_id)
+    assert _next(answered, LA) == "Tue Feb 16, 9:00 AM"
+    await reminders.unlog(business_id, given)
 
     # An early dose moves it earlier.
     clock.now = datetime(2027, 1, 10, 8, tzinfo=LA)
