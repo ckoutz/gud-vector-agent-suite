@@ -164,6 +164,7 @@ class Reminder:
     #: Its next time counts from each time it's logged done.
     follows_log: bool = False
     active: bool = True
+    last_sent_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -412,7 +413,7 @@ class HouseholdReminders:
                 Reminder(
                     row.id, row.title, names.get(row.member_id) if row.member_id else None,
                     row.due_at, row.repeat, row.every, row.last_done_at, row.private_to,
-                    row.follows_log,
+                    row.follows_log, last_sent_at=row.last_sent_at,
                 )
                 for row in rows
             ]  # fmt: skip
@@ -428,7 +429,7 @@ class HouseholdReminders:
         member = names.get(row.member_id) if row.member_id else None
         return Reminder(
             row.id, row.title, member, row.due_at, row.repeat, row.every, row.last_done_at,
-            follows_log=row.follows_log, active=row.active,
+            follows_log=row.follows_log, active=row.active, last_sent_at=row.last_sent_at,
         )  # fmt: skip
 
     async def cancel(self, business_id: UUID, reminder_id: UUID) -> bool:

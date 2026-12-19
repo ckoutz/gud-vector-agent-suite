@@ -183,17 +183,20 @@ async def test_counting_from_a_dose_long_past_asks_for_the_next_date(
     assert saved.repeat == ONCE
 
 
-def test_a_texted_dose_not_logged_yet_is_still_due_from_the_last_one() -> None:
+def test_a_texted_dose_not_logged_yet_says_so() -> None:
+    from dataclasses import replace
     from uuid import uuid4
 
     texted = Reminder(
         uuid4(), "Murphy's Simparica", "Murphy", datetime(2027, 2, 16, 9, tzinfo=LA), MONTHLY, 1,
         datetime(2026, 12, 16, 21, 15, tzinfo=LA), follows_log=True,
+        last_sent_at=datetime(2027, 1, 16, 9, tzinfo=LA),
     )  # fmt: skip
-    assert _next(texted, LA) == "Sat Jan 16, 9:00 AM (texted, not logged yet)"
-    logged = Reminder(**{**{f: getattr(texted, f) for f in texted.__slots__},
-                         "last_done_at": datetime(2027, 1, 16, 8, tzinfo=LA)})  # fmt: skip
+    assert _next(texted, LA) == (
+        "Tue Feb 16, 9:00 AM (texted Sat Jan 16, 9:00 AM, no dose logged since)"
+    )
+    logged = replace(texted, last_done_at=datetime(2027, 1, 16, 10, tzinfo=LA))
     assert _next(logged, LA) == "Tue Feb 16, 9:00 AM"
-    plain = Reminder(**{**{f: getattr(texted, f) for f in texted.__slots__},
-                        "follows_log": False})  # fmt: skip
-    assert _next(plain, LA) == "Tue Feb 16, 9:00 AM"
+    # Moved later by hand and never texted: just the new date.
+    assert _next(replace(texted, last_sent_at=None), LA) == "Tue Feb 16, 9:00 AM"
+    assert _next(replace(texted, follows_log=False), LA) == "Tue Feb 16, 9:00 AM"

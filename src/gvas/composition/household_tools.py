@@ -405,14 +405,14 @@ def _repeats(r: Reminder) -> str:
 
 
 def _next(r: Reminder, zone: ZoneInfo) -> str:
-    """Its next time; one counted from its logs that was texted with no dose
-    logged since is still due from the last dose, not the month after."""
+    """Its next time; for one counted from its logs that was texted with no dose
+    logged since, it says so (the dose is still due)."""
 
-    if r.follows_log and r.last_done_at:
-        due = after_log(r.last_done_at, at=r.due_at, repeat=r.repeat, every=r.every, zone=zone)
-        if due is not None and due < r.due_at:
-            return f"{_say(due, zone)} (texted, not logged yet)"
-    return _say(r.due_at, zone)
+    said = _say(r.due_at, zone)
+    sent = r.last_sent_at
+    if r.follows_log and sent and (r.last_done_at is None or sent > r.last_done_at):
+        return f"{said} (texted {_say(sent, zone)}, no dose logged since)"
+    return said
 
 
 def _reminder_for(entry: LogEntry, saved: list[Reminder], zone: ZoneInfo) -> JsonValue:
