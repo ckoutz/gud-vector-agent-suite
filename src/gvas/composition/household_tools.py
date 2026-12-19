@@ -404,6 +404,17 @@ def _repeats(r: Reminder) -> str:
     return f"{said}, counted from each time it's logged" if r.follows_log else said
 
 
+def _next(r: Reminder, zone: ZoneInfo) -> str:
+    """Its next time; one counted from its logs that was texted with no dose
+    logged since is still due from the last dose, not the month after."""
+
+    if r.follows_log and r.last_done_at:
+        due = after_log(r.last_done_at, at=r.due_at, repeat=r.repeat, every=r.every, zone=zone)
+        if due is not None and due < r.due_at:
+            return f"{_say(due, zone)} (texted, not logged yet)"
+    return _say(r.due_at, zone)
+
+
 def _reminder_for(entry: LogEntry, saved: list[Reminder], zone: ZoneInfo) -> JsonValue:
     """The reminder a log was made against, else the same one's saved reminder
     ("gave Simparica Trio" for Murphy and "Murphy's Simparica")."""
@@ -412,7 +423,7 @@ def _reminder_for(entry: LogEntry, saved: list[Reminder], zone: ZoneInfo) -> Jso
     done = [w for w in log_words(entry.text) if w not in whose]
 
     def said(r: Reminder) -> dict[str, JsonValue]:
-        return {"what": r.title, "next": _say(r.due_at, zone),
+        return {"what": r.title, "next": _next(r, zone),
                 "repeats": _repeats(r)}  # fmt: skip
 
     scored = [(words_matched(done, log_words(r.title)), r) for r in saved
@@ -467,7 +478,7 @@ class MomBotReadTools:
         if name == "reminders":
             return [
                 {"id": str(item.id), "what": item.title, "about": item.member,
-                 "next": _say(item.due_at, zone), "repeats": _repeats(item),
+                 "next": _next(item, zone), "repeats": _repeats(item),
                  "last_done": _say(item.last_done_at, zone) if item.last_done_at else None}
                 for item in await self._reminders.reminders(household, viewer=SENDER.get())
             ]  # fmt: skip

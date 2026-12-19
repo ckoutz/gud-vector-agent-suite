@@ -6,10 +6,21 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.composition.household_tools import LogDone, RepeatAfterLog, mom_bot_change_tools
+from gvas.composition.household_tools import (
+    LogDone,
+    RepeatAfterLog,
+    _next,
+    mom_bot_change_tools,
+)
 from gvas.composition.pilot import HOUSE_ONLY_TOOLS
 from gvas.domain.owner_assistant import OwnerChangeRefusedError
-from gvas.scheduling.household.reminders import MONTHLY, ONCE, HouseholdReminders, after_log
+from gvas.scheduling.household.reminders import (
+    MONTHLY,
+    ONCE,
+    HouseholdReminders,
+    Reminder,
+    after_log,
+)
 from scheduling_fixtures import Clock
 from test_household_reminders import _household
 
@@ -170,3 +181,19 @@ async def test_counting_from_a_dose_long_past_asks_for_the_next_date(
     assert "every 3 months" in plan.summary and "next Tue Jan 19, 9:00 AM" in plan.summary
     [saved] = await reminders.reminders(business_id)
     assert saved.repeat == ONCE
+
+
+def test_a_texted_dose_not_logged_yet_is_still_due_from_the_last_one() -> None:
+    from uuid import uuid4
+
+    texted = Reminder(
+        uuid4(), "Murphy's Simparica", "Murphy", datetime(2027, 2, 16, 9, tzinfo=LA), MONTHLY, 1,
+        datetime(2026, 12, 16, 21, 15, tzinfo=LA), follows_log=True,
+    )  # fmt: skip
+    assert _next(texted, LA) == "Sat Jan 16, 9:00 AM (texted, not logged yet)"
+    logged = Reminder(**{**{f: getattr(texted, f) for f in texted.__slots__},
+                         "last_done_at": datetime(2027, 1, 16, 8, tzinfo=LA)})  # fmt: skip
+    assert _next(logged, LA) == "Tue Feb 16, 9:00 AM"
+    plain = Reminder(**{**{f: getattr(texted, f) for f in texted.__slots__},
+                        "follows_log": False})  # fmt: skip
+    assert _next(plain, LA) == "Tue Feb 16, 9:00 AM"
