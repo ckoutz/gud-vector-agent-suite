@@ -18,11 +18,12 @@ from pathlib import Path
 from typing import Any
 
 from gvas.composition.household_tools import MOM_BOT_PROMPT, READ_TOOLS, mom_bot_change_tools
+from gvas.domain.owner_assistant import OWNER_ASSISTANT_MAX_TOOL_ROUNDS
 
 CASES = Path(__file__).parent / "cases"
 NOW = "Friday 2026-12-18, 7:00 PM PST"
 HOUSEHOLD = "The Alex household"
-MAX_ROUNDS = 4
+MAX_ROUNDS = OWNER_ASSISTANT_MAX_TOOL_ROUNDS
 PEOPLE = [
     {"name": "Alex", "also_called": ["Alexander"]},
     {"name": "Sam", "also_called": []},
