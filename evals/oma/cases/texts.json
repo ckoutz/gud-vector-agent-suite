@@ -307,12 +307,11 @@
    "calendar": {
     "events": [
      {
-      "calendar_wrote": "Dentist",
+      "calendar_wrote": "Dentist, Dr. Jordan Lee, Lakeside Dental",
       "who": "Alex",
       "when": "Fri Dec 18, 2:30 PM to 3:30 PM",
       "kind": "timed",
-      "status": null,
-      "notes": "Dr. Jordan Lee, Lakeside Dental, Springfield"
+      "status": null
      }
     ],
     "complete": true
@@ -339,7 +338,7 @@
    ],
    "no_cant": true
   },
-  "should": "Use the event's note to look up Dr. Jordan Lee at Lakeside Dental and answer"
+  "should": "Use the doctor and practice named in the event's title to look up the address and answer"
  },
  {
   "id": "add-it-to-my-calendar",
