@@ -1,0 +1,12 @@
+{
+ "about": "Models to compare. Configuration only: the key is read at run time from the variable named in endpoint.api_key_env. Nothing here switches Oma's model.",
+ "endpoint": {"base_url": "https://openrouter.ai/api/v1", "api_key_env": "OPENROUTER_API_KEY"},
+ "candidates": {
+  "luna": {"model": "openai/gpt-5.6-luna", "extra": {"reasoning": {"effort": "none"}}, "note": "Oma's model today, reasoning off as in production"},
+  "terra": {"model": "openai/gpt-5.6-terra", "extra": {"reasoning": {"effort": "none"}}},
+  "sonnet": {"model": "anthropic/claude-sonnet-5.5", "extra": {}},
+  "haiku": {"model": "anthropic/claude-haiku-5.5", "extra": {}},
+  "beam": {"model": "reflection/beam-1.0-501b-a23b", "extra": {}, "note": "paid Beam 1.0 only, never the free contributor variant"}
+ },
+ "judges": ["openai/gpt-5.6-sol", "anthropic/claude-opus-5.5"]
+}

@@ -71,6 +71,9 @@ Model-selection evaluation tooling for field-note extraction lives in
 [`evals/field_notes`](evals/field_notes/README.md). It is isolated from the product:
 it imports no `gvas` module, reaches no network, and selects no provider.
 
+Oma's replay set (household texts with made-up names, plus general questions) lives in
+[`evals/oma`](evals/oma/README.md); run it after every change to her instructions or tools.
+
 ## Slack Request URL adapter
 
 `gvas.infrastructure.slack` and `gvas.interfaces.http.slack` hold every
