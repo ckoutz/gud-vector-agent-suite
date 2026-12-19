@@ -71,6 +71,17 @@ async def test_monthly_after_the_last_dose_follows_each_logged_dose(
     [saved] = await reminders.reminders(business_id)
     assert (saved.id, saved.repeat, saved.every, saved.follows_log) == (pill, MONTHLY, 1, True)
     assert saved.due_at == datetime(2027, 1, 16, 9, tzinfo=LA)
+    assert saved.last_done_at == datetime(2026, 12, 16, 21, 15, tzinfo=LA)
+
+    # Backfilled older doses never move it.
+    for day in (10, 14):
+        await reminders.log(
+            business_id, "Simparica", reminder_id=pill,
+            logged_at=datetime(2026, 12, day, 8, tzinfo=LA),
+        )  # fmt: skip
+        [same] = await reminders.reminders(business_id)
+        assert same.due_at == datetime(2027, 1, 16, 9, tzinfo=LA)
+        assert same.last_done_at == datetime(2026, 12, 16, 21, 15, tzinfo=LA)
 
     log = LogDone(reminders)
     # A late dose, said without naming the reminder: the next one moves to a month after it.

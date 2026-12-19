@@ -488,6 +488,9 @@ class HouseholdReminders:
                 row.anchor_day = follows.astimezone(zone).day
             row.repeat, row.every, row.due_at = repeat, every, when
             row.follows_log = follows is not None and repeat != ONCE
+            if row.follows_log and follows is not None:
+                at = follows.astimezone(UTC)
+                row.last_done_at = max(row.last_done_at or at, at)
         return was, when
 
     async def put_repeat_back(
@@ -568,7 +571,9 @@ class HouseholdReminders:
                         due_was, reminder.due_at = reminder.due_at, following
                         if reminder.repeat == MONTHLY:
                             reminder.anchor_day = at.astimezone(zone).day
-                reminder.last_done_at = at
+                # One counted from its logs keeps its latest dose (a backfill doesn't move it).
+                if latest or not reminder.follows_log:
+                    reminder.last_done_at = at
                 member_id = member_id or reminder.member_id
             session.add(
                 HouseholdLogRecord(
