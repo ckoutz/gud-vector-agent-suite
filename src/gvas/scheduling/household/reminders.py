@@ -455,8 +455,14 @@ class HouseholdReminders:
                 "repeat": row.repeat, "every": row.every, "anchor_day": row.anchor_day,
                 "due_at": row.due_at.isoformat(),
             }  # fmt: skip
+            # A monthly one's saved day (the 31st, shown on Feb 28) stays unless a date is said.
+            keeps = due_at is None and row.repeat == MONTHLY and row.anchor_day
+            row.anchor_day = (
+                (row.anchor_day if keeps else when.astimezone(zone).day)
+                if repeat == MONTHLY
+                else None
+            )
             row.repeat, row.every, row.due_at = repeat, every, when
-            row.anchor_day = when.astimezone(zone).day if repeat == MONTHLY else None
         return was, when
 
     async def put_repeat_back(
