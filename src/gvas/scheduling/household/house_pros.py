@@ -21,12 +21,13 @@ from gvas.scheduling.household.house import HouseError, HouseholdHouse, HousePro
 from gvas.scheduling.household.house_details import (
     DIY,
     LEAD_BEFORE,
+    PRO,
     TRADES,
     Trade,
     detail,
     lead_flag,
 )
-from gvas.scheduling.household.house_jobs import HouseItem
+from gvas.scheduling.household.house_jobs import Detail, HouseItem
 from gvas.scheduling.household.records import HouseholdHouseProsRecord
 from gvas.scheduling.household.reminders import HouseholdReminders
 
@@ -104,6 +105,23 @@ def clean_pros(raw: object) -> tuple[Pro, ...]:
         if len(out) == MOST:
             break
     return tuple(out)
+
+
+#: Trades whose work can disturb old paint, so a pre-1978 house asks for RRP.
+LEAD_TRADES = frozenset({"painter", "general", "stucco"})
+
+
+def asked_job(trade: str, what: str) -> HouseItem:
+    """A job asked about by text that isn't on the house list ("find a plumber
+    for the kitchen sink"), so the reply and draft read like a listed one."""
+
+    name = " ".join(what.split())[:80] or f"{TRADES[trade].name} work"
+    return HouseItem(
+        key=f"asked:{trade}", name=name[0].upper() + name[1:], group="asked", every=0,
+        low=0, high=0, reason="", source="asked by text",
+        detail=Detail(how="", diy="", hired="", who=PRO, trade=trade,
+                      lead=trade in LEAD_TRADES),
+    )  # fmt: skip
 
 
 def needs_pro(item: HouseItem) -> bool:
@@ -229,7 +247,14 @@ class HouseholdHousePros:
             raise HouseError("I don't have that house job.")
         if not needs_pro(item):
             raise HouseError(f'"{item.name}" is a DIY job; no pro needed.')
-        trade = TRADES[detail(item).trade]
+        return await self.find_trade(business_id, detail(item).trade, profile, again=again)
+
+    async def find_trade(
+        self, business_id: UUID, key: str, profile: HouseProfile, *, again: bool = False
+    ) -> ProList:
+        """Up to 3 pros of one trade near the house, kept per trade for KEEP."""
+
+        trade = TRADES[key]
         near = profile.near
         now = self._clock()
         async with self._sessions() as session:

@@ -238,6 +238,48 @@ async def test_profile_fixed_button_and_pros_on_the_house_page(
 
 
 @pytest.mark.asyncio
+async def test_pros_by_text_for_a_job_not_on_the_house_list(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(_at(9))
+    business_id, _ids = await _household(factory, clock)
+    await keep_fake_list(factory, business_id)
+    await HouseholdHouse(factory, clock=clock).set_profile(
+        business_id, zip="12345", city="Springfield", state="CA", built=1950
+    )
+    finder = Finder()
+    tools = MomBotReadTools(factory, now=clock, pros=finder)
+    business = type("B", (), {"business_id": business_id})()
+
+    asked = {"job": "", "trade": "plumber", "what": "kitchen sink clog", "again": False}
+    read = await tools.run(business, "house_pros", asked)
+    assert read["text"].startswith('Plumbers near 12345 for "Kitchen sink clog":')
+    assert "1. Diablo Plumbing" in read["text"] and "Names to check" in read["text"]
+    assert len(read["text"]) < 640 and "RRP" not in read["text"]
+    assert read["draft"].startswith("Hi, I'm looking for a quote: kitchen sink clog at our")
+    assert finder.calls == [("plumber", "Springfield, CA 12345")]
+    # The same trade's names are kept, as for a house job.
+    await tools.run(business, "house_pros", {"job": "tub_drain", "again": False})
+    assert len(finder.calls) == 1
+
+    # Painting an old house asks for lead-safe work.
+    paint = await tools.run(
+        business, "house_pros", {"job": "", "trade": "painter", "what": "", "again": False}
+    )
+    assert paint["text"].startswith('Painters near 12345 for "Painter work":')
+    assert "lead-safe (RRP)" in paint["text"] and "RRP" in paint["draft"]
+
+    # A house job key still wins; with neither, she's told what to give.
+    listed = await tools.run(
+        business, "house_pros", {"job": "roof_check", "trade": "plumber", "what": "x"}
+    )
+    assert "Roofer" in listed["text"]
+    nothing = await tools.run(business, "house_pros", {"job": "", "trade": "wizard"})
+    assert "give the `trade` and `what`" in nothing["error"]
+
+
+@pytest.mark.asyncio
 async def test_the_finder_reads_the_web_search_answer() -> None:
     seen: list[dict[str, Any]] = []
 
