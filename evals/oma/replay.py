@@ -112,10 +112,14 @@ async def replay(case: dict[str, Any], complete: Complete, clock: Callable[[], f
                 try:
                     args = json.loads(call["function"].get("arguments") or "{}")
                 except json.JSONDecodeError:
-                    args = {}
-                result.calls.append((name, args))
+                    args = None
+                if isinstance(args, dict):  # as production: a malformed call does nothing
+                    result.calls.append((name, args))
+                    answer = canned(case, name, args)
+                else:
+                    answer = {"error": "arguments must be a JSON object"}
                 messages.append({"role": "tool", "tool_call_id": call["id"],
-                                 "content": json.dumps(canned(case, name, args))})  # fmt: skip
+                                 "content": json.dumps(answer)})  # fmt: skip
     except Exception as error:  # noqa: BLE001 - one model failing is a score, not a crash
         result.error = repr(error)[:300]
     result.seconds = clock() - started
