@@ -99,7 +99,7 @@ from gvas.scheduling.household.reminders import (
     may_text,
     quiet_send_time,
     repeat_words,
-    words_alike,
+    words_matched,
 )
 from gvas.scheduling.household.routines import (
     ChoreDay,
@@ -358,16 +358,15 @@ def _reminder_for(entry: LogEntry, saved: list[Reminder], zone: ZoneInfo) -> Jso
     """The reminder a log was made against, else the same one's saved reminder
     ("gave Simparica Trio" for Murphy and "Murphy's Simparica")."""
 
-    done = set(log_words(entry.text)) - {(entry.member or "").lower()}
-    found = next((r for r in saved if r.id == entry.reminder_id), None) or next(
-        (
-            r
-            for r in saved
-            if r.member == entry.member
-            and any(words_alike(w, d) for w in log_words(r.title) for d in done)
-        ),
-        None,
-    )
+    whose = set(log_words(entry.member or ""))
+    done = [w for w in log_words(entry.text) if w not in whose]
+    found = next((r for r in saved if r.id == entry.reminder_id), None)
+    if found is None:
+        scored = [(words_matched(done, log_words(r.title)), r) for r in saved
+                  if r.member == entry.member]  # fmt: skip
+        score, found = max(scored, key=lambda pair: pair[0], default=(0, None))
+        if not score:
+            return None
     if found is None:
         return None
     return {"what": found.title, "next": _say(found.due_at, zone),

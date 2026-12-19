@@ -93,10 +93,12 @@ def next_due(
     return datetime.combine(day, local.time(), tzinfo=zone).astimezone(UTC)
 
 
-# Question words a search for a log can carry ("when's Murphy's next dose").
+# Question words a search for a log can carry ("when's Murphy's next dose"), and
+# words that say only it was a medicine, never which one.
 _ASKING = frozenset(
     "when whens what whats next last dose doses did does get got gave give given giving "
-    "had has have his her their the and for was time due".split()
+    "had has have his her their the and for was time due "
+    "pill pills medicine meds tablet tablets chew chews shot shots".split()
 )
 
 
@@ -113,6 +115,12 @@ def words_alike(said: str, kept: str) -> bool:
     return said == kept or (
         min(len(said), len(kept)) >= 5 and SequenceMatcher(None, said, kept).ratio() >= 0.8
     )
+
+
+def words_matched(said: list[str], kept: list[str]) -> int:
+    """How many of the words said are alike to one kept."""
+
+    return sum(any(words_alike(w, k) for k in kept) for w in said)
 
 
 def repeat_words(repeat: str, every: int) -> str:
@@ -519,7 +527,10 @@ class HouseholdReminders:
                 )
             )
             if said:
-                rows = [row for row in rows if _log_found(said, row, names)][:limit]
+                scores = [_log_score(said, row, names) for row in rows]
+                best = max(scores, default=0)
+                rows = [row for row, score in zip(rows, scores, strict=True)
+                        if score and score == best][:limit]  # fmt: skip
             return [
                 LogEntry(row.id, row.text, names.get(row.member_id) if row.member_id else None,
                          row.logged_at, row.reminder_id)
@@ -808,16 +819,29 @@ class HouseholdReminders:
 _LOGS_SEARCHED = 500
 
 
-def _log_found(search: str, row: HouseholdLogRecord, names: dict[UUID, str]) -> bool:
+def _log_score(search: str, row: HouseholdLogRecord, names: dict[UUID, str]) -> int:
+    """How well a log fits a search: 0 not at all; the most words alike wins."""
+
     if search.lower() in row.text.lower():
-        return True
-    people = {name.lower(): member for member, name in names.items()}
-    said = log_words(search)
-    about = {people[w] for w in said if w in people}
-    words = [w for w in said if w not in people]
-    kept = log_words(row.text)
-    if about and row.member_id not in about and not {names[m].lower() for m in about} & set(kept):
-        return False
+        return _WHOLE_SEARCH
+    asked = " ".join(log_words(search))
+    about = {m for m, name in names.items() if _has_name(asked, name)}
+    named = {w for m in about for w in log_words(names[m])}
+    words = [w for w in log_words(search) if w not in named]
+    if (
+        about
+        and row.member_id not in about
+        and not any(_has_name(row.text.lower(), names[m]) for m in about)
+    ):
+        return 0
     if not words:
-        return bool(about)
-    return any(words_alike(w, k) for w in words for k in kept)
+        return 1 if about else 0
+    return words_matched(words, log_words(row.text))
+
+
+_WHOLE_SEARCH = 1_000
+
+
+def _has_name(text: str, name: str) -> bool:
+    words = log_words(name)
+    return bool(words) and re.search(rf"\b{re.escape(' '.join(words))}\b", text) is not None

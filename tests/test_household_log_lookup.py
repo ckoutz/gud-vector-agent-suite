@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.composition.household_tools import READ_TOOLS, MomBotReadTools
+from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.reminders import MONTHLY, ONCE, HouseholdReminders
 from scheduling_fixtures import Clock
 from test_household_reminders import _household
@@ -84,3 +85,41 @@ async def test_next_dose_gives_a_date_only_from_a_saved_reminder(
     newest, _ = await asked()
     assert newest["reminder"]["what"] == "Murphy's flea pill"
     assert newest["reminder"]["repeats"] == "every month"
+
+
+@pytest.mark.asyncio
+async def test_the_closest_log_and_reminder_win_over_a_shared_word_like_pill(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 1, 9, tzinfo=LA))
+    business_id, ids = await _household(factory, clock)
+    pal = await HouseholdCalendar(factory, clock=clock).add_member(
+        business_id, name="Mary Jane", time_zone="America/Los_Angeles"
+    )
+    reminders = HouseholdReminders(factory, clock=clock)
+    await reminders.add(
+        business_id, title="Murphy's flea pill", due_at=datetime(2026, 12, 5, 9, tzinfo=LA),
+        repeat=MONTHLY, member_id=ids["Murphy"], zone=LA,
+    )  # fmt: skip
+    await reminders.add(
+        business_id, title="Murphy's heartworm pill", due_at=datetime(2026, 12, 20, 9, tzinfo=LA),
+        repeat=MONTHLY, member_id=ids["Murphy"], zone=LA,
+    )  # fmt: skip
+    await reminders.log(business_id, "gave heartworm pill", member_id=ids["Murphy"])
+    for _ in range(12):
+        clock.advance(timedelta(hours=1))
+        await reminders.log(business_id, "gave flea pill", member_id=ids["Murphy"])
+    await reminders.log(business_id, "walked the dog", member_id=pal)
+
+    [heartworm] = await reminders.logs(business_id, search="Murphy's heartworm pill")
+    assert heartworm.text == "gave heartworm pill"
+    assert [e.text for e in await reminders.logs(business_id, search="Mary Jane")] == [
+        "walked the dog"
+    ]
+    assert await reminders.logs(business_id, search="Mary Jane's heartworm") == []
+
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    tools = MomBotReadTools(factory, now=clock)
+    [entry] = await tools.run(business, "logs", {"search": "heartworm"})
+    assert entry["reminder"]["what"] == "Murphy's heartworm pill"
