@@ -111,7 +111,7 @@ def clean_pros(raw: object) -> tuple[Pro, ...]:
 LEAD_TRADES = frozenset({"painter", "general", "stucco"})
 #: Or a job asked about in words like these, whatever the trade.
 LEAD_WORDS = re.compile(
-    r"\b(paint\w*|sand\w*|scrap\w*|strip\w*|demo\w*|tear\w*|window\w*|trim|frames?)\b",
+    r"\b(paint\w*|sand\w*|scrap\w*|stripp\w*|demo\w*|tear\w*|window\w*|trim|frames?)\b",
     re.IGNORECASE,
 )
 
