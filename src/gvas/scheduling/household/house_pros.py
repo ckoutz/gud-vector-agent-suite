@@ -109,6 +109,11 @@ def clean_pros(raw: object) -> tuple[Pro, ...]:
 
 #: Trades whose work can disturb old paint, so a pre-1978 house asks for RRP.
 LEAD_TRADES = frozenset({"painter", "general", "stucco"})
+#: Or a job asked about in words like these, whatever the trade.
+LEAD_WORDS = re.compile(
+    r"\b(paint\w*|sand\w*|scrap\w*|strip\w*|demo\w*|tear\w*|window\w*|trim|frames?)\b",
+    re.IGNORECASE,
+)
 
 
 def asked_job(trade: str, what: str) -> HouseItem:
@@ -120,7 +125,7 @@ def asked_job(trade: str, what: str) -> HouseItem:
         key=f"asked:{trade}", name=name[0].upper() + name[1:], group="asked", every=0,
         low=0, high=0, reason="", source="asked by text",
         detail=Detail(how="", diy="", hired="", who=PRO, trade=trade,
-                      lead=trade in LEAD_TRADES),
+                      lead=trade in LEAD_TRADES or bool(LEAD_WORDS.search(what))),
     )  # fmt: skip
 
 

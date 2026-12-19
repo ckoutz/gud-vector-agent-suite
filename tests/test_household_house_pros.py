@@ -273,6 +273,10 @@ async def test_pros_by_text_for_a_job_not_on_the_house_list(
     assert paint["text"].startswith('Painters near 12345 for "Painter work":')
     assert "lead-safe (RRP)" in paint["text"] and "RRP" in paint["draft"]
 
+    # So does other work that disturbs old paint, whatever the trade.
+    frames = {"job": "", "trade": "glass", "what": "replace the old window frames"}
+    assert "RRP" in (await tools.run(business, "house_pros", frames))["draft"]
+
     # A house job key still wins; with neither, she's told what to give.
     listed = await tools.run(
         business, "house_pros", {"job": "roof_check", "trade": "plumber", "what": "x"}
