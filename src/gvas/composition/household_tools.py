@@ -80,6 +80,7 @@ from gvas.scheduling.household.house_pros import (
 from gvas.scheduling.household.pictures import (
     PICTURE_PREFIX,
     HouseholdPictures,
+    NoRecentPictureError,
     PictureError,
     Processed,
     category_name,
@@ -1248,7 +1249,8 @@ class MakeSticker(_Small, _Change):
         "the cut-out goes up on the Pinboard and is kept in Ours.",
         {"which": {"type": ["string", "null"],
                    "description": "Words naming the picture card, only if they named one; "
-                                  "empty means the picture just texted in."}},
+                                  "empty means the picture just texted in, or else "
+                                  "the newest one from the last day."}},
     )  # fmt: skip
 
     def __init__(self, reminders: HouseholdReminders, pictures: HouseholdPictures) -> None:
@@ -1258,14 +1260,20 @@ class MakeSticker(_Small, _Change):
     async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
         household, _ = await self.household(business)
         which = " ".join(str(args.get("which") or "").split())
+        earlier = False
         try:
-            card = await self._pictures.sticker_candidate(household, which)
+            try:
+                card = await self._pictures.sticker_candidate(household, which)
+            except NoRecentPictureError:
+                card, earlier = await self._pictures.earlier_sticker_candidate(household), True
         except PictureError as error:
             raise OwnerChangeRefusedError(str(error)) from error
         name = card.title or "that picture"
+        arguments: dict[str, JsonValue] = {"card": str(card.id), "name": name}
+        if earlier:
+            arguments["earlier"] = True
         return OwnerChangePlan(
-            summary=f"Make {name} a sticker on the Pinboard?",
-            arguments={"card": str(card.id), "name": name},
+            summary=f"Make {name} a sticker on the Pinboard?", arguments=arguments
         )
 
     async def apply_now(
@@ -1276,6 +1284,8 @@ class MakeSticker(_Small, _Change):
             said, made = await self._pictures.make_sticker(household, UUID(str(arguments["card"])))
         except PictureError as error:
             raise OwnerChangeRefusedError(str(error)) from error
+        if arguments.get("earlier"):
+            said = f"Used your last picture, {arguments['name']}. {said}"
         return said, dict(made)
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
