@@ -17,6 +17,7 @@ from gvas.composition.household_tools import (
 from gvas.composition.pilot import HOUSE_ONLY_TOOLS, _PilotWords
 from gvas.domain.owner_assistant import OwnerChangeRefusedError
 from gvas.scheduling.household.chores import HouseholdChores
+from gvas.scheduling.household.records import HouseholdReminderRecord
 from gvas.scheduling.household.reminders import MONTHLY, ONCE, WEEKLY, HouseholdReminders
 from gvas.scheduling.household.routines import HouseholdChoreRules, weekday_mask
 from scheduling_fixtures import Clock
@@ -285,6 +286,15 @@ async def test_a_stated_repeat_goes_on_the_saved_reminder_and_the_reply_says_wha
         said == 'Done: the reminder "Murphy\'s Simparica" is every month, next Sat Jan 16, 9:00 AM.'
     )
 
+    # A dose logged against the reminder in other words still counts.
+    clock.advance(timedelta(days=1))
+    await reminders.log(
+        business_id, "chewable given", reminder_id=pill,
+        logged_at=datetime(2026, 12, 18, 21, 15, tzinfo=LA),
+    )  # fmt: skip
+    with pytest.raises(OwnerChangeRefusedError, match="chewable given"):
+        await tool.prepare(business, {**monthly, "when": None})
+
     # Nothing saved, so never "Done".
     await reminders.cancel(business_id, pill)
     with pytest.raises(OwnerChangeRefusedError):
@@ -318,3 +328,25 @@ async def test_a_new_reminder_is_confirmed_with_its_date_time_and_repeat(
     with pytest.raises(OwnerChangeRefusedError):
         await tool.apply_now(business, (await tool.prepare(business, once)).arguments)
     assert len(await reminders.reminders(business_id)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_monthly_reminder_keeps_its_saved_day_when_only_the_interval_changes(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2027, 1, 30, 10, tzinfo=LA))
+    business_id, _ = await _household(factory, clock)
+    reminders = HouseholdReminders(factory, clock=clock)
+    rent = await reminders.add(
+        business_id, title="rent", due_at=datetime(2027, 1, 31, 9, tzinfo=LA), repeat=MONTHLY,
+        zone=LA,
+    )  # fmt: skip
+    async with factory() as session, session.begin():
+        row = await session.get(HouseholdReminderRecord, rent)
+        assert row is not None and row.anchor_day == 31
+        row.due_at = datetime(2027, 2, 28, 9, tzinfo=LA)  # sent on Jan 31, next on Feb 28
+    await reminders.set_repeat(business_id, rent, repeat=MONTHLY, every=2, due_at=None, zone=LA)
+    async with factory() as session:
+        row = await session.get(HouseholdReminderRecord, rent)
+        assert row is not None and row.anchor_day == 31

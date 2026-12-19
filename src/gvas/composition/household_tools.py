@@ -808,13 +808,15 @@ class SetReminderRepeat(_Small, _Change):
         the repeat said (monthly, but Jan 1 after a Dec 16 dose); never picks one."""
 
         said = f"{reminder.member}'s {reminder.title}" if reminder.member else reminder.title
-        last = next(
-            (e for e in await self._reminders.logs(household, search=said, limit=1)
-             if e.member == reminder.member),
-            None,
-        )  # fmt: skip
-        if last is None:
+        viewer = SENDER.get()
+        found = [e for e in await self._reminders.logs(household, search=said, limit=1,
+                                                         viewer=viewer)
+                 if e.member == reminder.member]  # fmt: skip
+        found += [e for e in await self._reminders.logs(household, limit=50, viewer=viewer)
+                  if e.reminder_id == reminder.id]  # fmt: skip
+        if not found:
             return
+        last = max(found, key=lambda e: e.logged_at)
         due = next_due(last.logged_at, repeat=repeat, every=every, anchor_day=None, zone=zone)
         if not due or due.astimezone(zone).date() == reminder.due_at.astimezone(zone).date():
             return
