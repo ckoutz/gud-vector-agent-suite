@@ -66,8 +66,8 @@ def oma_tools() -> list[dict[str, Any]]:
 def canned(case: dict[str, Any], name: str, args: dict[str, Any]) -> Any:
     if name == "people":
         return PEOPLE
-    if name in case.get("refuses", {}):
-        return {"error": case["refuses"][name]}
+    if name in case.get("results", {}):
+        return case["results"][name]
     if name.startswith("change_"):
         what = next((str(args[k]) for k in ("title", "what", "items", "label") if args.get(k)), "")
         said = f"{name.removeprefix('change_').replace('_', ' ')}: {what}"

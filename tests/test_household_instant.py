@@ -45,7 +45,7 @@ async def test_done_after_a_reminder_marks_it_off_at_once_and_undo_puts_it_back(
     args = {"what": "take out the trash", "about": None, "reminder_id": str(trash), "when": None}
     plan = await log.prepare(business, args)
     said, made = await log.apply_now(business, plan.arguments)
-    assert said == 'Marked off "take out the trash".'
+    assert said == 'Marked off "take out the trash", Wed Dec 16, 6:01 PM.'
     assert (await reminders.get(business_id, trash)).last_done_at == clock()  # type: ignore[union-attr]
     assert [e.text for e in await reminders.logs(business_id)] == ["take out the trash"]
 
@@ -64,12 +64,13 @@ async def test_done_after_a_reminder_marks_it_off_at_once_and_undo_puts_it_back(
 
     pill = {"what": "gave Murphy his pill", "about": "Murphy", "reminder_id": None, "when": None}
     plan = await log.prepare(business, pill)
-    assert (await log.apply_now(business, plan.arguments))[0] == 'Logged: "gave Murphy his pill".'
+    logged = 'Logged "gave Murphy his pill" for Murphy, Wed Dec 16, 7:01 PM.'
+    assert (await log.apply_now(business, plan.arguments))[0] == logged
 
     assert await _PilotWords(log).instant(business) is False
     await reminders.set_ask_yes(business_id, on=True)
     assert await log.instant(business) is False
-    assert await log.apply(business, plan.arguments) == 'Logged: "gave Murphy his pill".'
+    assert await log.apply(business, plan.arguments) == logged
 
 
 @pytest.mark.asyncio
@@ -88,7 +89,7 @@ async def test_a_chore_is_crossed_off_at_once_and_undo_puts_it_back(
     assert await done.instant(business) is True
     plan = await done.prepare(business, {"chore_id": str(chore)})
     said, made = await done.apply_now(business, plan.arguments)
-    assert said == 'Crossed off "fold the laundry".'
+    assert said == 'Crossed off "fold the laundry" on Cam\'s sticky.'
     [row] = await chores.board(business_id, LA)
     assert row.done_at is not None
     with pytest.raises(OwnerChangeRefusedError, match="crossed off already"):
@@ -121,7 +122,7 @@ async def test_trash_is_out_crosses_off_the_chart_day_at_once_and_undo_puts_it_b
         await done.prepare(business, {"what": "dishes"})
     plan = await done.prepare(business, {"what": "trash"})
     said, made = await done.apply_now(business, plan.arguments)
-    assert said == 'Marked off "Take out the trash".'
+    assert said == 'Marked off "Take out the trash" for Cam on the chore chart, Wed Dec 16.'
     [day] = await rules.today(business_id)
     assert (day.member_id, day.done_at) == (ids["Cam"], clock())
     with pytest.raises(OwnerChangeRefusedError, match="crossed off already"):

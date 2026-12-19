@@ -8,7 +8,7 @@ results.
 
 | Path | What |
 | --- | --- |
-| `cases/texts.json` | One case per real text: earlier texts, canned tool results, what Oma must and must not do, and where the miss came from (`from`). Cases marked `needs_picture` go through the picture path and are read by hand for now. |
+| `cases/texts.json` | One case per real text: earlier texts, canned tool results (`results` overrides what a tool returns, such as a change's own reply or refusal), what Oma must and must not do, and where the miss came from (`from`). Cases marked `needs_picture` go through the picture path and are read by hand for now. |
 | `cases/general.json` | General questions, some mixed with a household action, some that should point to a professional. `rubric` says what a good answer covers. |
 | `replay.py` | Oma's real instructions and tools from the code, the canned tool loop, and the grading. |
 | `fakes.py` | A scripted right answer and a careless one, so the grading is tested without a model. |
