@@ -115,7 +115,7 @@ def asked_job(trade: str, what: str) -> HouseItem:
     """A job asked about by text that isn't on the house list ("find a plumber
     for the kitchen sink"), so the reply and draft read like a listed one."""
 
-    name = " ".join(what.split())[:80] or f"{TRADES[trade].name} work"
+    name = " ".join(what.split())[:200] or f"{TRADES[trade].name} work"
     return HouseItem(
         key=f"asked:{trade}", name=name[0].upper() + name[1:], group="asked", every=0,
         low=0, high=0, reason="", source="asked by text",

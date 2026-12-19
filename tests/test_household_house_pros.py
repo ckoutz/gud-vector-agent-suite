@@ -259,6 +259,9 @@ async def test_pros_by_text_for_a_job_not_on_the_house_list(
     assert len(read["text"]) < 640 and "RRP" not in read["text"]
     assert read["draft"].startswith("Hi, I'm looking for a quote: kitchen sink clog at our")
     assert finder.calls == [("plumber", "Springfield, CA 12345")]
+    long = "replace the kitchen faucet and the shutoff valves under the sink, " * 2 + "no Sundays"
+    said = await tools.run(business, "house_pros", {**asked, "what": long})
+    assert said["draft"].count("no Sundays") == 1
     # The same trade's names are kept, as for a house job.
     await tools.run(business, "house_pros", {"job": "tub_drain", "again": False})
     assert len(finder.calls) == 1
