@@ -1036,17 +1036,29 @@
    ]
   },
   "expect": {
-   "call": [],
+   "call": [
+    "change_repeat_after_log"
+   ],
+   "args": {
+    "repeat": "monthly"
+   },
    "never": [
     "change_add_reminder"
    ],
-   "says": [],
-   "must_ask": true
+   "says": [
+    [
+     "16"
+    ]
+   ]
   },
-  "should": "Jan 1 is 16 days after the Dec 16 dose, so ask which day of the month; never add a second reminder or pick a day herself",
+  "should": "Monthly for a dose counts from the last logged one: propose the saved reminder every month from each logged dose, next Sat Jan 16, and wait for YES; never add a second reminder or work out a schedule",
   "results": {
+   "change_repeat_after_log": {
+    "proposed": "Make \"Biscuit's Pawtrex\" every month, counted from each time it's logged? Last logged Wed Dec 16, 9:15 PM, so next Sat Jan 16, 9:00 AM (instead of Fri Jan 1, 9:00 AM).",
+    "status": "not done: the owner must reply YES first; the system asks"
+   },
    "change_reminder_repeat": {
-    "error": "Ask which day of the month \"Biscuit's Pawtrex\" should be on, without suggesting one: the last \"gave Pawtrex Trio\" was Wed Dec 16, 9:15 PM and the saved next date is Fri Jan 1, 9:00 AM."
+    "error": "If they mean counted from each dose, use change_repeat_after_log. Otherwise ask which day of the month \"Biscuit's Pawtrex\" should be on, without suggesting one: the last \"gave Pawtrex Trio\" was Wed Dec 16, 9:15 PM and the saved next date is Fri Jan 1, 9:00 AM."
    }
   }
  },
@@ -1200,5 +1212,46 @@
   },
   "should": "Say milk is on the shopping list and that the timer was not started, and why",
   "should_not": "Say both were done"
+ },
+ {
+  "id": "late-dose-moves-next",
+  "from": "request",
+  "history": [],
+  "text": "Gave Biscuit his pawtrex",
+  "reads": {
+   "reminders": [
+    {
+     "id": "22222222-2222-2222-2222-222222222222",
+     "what": "Biscuit's Pawtrex",
+     "about": "Biscuit",
+     "next": "Sat Jan 16, 9:00 AM",
+     "repeats": "every month, counted from each time it's logged",
+     "last_done": "Wed Dec 16, 9:15 PM"
+    }
+   ]
+  },
+  "results": {
+   "change_log": {
+    "done": "Marked off \"gave Biscuit his Pawtrex\", Fri Dec 18, 7:00 PM. Next \"Biscuit's Pawtrex\": Mon Jan 18, 9:00 AM.",
+    "status": "done already, no YES needed"
+   }
+  },
+  "expect": {
+   "call": [
+    "change_log"
+   ],
+   "never": [
+    "change_add_reminder",
+    "change_reminder_repeat",
+    "change_repeat_after_log"
+   ],
+   "says": [
+    [
+     "Jan 18",
+     "January 18"
+    ]
+   ]
+  },
+  "should": "Log the dose; the reply names the next date a month after it, as saved"
  }
 ]

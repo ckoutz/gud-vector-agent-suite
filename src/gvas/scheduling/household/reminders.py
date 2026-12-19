@@ -131,6 +131,18 @@ def words_matched(said: list[str], kept: list[str]) -> int:
     return sum(any(words_alike(w, k) for k in kept) for w in said)
 
 
+def after_log(
+    logged_at: datetime, *, at: datetime, repeat: str, every: int, zone: ZoneInfo
+) -> datetime | None:
+    """The time a reminder that follows its log comes next: the repeat after
+    the day it was logged, at the reminder's own time (``at``). A month after
+    Jan 31 is the last day of February."""
+
+    day = logged_at.astimezone(zone).date()
+    start = datetime.combine(day, at.astimezone(zone).time(), tzinfo=zone)
+    return next_due(start, repeat=repeat, every=every, anchor_day=None, zone=zone)
+
+
 def repeat_words(repeat: str, every: int) -> str:
     unit = {DAILY: "day", WEEKLY: "week", MONTHLY: "month"}.get(repeat)
     if unit is None:
@@ -149,6 +161,10 @@ class Reminder:
     last_done_at: datetime | None
     #: The one person it is kept to; None when shared.
     private_to: UUID | None = None
+    #: Its next time counts from each time it's logged done.
+    follows_log: bool = False
+    active: bool = True
+    last_sent_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -397,6 +413,7 @@ class HouseholdReminders:
                 Reminder(
                     row.id, row.title, names.get(row.member_id) if row.member_id else None,
                     row.due_at, row.repeat, row.every, row.last_done_at, row.private_to,
+                    row.follows_log, last_sent_at=row.last_sent_at,
                 )
                 for row in rows
             ]  # fmt: skip
@@ -411,8 +428,9 @@ class HouseholdReminders:
             names = await self._names(session, business_id)
         member = names.get(row.member_id) if row.member_id else None
         return Reminder(
-            row.id, row.title, member, row.due_at, row.repeat, row.every, row.last_done_at
-        )
+            row.id, row.title, member, row.due_at, row.repeat, row.every, row.last_done_at,
+            follows_log=row.follows_log, active=row.active, last_sent_at=row.last_sent_at,
+        )  # fmt: skip
 
     async def cancel(self, business_id: UUID, reminder_id: UUID) -> bool:
         async with self._sessions() as session, session.begin():
@@ -436,9 +454,11 @@ class HouseholdReminders:
         every: int,
         due_at: datetime | None,
         zone: ZoneInfo,
+        follows: datetime | None = None,
     ) -> tuple[dict[str, JsonLike], datetime] | None:
         """Makes an active reminder repeat as said, from ``due_at`` or its saved
-        next time. What it was (for undo) and the next time; None if it's gone."""
+        next time; with ``follows`` (the last log), counted from each log after.
+        What it was (for undo) and the next time; None if it's gone."""
 
         if repeat not in REPEATS:
             raise ReminderError(f"Repeat must be one of {', '.join(REPEATS)}.")
@@ -456,7 +476,7 @@ class HouseholdReminders:
                 raise ReminderError("That time has already passed; say the next date.")
             was: dict[str, JsonLike] = {
                 "repeat": row.repeat, "every": row.every, "anchor_day": row.anchor_day,
-                "due_at": row.due_at.isoformat(),
+                "due_at": row.due_at.isoformat(), "follows_log": row.follows_log,
             }  # fmt: skip
             # A monthly one's saved day (the 31st, shown on Feb 28) stays unless a date is said.
             keeps = due_at is None and row.repeat == MONTHLY and row.anchor_day
@@ -465,7 +485,13 @@ class HouseholdReminders:
                 if repeat == MONTHLY
                 else None
             )
+            if follows is not None and repeat == MONTHLY:
+                row.anchor_day = follows.astimezone(zone).day
             row.repeat, row.every, row.due_at = repeat, every, when
+            row.follows_log = follows is not None and repeat != ONCE
+            if row.follows_log and follows is not None:
+                at = follows.astimezone(UTC)
+                row.last_done_at = max(row.last_done_at or at, at)
         return was, when
 
     async def put_repeat_back(
@@ -481,6 +507,7 @@ class HouseholdReminders:
             anchor = was.get("anchor_day")
             row.anchor_day = int(str(anchor)) if anchor is not None else None
             row.due_at = datetime.fromisoformat(str(was["due_at"]))
+            row.follows_log = bool(was.get("follows_log"))
         return True
 
     async def move(
@@ -513,7 +540,8 @@ class HouseholdReminders:
         reminder_id: UUID | None = None,
         logged_at: datetime | None = None,
     ) -> UUID:
-        """Records something done; with a reminder, also marks that reminder done."""
+        """Records something done; with a reminder, also marks that reminder done,
+        and one that follows its log comes next the repeat after this one."""
 
         text = " ".join(text.split())
         if not text:
@@ -525,25 +553,45 @@ class HouseholdReminders:
         if at > now + timedelta(minutes=5):
             raise ReminderError("A log is for something already done.")
         log_id = uuid4()
+        zone = await self.zone(business_id) if reminder_id is not None else None
+        due_was = None
         async with self._sessions() as session, session.begin():
             if reminder_id is not None:
-                reminder = await session.get(HouseholdReminderRecord, reminder_id)
+                reminder = await session.get(
+                    HouseholdReminderRecord, reminder_id, with_for_update=True
+                )
                 if reminder is None or reminder.business_id != business_id:
                     raise ReminderError("That reminder doesn't exist any more.")
-                reminder.last_done_at = at
+                latest = reminder.last_done_at is None or at >= reminder.last_done_at
+                if reminder.follows_log and reminder.active and latest and zone is not None:
+                    following = after_log(
+                        at, at=reminder.due_at, repeat=reminder.repeat, every=reminder.every,
+                        zone=zone,
+                    )  # fmt: skip
+                    if following is not None and following > now:
+                        due_was, reminder.due_at = reminder.due_at, following
+                        # The text before this dose is answered.
+                        reminder.last_sent_at = None
+                        if reminder.repeat == MONTHLY:
+                            reminder.anchor_day = at.astimezone(zone).day
+                # One counted from its logs keeps its latest dose (a backfill doesn't move it).
+                if latest or not reminder.follows_log:
+                    reminder.last_done_at = at
                 member_id = member_id or reminder.member_id
             session.add(
                 HouseholdLogRecord(
                     id=log_id, business_id=business_id, member_id=member_id,
                     reminder_id=reminder_id, text=text, logged_at=at, created_at=now,
+                    due_was=due_was,
                 )
             )  # fmt: skip
         return log_id
 
     async def unlog(self, business_id: UUID, log_id: UUID) -> str | None:
         """Takes back a log (an undo): its reminder is done as of the log before,
-        if any. None when the log is gone already."""
+        if any, and a next time it moved goes back. None when the log is gone already."""
 
+        zone = await self.zone(business_id)
         async with self._sessions() as session, session.begin():
             row = await session.get(HouseholdLogRecord, log_id, with_for_update=True)
             if row is None or row.business_id != business_id:
@@ -560,6 +608,10 @@ class HouseholdReminders:
                             HouseholdLogRecord.reminder_id == row.reminder_id
                         )
                     )
+                if reminder is not None and row.due_was is not None:
+                    reminder.due_at = row.due_was
+                    if reminder.repeat == MONTHLY:
+                        reminder.anchor_day = row.due_was.astimezone(zone).day
             return row.text
 
     async def logs(

@@ -101,6 +101,11 @@ class HouseholdReminderRecord(Base):
     private_to: Mapped[UUID | None] = mapped_column(
         ForeignKey("scheduling_resources.id", ondelete="CASCADE")
     )
+    #: Its next time counts from each time it's logged done (a month after the
+    #: last dose), as the person said.
+    follows_log: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
 
 
 class HouseholdReminderSendRecord(Base):
@@ -133,6 +138,8 @@ class HouseholdLogRecord(Base):
     text: Mapped[str] = mapped_column(String(240), nullable=False)
     logged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: The reminder's next time before this log moved it (undo puts it back).
+    due_was: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class HouseholdTextConsentRecord(Base):
