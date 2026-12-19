@@ -80,6 +80,8 @@ def canned(case: dict[str, Any], name: str, args: dict[str, Any]) -> Any:
 class Result:
     id: str
     calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    #: Every tool the model tried, malformed calls included.
+    tried: list[str] = field(default_factory=list)
     text: str = ""
     seconds: float = 0.0
     cost: float = 0.0
@@ -113,6 +115,7 @@ async def replay(case: dict[str, Any], complete: Complete, clock: Callable[[], f
                     args = json.loads(call["function"].get("arguments") or "{}")
                 except json.JSONDecodeError:
                     args = None
+                result.tried.append(name)
                 if isinstance(args, dict):  # as production: a malformed call does nothing
                     result.calls.append((name, args))
                     answer = canned(case, name, args)
@@ -150,7 +153,8 @@ def grade(case: dict[str, Any], result: Result) -> Grade:
     if expect.get("times") and sum(name in wanted for name in names) < expect["times"]:
         why.append(f"called {wanted[0]} fewer than {expect['times']} times")
     for never in expect.get("never", []):
-        if (never == "change_*" and changed) or never in names:
+        tried = changed or any(name.startswith("change_") for name in result.tried)
+        if (never == "change_*" and tried) or never in names or never in result.tried:
             why.append(f"called {never}")
     for key, value in expect.get("args", {}).items():
         got = [str(args.get(key)) for name, args in result.calls if name in wanted]
