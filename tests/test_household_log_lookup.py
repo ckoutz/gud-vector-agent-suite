@@ -1,0 +1,86 @@
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from gvas.composition.household_tools import READ_TOOLS, MomBotReadTools
+from gvas.scheduling.household.reminders import MONTHLY, ONCE, HouseholdReminders
+from scheduling_fixtures import Clock
+from test_household_reminders import _household
+
+LA = ZoneInfo("America/Los_Angeles")
+
+
+@pytest.mark.asyncio
+async def test_a_log_is_found_by_a_misspelling_and_by_whose_it_is(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 16, 21, 15, tzinfo=LA))
+    business_id, ids = await _household(factory, clock)
+    reminders = HouseholdReminders(factory, clock=clock)
+    await reminders.log(business_id, "gave Pawtrex Trio", member_id=ids["Murphy"])
+    await reminders.log(business_id, "watered the plants", member_id=ids["Emily"])
+
+    async def found(search: str) -> list[str]:
+        return [e.text for e in await reminders.logs(business_id, search=search)]
+
+    for search in ("Pawtrex", "pawtrex trio", "pawtrix", "Murphy's next pawtrix dose",
+                   "when did Murphy last get Pawtrex", "Murphy"):  # fmt: skip
+        assert await found(search) == ["gave Pawtrex Trio"], search
+    assert await found("Emily's pawtrex") == []
+    assert await found("heartworm") == []
+    assert await found("plants") == ["watered the plants"]
+    assert len(await found("")) == 2
+
+
+@pytest.mark.asyncio
+async def test_next_dose_gives_a_date_only_from_a_saved_reminder(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 16, 21, 15, tzinfo=LA))
+    business_id, ids = await _household(factory, clock)
+    reminders = HouseholdReminders(factory, clock=clock)
+    await reminders.log(business_id, "gave Pawtrex Trio", member_id=ids["Murphy"])
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    tools = MomBotReadTools(factory, now=clock)
+    clock.advance(timedelta(days=2))
+
+    async def asked() -> list[Any]:
+        result: list[Any] = await tools.run(business, "logs", {"search": "Murphy's pawtrix"})
+        return result
+
+    [entry] = await asked()
+    assert entry["what"] == "gave Pawtrex Trio"
+    assert entry["about"] == "Murphy"
+    assert entry["reminder"] is None
+    spec = next(tool for tool in READ_TOOLS if tool.name == "logs")
+    assert "never work out a medicine schedule" in spec.description
+    assert "offer to set a monthly one" in spec.description
+
+    await reminders.add(
+        business_id, title="Murphy's Pawtrex", due_at=datetime(2027, 1, 1, 9, tzinfo=LA),
+        repeat=ONCE, member_id=ids["Murphy"], zone=LA,
+    )  # fmt: skip
+    await reminders.add(
+        business_id, title="water the plants", due_at=datetime(2026, 12, 20, 9, tzinfo=LA),
+        repeat=MONTHLY, member_id=ids["Murphy"], zone=LA,
+    )  # fmt: skip
+    [entry] = await asked()
+    assert entry["reminder"]["what"] == "Murphy's Pawtrex"
+    assert entry["reminder"]["repeats"] == "once"
+    assert entry["reminder"]["next"].startswith("Fri Jan 1")
+
+    monthly = await reminders.add(
+        business_id, title="Murphy's flea pill", due_at=datetime(2027, 1, 14, 9, tzinfo=LA),
+        repeat=MONTHLY, member_id=ids["Murphy"], zone=LA,
+    )  # fmt: skip
+    await reminders.log(business_id, "gave Pawtrex Trio", member_id=ids["Murphy"],
+                        reminder_id=monthly)  # fmt: skip
+    newest, _ = await asked()
+    assert newest["reminder"]["what"] == "Murphy's flea pill"
+    assert newest["reminder"]["repeats"] == "every month"

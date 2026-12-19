@@ -38,7 +38,7 @@ from scheduling_fixtures import seed_business
 # The household's words; a new hash here is a deliberate change to them.
 HOUSEHOLD_PROMPT = "e7221460b29d078719b52fb8457dd959ae9525e6b1fad2fc1a8eb3e4463284e4"
 HOUSEHOLD_READER = "a08a549a72ee304f8d03247be6ef1aa1dba0de63274ceea499b82a8153c58a7a"
-HOUSEHOLD_READ_TOOLS = "bb4a3040c7bf10a1d662871723c174d266c03654fe4104ee72ea3c0ab0cf9c75"
+HOUSEHOLD_READ_TOOLS = "7e4fac39f6a71a894d86e9a55735c9bc08f6a9c1de033593732dcff60fcc5116"
 OURS = re.compile(r"\b(Cam|Cameron|Emily|Murphy|Concord)\b")
 
 

@@ -91,11 +91,15 @@ from gvas.scheduling.household.reminders import (
     MONTHLY,
     REPEATS,
     HouseholdReminders,
+    LogEntry,
+    Reminder,
     ReminderError,
+    log_words,
     may_edit_calendar,
     may_text,
     quiet_send_time,
     repeat_words,
+    words_alike,
 )
 from gvas.scheduling.household.routines import (
     ChoreDay,
@@ -293,7 +297,12 @@ READ_TOOLS: tuple[OwnerAssistantTool, ...] = (
     ),
     OwnerAssistantTool(
         "logs",
-        "What was logged as done, newest first (e.g. when Biscuit last had a heartworm pill).",
+        "What was logged as done, newest first (e.g. when Biscuit last had a heartworm pill); "
+        "the search forgives misspellings and can name whose. `reminder` is a saved reminder "
+        "for it. Asked when the next one is, say when it was last done, and give a next date "
+        "only from that reminder, saying whether it repeats. With no repeating reminder, say "
+        "none is saved and offer to set a monthly one; never work out a medicine schedule "
+        "yourself (the label or the vet decides).",
         {"search": {"type": "string", "description": "Words to look for, or empty for all."}},
     ),
 )  # fmt: skip
@@ -343,6 +352,26 @@ def plain_text(text: str) -> str:
     for pattern, plain in _DASHES:
         text = pattern.sub(plain, text)
     return text.translate(_QUOTES).replace(", ,", ",")
+
+
+def _reminder_for(entry: LogEntry, saved: list[Reminder], zone: ZoneInfo) -> JsonValue:
+    """The reminder a log was made against, else the same one's saved reminder
+    ("gave Simparica Trio" for Murphy and "Murphy's Simparica")."""
+
+    done = set(log_words(entry.text)) - {(entry.member or "").lower()}
+    found = next((r for r in saved if r.id == entry.reminder_id), None) or next(
+        (
+            r
+            for r in saved
+            if r.member == entry.member
+            and any(words_alike(w, d) for w in log_words(r.title) for d in done)
+        ),
+        None,
+    )
+    if found is None:
+        return None
+    return {"what": found.title, "next": _say(found.due_at, zone),
+            "repeats": repeat_words(found.repeat, found.every)}  # fmt: skip
 
 
 class MomBotReadTools:
@@ -416,12 +445,15 @@ class MomBotReadTools:
                 ],
             }  # fmt: skip
         if name == "logs":
+            entries = await self._reminders.logs(
+                household, search=str(args.get("search") or ""), viewer=SENDER.get()
+            )
+            saved = await self._reminders.reminders(household, viewer=SENDER.get())
             return [
-                {"what": entry.text, "about": entry.member, "when": _say(entry.logged_at, zone)}
-                for entry in await self._reminders.logs(
-                    household, search=str(args.get("search") or ""), viewer=SENDER.get()
-                )
-            ]
+                {"what": entry.text, "about": entry.member, "when": _say(entry.logged_at, zone),
+                 "reminder": _reminder_for(entry, saved, zone)}
+                for entry in entries
+            ]  # fmt: skip
         if name == "house":
             return await self._read_house(household, zone, str(args.get("search") or ""))
         if name == "house_pros":

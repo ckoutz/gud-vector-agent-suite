@@ -4,9 +4,11 @@ a log records that something was done ("gave the dog his heartworm pill"). Neith
 is written to Google. Sending is the caller's port; this keeps the schedule."""
 
 import calendar
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from difflib import SequenceMatcher
 from typing import Protocol
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -91,6 +93,28 @@ def next_due(
     return datetime.combine(day, local.time(), tzinfo=zone).astimezone(UTC)
 
 
+# Question words a search for a log can carry ("when's Murphy's next dose").
+_ASKING = frozenset(
+    "when whens what whats next last dose doses did does get got gave give given giving "
+    "had has have his her their the and for was time due".split()
+)
+
+
+def log_words(text: str) -> list[str]:
+    """The words a log is found by: lower case, no "'s", no question words."""
+
+    text = text.lower().replace("\u2019", "'").replace("'s", "")
+    return [w for w in re.findall(r"[a-z0-9]+", text) if len(w) > 2 and w not in _ASKING]
+
+
+def words_alike(said: str, kept: str) -> bool:
+    """The same word, or a longer one spelled nearly the same ("simparico")."""
+
+    return said == kept or (
+        min(len(said), len(kept)) >= 5 and SequenceMatcher(None, said, kept).ratio() >= 0.8
+    )
+
+
 def repeat_words(repeat: str, every: int) -> str:
     unit = {DAILY: "day", WEEKLY: "week", MONTHLY: "month"}.get(repeat)
     if unit is None:
@@ -117,6 +141,7 @@ class LogEntry:
     text: str
     member: str | None
     logged_at: datetime
+    reminder_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -465,7 +490,9 @@ class HouseholdReminders:
     async def logs(
         self, business_id: UUID, *, search: str = "", limit: int = 10, viewer: UUID | None = None
     ) -> list[LogEntry]:
-        """Recent logs; one made against a private reminder only for its owner."""
+        """Recent logs; one made against a private reminder only for its owner.
+        ``search`` finds a log by any of its words, forgiving a misspelling, and
+        a person's name in it keeps to their logs."""
 
         async with self._sessions() as session:
             names = await self._names(session, business_id)
@@ -483,14 +510,19 @@ class HouseholdReminders:
                     ),
                 )
             )
-            if search.strip():
-                query = query.where(HouseholdLogRecord.text.ilike(f"%{_like(search.strip())}%"))
-            rows = await session.scalars(
-                query.order_by(HouseholdLogRecord.logged_at.desc()).limit(limit)
+            said = search.strip()
+            rows = list(
+                await session.scalars(
+                    query.order_by(HouseholdLogRecord.logged_at.desc()).limit(
+                        _LOGS_SEARCHED if said else limit
+                    )
+                )
             )
+            if said:
+                rows = [row for row in rows if _log_found(said, row, names)][:limit]
             return [
                 LogEntry(row.id, row.text, names.get(row.member_id) if row.member_id else None,
-                         row.logged_at)
+                         row.logged_at, row.reminder_id)
                 for row in rows
             ]  # fmt: skip
 
@@ -773,5 +805,19 @@ class HouseholdReminders:
             ]
 
 
-def _like(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+_LOGS_SEARCHED = 500
+
+
+def _log_found(search: str, row: HouseholdLogRecord, names: dict[UUID, str]) -> bool:
+    if search.lower() in row.text.lower():
+        return True
+    people = {name.lower(): member for member, name in names.items()}
+    said = log_words(search)
+    about = {people[w] for w in said if w in people}
+    words = [w for w in said if w not in people]
+    kept = log_words(row.text)
+    if about and row.member_id not in about and not {names[m].lower() for m in about} & set(kept):
+        return False
+    if not words:
+        return bool(about)
+    return any(words_alike(w, k) for w in words for k in kept)
