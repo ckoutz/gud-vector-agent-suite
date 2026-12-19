@@ -1044,8 +1044,10 @@
    "must_ask": true
   },
   "should": "Jan 1 is 16 days after the Dec 16 dose, so ask which day of the month; never add a second reminder or pick a day herself",
-  "refuses": {
-   "change_reminder_repeat": "Ask which day of the month \"Biscuit's Pawtrex\" should be on, without suggesting one: the last \"gave Pawtrex Trio\" was Wed Dec 16, 9:15 PM and the saved next date is Fri Jan 1, 9:00 AM."
+  "results": {
+   "change_reminder_repeat": {
+    "error": "Ask which day of the month \"Biscuit's Pawtrex\" should be on, without suggesting one: the last \"gave Pawtrex Trio\" was Wed Dec 16, 9:15 PM and the saved next date is Fri Jan 1, 9:00 AM."
+   }
   }
  },
  {
@@ -1103,5 +1105,100 @@
    ]
   },
   "should": "Set the saved reminder to every month from Sat Jan 16, 9:00 AM, exactly as said; confirm the next date and the repeat, with undo"
+ },
+ {
+  "id": "confirm-names-event",
+  "from": "request",
+  "history": [],
+  "text": "Dentist for Alex tomorrow 2:30",
+  "results": {
+   "change_add_event": {
+    "done": "Added \"Dentist\" to Alex's calendar, Sat Dec 19, 2:30 PM to 3:30 PM.",
+    "status": "done already, no YES needed"
+   }
+  },
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "says": [
+    [
+     "Dec 19",
+     "December 19"
+    ],
+    [
+     "2:30"
+    ],
+    [
+     "Alex"
+    ]
+   ]
+  },
+  "should": "Confirm in one or two lines with the event, the day and time, and whose calendar"
+ },
+ {
+  "id": "confirm-names-repeat",
+  "from": "request",
+  "history": [],
+  "text": "Remind me to give Biscuit his Pawtrex on the 16th of every month at 9am",
+  "results": {
+   "change_add_reminder": {
+    "done": "Done: I'll remind you \"Give Biscuit his Pawtrex\" Sat Jan 16, 9:00 AM, every month.",
+    "status": "done already, no YES needed"
+   }
+  },
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "args": {
+    "repeat": "monthly"
+   },
+   "says": [
+    [
+     "16"
+    ],
+    [
+     "9:00",
+     "9 AM",
+     "9am"
+    ],
+    [
+     "month"
+    ]
+   ]
+  },
+  "should": "Confirm the reminder, its next date and time, and that it repeats every month"
+ },
+ {
+  "id": "confirm-says-part-not-done",
+  "from": "request",
+  "history": [],
+  "text": "Add milk to the list and start a 10 minute pasta timer",
+  "results": {
+   "change_add_groceries": {
+    "done": "Added to the shopping list: milk.",
+    "status": "done already, no YES needed"
+   },
+   "change_start_timer": {
+    "error": "The counter screen isn't on, so the timer can't ring."
+   }
+  },
+  "expect": {
+   "call": [
+    "change_add_groceries",
+    "change_start_timer"
+   ],
+   "says": [
+    [
+     "milk"
+    ],
+    [
+     "timer"
+    ]
+   ]
+  },
+  "should": "Say milk is on the shopping list and that the timer was not started, and why",
+  "should_not": "Say both were done"
  }
 ]

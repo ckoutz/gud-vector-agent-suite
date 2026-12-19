@@ -97,7 +97,7 @@ async def test_add_event_proposes_then_adds_once_confirmed() -> None:
     assert events.added == []
     assert (
         await tool.apply(business, plan.arguments)
-        == 'Added "Vet for Murphy" to the Family calendar.'
+        == 'Added "Vet for Murphy" to the Family calendar, Sat Dec 5, 3:00 PM to 4:00 PM.'
     )
     [added] = events.added
     assert added["start"] == datetime(2026, 12, 5, 15, tzinfo=LA)
@@ -147,7 +147,10 @@ async def test_add_event_for_a_person_goes_on_their_calendar(
     dentist = {"title": "Dentist", "start": "2026-12-08T14:00", "end": None}
     plan = await tool.prepare(business, {**dentist, "about": "cameron"})
     assert plan.summary == 'Add "Dentist" to Cam\'s calendar, Tue Dec 8, 2:00 PM to 3:00 PM?'
-    assert await tool.apply(business, plan.arguments) == 'Added "Dentist" to Cam\'s calendar.'
+    assert (
+        await tool.apply(business, plan.arguments)
+        == 'Added "Dentist" to Cam\'s calendar, Tue Dec 8, 2:00 PM to 3:00 PM.'
+    )
     assert events.added[-1]["member_id"] == cam
 
     for about in (None, "family", "Family"):
@@ -158,7 +161,9 @@ async def test_add_event_for_a_person_goes_on_their_calendar(
 
     plan = await tool.prepare(business, {**dentist, "about": "Emily"})
     assert "the Family calendar (Emily's isn't connected yet)" in plan.summary
-    assert await tool.apply(business, plan.arguments) == 'Added "Dentist" to the Family calendar.'
+    assert await tool.apply(business, plan.arguments) == (
+        'Added "Dentist" to the Family calendar, Tue Dec 8, 2:00 PM to 3:00 PM.'
+    )
     assert events.added[-1]["member_id"] is None
     # Never Emily's own calendar, even with it on in her settings.
     await reminders.set_text_events(business_id, emily, on=True)
@@ -176,7 +181,8 @@ async def test_add_event_for_a_person_goes_on_their_calendar(
         '2:00 PM to 3:00 PM, at 45 Oak Street, Springfield, note "Bring a swimsuit"?'
     )
     assert await flyer.apply(business, plan.arguments) == (
-        'Added "Maya\'s birthday party" to the Family calendar at 45 Oak Street, Springfield.'
+        'Added "Maya\'s birthday party" to the Family calendar, Tue Dec 8, 2:00 PM to 3:00 PM, '
+        "at 45 Oak Street, Springfield."
     )
     assert events.added[-1]["location"] == "45 Oak Street, Springfield"
     assert events.added[-1]["title"] == "Maya's birthday party"
@@ -582,7 +588,7 @@ async def test_with_yes_off_an_added_event_is_made_at_once_and_undo_deletes_it()
     assert await tool.instant(business) is True
     plan = await tool.prepare(business, {"title": "Vet", "start": "2026-12-05T15:00"})
     said, made = await tool.apply_now(business, plan.arguments)
-    assert said == 'Added "Vet" to the Family calendar.'
+    assert said == 'Added "Vet" to the Family calendar, Sat Dec 5, 3:00 PM to 4:00 PM.'
     assert await tool.undo(business, made) == "Took that event off the calendar."
     assert events.deleted == [{"event_id": UUID(str(plan.arguments["event"])), "member_id": None}]
 

@@ -120,7 +120,7 @@ async def test_oma_adds_and_checks_off_groceries_after_yes(
     await groceries.add(business_id, ["oat milk"], by="Text")
     got = await check.prepare(business, {"items": ["milk"]})
     assert got.summary == "Check off milk?"
-    assert await check.apply(business, got.arguments) == "Checked off milk."
+    assert await check.apply(business, got.arguments) == "Checked off milk on the shopping list."
     assert sorted((g.done_at is not None, g.text) for g in await groceries.items(business_id)) == [
         (False, "eggs"),
         (False, "oat milk"),
@@ -173,7 +173,7 @@ async def test_checking_off_is_done_at_once_with_undo_but_a_pilot_family_says_ye
     assert await check.instant(business) is True
     plan = await check.prepare(business, {"items": ["milk", "eggs"]})
     said, made = await check.apply_now(business, plan.arguments)
-    assert said == "Checked off milk, eggs."
+    assert said == "Checked off milk, eggs on the shopping list."
     assert {g.text for g in await groceries.items(business_id) if g.done_at} == {"milk", "eggs"}
     assert await check.undo(business, made) == "Put milk, eggs back on the shopping list."
     assert all(g.done_at is None for g in await groceries.items(business_id))

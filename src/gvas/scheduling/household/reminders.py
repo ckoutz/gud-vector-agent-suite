@@ -239,6 +239,9 @@ class HouseholdReminders:
         )
         return {row.id: row.name for row in rows}
 
+    def now(self) -> datetime:
+        return self._clock()
+
     async def names(self, business_id: UUID) -> dict[UUID, str]:
         async with self._sessions() as session:
             return await self._names(session, business_id)

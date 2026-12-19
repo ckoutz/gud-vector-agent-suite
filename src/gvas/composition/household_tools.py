@@ -134,6 +134,10 @@ If anyone asks your name, you are Oma.
     few texts and the calendar.
   - "I", "me" and "my" mean the person texting, never another member.
   - Do everything one text asks, and name each thing done in the reply.
+  - When you've done something, say exactly what was saved: the thing, its
+    date and time, which calendar or list, and any repeat, in one or two
+    short lines (a change tool's reply says it; pass it on). If part of what
+    they asked wasn't done, say which part.
   - Never say you can't when a tool can do it; if none can, say what you can
     do instead.
   - Before adding an event, look at that day's calendar; if it's already
@@ -901,12 +905,13 @@ class LogDone(_Small, _Change):
     async def apply_now(
         self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
     ) -> tuple[str, JsonValue]:
-        household, _ = await self.household(business)
+        household, zone = await self.household(business)
         member, reminder, when = (
             arguments.get("member"),
             arguments.get("reminder"),
             arguments.get("when"),
         )
+        at = _say(datetime.fromisoformat(str(when)) if when else self._reminders.now(), zone)
         try:
             logged = await self._reminders.log(
                 household, str(arguments["what"]),
@@ -917,8 +922,10 @@ class LogDone(_Small, _Change):
         except ReminderError as error:
             raise OwnerChangeRefusedError(str(error)) from error
         if reminder:
-            return f'Marked off "{arguments["what"]}".', str(logged)
-        return f'Logged: "{arguments["what"]}".', str(logged)
+            return f'Marked off "{arguments["what"]}", {at}.', str(logged)
+        whose = (await self._reminders.names(household)).get(UUID(str(member))) if member else None
+        about = f" for {whose}" if whose else ""
+        return f'Logged "{arguments["what"]}"{about}, {at}.', str(logged)
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
         what = await self._reminders.unlog(UUID(str(business.business_id)), UUID(str(made)))
@@ -1055,7 +1062,10 @@ class AddChore(_Small, _Change):
         except ValueError as error:
             raise OwnerChangeRefusedError(str(error)) from error
         kept = " (just for you, not on the screen)" if arguments.get("private_to") else ""
-        return f'Added the to-do "{arguments["what"]}"{kept}.', str(made)
+        whose = (await self._reminders.names(household)).get(UUID(str(arguments["member"])))
+        sticky = f" to {whose}'s sticky" if whose and not kept else ""
+        by = f", due {date.fromisoformat(str(due)):%a %b %-d}" if due else ""
+        return f'Added the to-do "{arguments["what"]}"{sticky}{by}{kept}.', str(made)
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
         if await self._chores.remove(UUID(str(business.business_id)), UUID(str(made))):
@@ -1619,7 +1629,8 @@ class CheckGroceries(_Small, _Change):
         ]
         if not ticked:
             return "Those are off the shopping list already.", []
-        return f"Checked off {', '.join(g.text for g in ticked)}.", [str(g.id) for g in ticked]
+        said = f"Checked off {', '.join(g.text for g in ticked)} on the shopping list."
+        return said, [str(g.id) for g in ticked]
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
         household = UUID(str(business.business_id))
@@ -1990,7 +2001,10 @@ class DoneChore(_Small, _Change):
         )
         if chore is None:
             raise OwnerChangeRefusedError("That chore isn't on the board any more.")
-        return f'Crossed off "{chore.text}".', str(chore.id)
+        names = await self._reminders.names(household)
+        whose = names.get(chore.member_id) if chore.member_id else None
+        sticky = f" on {whose}'s sticky" if whose and not chore.private_to else ""
+        return f'Crossed off "{chore.text}"{sticky}.', str(chore.id)
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
         chore = await self._chores.mark(
@@ -2091,7 +2105,10 @@ class DoneChartDay(_Small, _Change):
         day = await self._rules.mark(household, UUID(str(arguments["day"])), done=True, by="Text")
         if day is None:
             raise OwnerChangeRefusedError("That chore chart day is over.")
-        return f'Marked off "{day.text}".', str(day.id)
+        names = await self._reminders.names(household)
+        whose = names.get(day.member_id) if day.member_id else None
+        who = f" for {whose}" if whose else ""
+        return f'Marked off "{day.text}"{who} on the chore chart, {day.day:%a %b %-d}.', str(day.id)
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
         day = await self._rules.mark(
@@ -2428,8 +2445,8 @@ class AddEvent:
             )  # fmt: skip
         except Exception as error:
             raise OwnerChangeRefusedError(str(error) or "Google didn't take it.") from error
-        at = f" at {arguments['location']}" if arguments.get("location") else ""
-        return f'Added "{arguments["title"]}" to {calendar}{at}.'
+        at = f", at {arguments['location']}" if arguments.get("location") else ""
+        return f'Added "{arguments["title"]}" to {calendar}, {_say_span(start, end, zone)}{at}.'
 
     async def follow_up(
         self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
@@ -2703,7 +2720,7 @@ class _CardChange(_Change):
                 return f'Took down {name}. Text "put it back" within 30 days to undo.'
             if self.action == "pin":
                 await self._pictures.pin(household, card)
-                return f"Pinned {name}."
+                return f"Pinned {name} on the Pinboard."
             if self.action == "unpin":
                 await self._pictures.unpin(household, card)
                 return f"Unpinned {name}."
