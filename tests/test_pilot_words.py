@@ -36,7 +36,7 @@ from gvas.scheduling.household.pictures import CATEGORIES, HouseholdPictures
 from scheduling_fixtures import seed_business
 
 # The household's words; a new hash here is a deliberate change to them.
-HOUSEHOLD_PROMPT = "3d11cbb9ebde5621e4a65b86a952bb45bd6a56e4c1b2fc0de1f3f27d0d73f6d7"
+HOUSEHOLD_PROMPT = "e9225e867ca39c5cde4dfe6abdf9cb5e4cc9617932ed1fcee32c5c189e1d083b"
 HOUSEHOLD_READER = "a08a549a72ee304f8d03247be6ef1aa1dba0de63274ceea499b82a8153c58a7a"
 HOUSEHOLD_READ_TOOLS = "eb649f803e6d8561b1da862da42b92123f06c84c6d94fa2de281bfa83c8434e7"
 OURS = re.compile(r"\b(Cam|Cameron|Emily|Murphy|Concord)\b")
