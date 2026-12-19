@@ -62,6 +62,7 @@ from gvas.scheduling.household.house import (
 )
 from gvas.scheduling.household.house_details import (
     LEAD_NOTE,
+    TRADES,
     cost_says,
     detail,
     from_report,
@@ -73,6 +74,7 @@ from gvas.scheduling.household.house_pros import (
     FindPros,
     HouseholdHousePros,
     ProLookupError,
+    asked_job,
     draft,
     needs_pro,
     pros_sms,
@@ -238,7 +240,8 @@ If anyone asks your name, you are Oma.
   only and hired; say they're rough 2026 estimates, not quotes), who does it,
   and the lead note when `lead` is true. Keep it short.
 - "pros 1", "find a plumber for the tub drain", "who can fix the roof": call
-  house_pros with the job's key and pass on its `text` as written; "draft"
+  house_pros with the job's key (when no house job fits, with the `trade`
+  and `what` instead) and pass on its `text` as written; "draft"
   after that passes on its `draft` as written. Oma never
   contacts, books, calls, emails or pays any business, and never texts anyone
   but the person texting: if asked to send the request, book or call, say
@@ -304,7 +307,13 @@ READ_TOOLS: tuple[OwnerAssistantTool, ...] = (
         "Up to 3 local licensed pros for a house job, from a read-only web search of "
         "public listings (kept 90 days), with what to ask and check, how reliable it is, "
         "and a draft request they send themselves. Nobody is contacted.",
-        {"job": {"type": "string", "description": "The job's key from `house`."},
+        {"job": {"type": "string",
+                 "description": "The job's key from `house`, or empty when no house job fits."},
+         "trade": {"type": ["string", "null"], "enum": [*TRADES, None],
+                   "description": "Only when no house job fits: the trade that does it."},
+         "what": {"type": ["string", "null"],
+                  "description": "Only when no house job fits: the job in their words, "
+                                 "e.g. kitchen sink clog."},
          "again": {"type": "boolean",
                    "description": "True only when asked to look again or for others."}},
     ),
@@ -477,7 +486,9 @@ class MomBotReadTools:
             return await self._read_house(household, zone, str(args.get("search") or ""))
         if name == "house_pros":
             return await self._read_pros(household, str(args.get("job") or ""),
-                                         again=args.get("again") is True)  # fmt: skip
+                                         again=args.get("again") is True,
+                                         trade=str(args.get("trade") or ""),
+                                         what=str(args.get("what") or ""))  # fmt: skip
         return {"error": f"unknown tool {name!r}"}
 
     async def _find_place(self, args: Mapping[str, Any]) -> Any:
@@ -496,13 +507,20 @@ class MomBotReadTools:
             "from": "a read-only web search of public listings; nobody was contacted",
         }
 
-    async def _read_pros(self, household: UUID, key: str, *, again: bool) -> Any:
+    async def _read_pros(
+        self, household: UUID, key: str, *, again: bool, trade: str = "", what: str = ""
+    ) -> Any:
         item = (await self._house.house_list(household)).by_key.get(key)
-        if item is None:
-            return {"error": "No such house job; use a key from `house`."}
+        if item is None and trade not in TRADES:
+            return {"error": "No such house job; use a key from `house`, "
+                             "or give the `trade` and `what`."}  # fmt: skip
         profile = await self._house.profile(household)
         try:
-            found = await self._pros.find(household, key, profile, again=again)
+            if item is None:
+                item = asked_job(trade, what)
+                found = await self._pros.find_trade(household, trade, profile, again=again)
+            else:
+                found = await self._pros.find(household, key, profile, again=again)
         except (HouseError, ProLookupError) as error:
             return {"error": str(error)}
         return {"text": pros_sms(item, found, profile), "draft": draft(item, profile),
