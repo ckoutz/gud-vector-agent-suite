@@ -276,6 +276,8 @@ async def test_pros_by_text_for_a_job_not_on_the_house_list(
     # So does other work that disturbs old paint, whatever the trade.
     frames = {"job": "", "trade": "glass", "what": "replace the old window frames"}
     assert "RRP" in (await tools.run(business, "house_pros", frames))["draft"]
+    door = {"job": "", "trade": "handyman", "what": "strip the old coating off the porch door"}
+    assert "RRP" in (await tools.run(business, "house_pros", door))["draft"]
     lights = {"job": "", "trade": "electrician", "what": "install LED strip lighting"}
     assert "RRP" not in (await tools.run(business, "house_pros", lights))["draft"]
 
