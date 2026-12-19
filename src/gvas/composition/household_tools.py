@@ -2003,7 +2003,7 @@ class DoneChore(_Small, _Change):
             raise OwnerChangeRefusedError("That chore isn't on the board any more.")
         names = await self._reminders.names(household)
         whose = names.get(chore.member_id) if chore.member_id else None
-        sticky = f" on {whose}'s sticky" if whose else ""
+        sticky = f" on {whose}'s sticky" if whose and not chore.private_to else ""
         return f'Crossed off "{chore.text}"{sticky}.', str(chore.id)
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:

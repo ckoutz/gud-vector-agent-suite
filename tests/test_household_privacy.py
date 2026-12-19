@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.composition.household_tools import SENDER, AddChore, AddReminder
+from gvas.composition.household_tools import SENDER, AddChore, AddReminder, DoneChore
 from gvas.domain.owner_assistant import OwnerChangeRefusedError
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.reminders import HouseholdReminders
@@ -94,8 +94,10 @@ async def test_just_for_me_by_text_keeps_it_to_the_texter(
     try:
         plan = await todo.prepare(business, ask)
         assert "just for you" in plan.summary
-        said, _ = await todo.apply_now(business, plan.arguments)
+        said, ring = await todo.apply_now(business, plan.arguments)
         assert said == 'Added the to-do "Buy ring" (just for you, not on the screen).'
+        done, _ = await DoneChore(reminders, chores).apply_now(business, {"chore": ring})
+        assert done == 'Crossed off "Buy ring".'
         shared = await todo.prepare(business, {"what": "Mop", "about": "Cam"})
         assert shared.arguments["private_to"] is None
         remind = AddReminder(reminders)
