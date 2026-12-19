@@ -106,7 +106,11 @@ def log_words(text: str) -> list[str]:
     """The words a log is found by: lower case, no "'s", no question words."""
 
     text = text.lower().replace("\u2019", "'").replace("'s", "")
-    return [w for w in re.findall(r"[a-z0-9]+", text) if len(w) > 2 and w not in _ASKING]
+    return [
+        w
+        for w in re.findall(r"[a-z0-9]+", text)
+        if (len(w) > 2 or any(c.isdigit() for c in w)) and w not in _ASKING
+    ]
 
 
 def words_alike(said: str, kept: str) -> bool:
@@ -823,13 +827,12 @@ def _log_score(search: str, row: HouseholdLogRecord, names: dict[UUID, str]) -> 
     """How well a log fits a search: 0 not at all; the most words alike wins."""
 
     asked = _plain(search)
-    found = {m: _plain(name) for m, name in names.items() if _has_name(asked, name)}
-    # "Sam Jr" is not also Sam.
-    about = {
-        m
-        for m, name in found.items()
-        if not any(name != other and _has_name(other, name) for other in found.values())
-    }
+    # Longest names first, so "Sam Jr" is not also Sam (unless Sam is named too).
+    about: set[UUID] = set()
+    for m, name in sorted(names.items(), key=lambda item: -len(_plain(item[1]))):
+        if _has_name(asked, name):
+            about.add(m)
+            asked = re.sub(rf"\b{re.escape(_plain(name))}\b", " ", asked)
     named = {w for m in about for w in _plain(names[m]).split()}
     words = [w for w in log_words(search) if w not in named]
     if (

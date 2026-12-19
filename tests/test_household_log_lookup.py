@@ -148,3 +148,11 @@ async def test_a_newer_misspelled_log_still_counts_and_a_junior_is_not_his_fathe
     assert mine.member == "Sam"
     [his] = await reminders.logs(business_id, search="Sam Jr allergy syrup")
     assert his.member == "Sam Jr"
+    both = await reminders.logs(business_id, search="Sam and Sam Jr allergy syrup")
+    assert [e.member for e in both] == ["Sam Jr", "Sam"]
+
+    await reminders.log(business_id, "vitamin D3", member_id=sam)
+    clock.advance(timedelta(hours=1))
+    await reminders.log(business_id, "vitamin K2", member_id=sam)
+    [d3] = await reminders.logs(business_id, search="Sam's vitamin D3")
+    assert d3.text == "vitamin D3"
