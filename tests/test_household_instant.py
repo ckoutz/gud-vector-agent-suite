@@ -6,11 +6,18 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.composition.household_tools import SENDER, DoneChartDay, DoneChore, LogDone
+from gvas.composition.household_tools import (
+    SENDER,
+    AddReminder,
+    DoneChartDay,
+    DoneChore,
+    LogDone,
+    SetReminderRepeat,
+)
 from gvas.composition.pilot import HOUSE_ONLY_TOOLS, _PilotWords
 from gvas.domain.owner_assistant import OwnerChangeRefusedError
 from gvas.scheduling.household.chores import HouseholdChores
-from gvas.scheduling.household.reminders import WEEKLY, HouseholdReminders
+from gvas.scheduling.household.reminders import MONTHLY, ONCE, WEEKLY, HouseholdReminders
 from gvas.scheduling.household.routines import HouseholdChoreRules, weekday_mask
 from scheduling_fixtures import Clock
 from test_household_reminders import _household
@@ -222,3 +229,92 @@ async def test_a_chart_day_is_never_swapped_for_another_and_same_names_say_whose
     plan = await done.prepare(business, {"what": "dishes"})  # the one still open
     assert plan.summary == 'Cross off "Dishes" on the chore chart?'
     assert plan.arguments == {"day": days[cam]}
+
+
+@pytest.mark.asyncio
+async def test_a_stated_repeat_goes_on_the_saved_reminder_and_the_reply_says_what_was_saved(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """ "It should be given monthly" about Murphy's one-off Simparica reminder."""
+
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 18, 20, 8, tzinfo=LA))
+    business_id, ids = await _household(factory, clock)
+    reminders = HouseholdReminders(factory, clock=clock)
+    jan_1 = datetime(2027, 1, 1, 9, tzinfo=LA)
+    pill = await reminders.add(
+        business_id, title="Murphy's Simparica", due_at=jan_1, member_id=ids["Murphy"], zone=LA
+    )
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    tool = SetReminderRepeat(reminders)
+    assert await tool.instant(business) is True
+    assert "change_reminder_repeat" in HOUSE_ONLY_TOOLS
+
+    monthly = {"reminder_id": str(pill), "repeat": MONTHLY, "every": 1,
+               "when": "2027-01-16T09:00:00"}  # fmt: skip
+    plan = await tool.prepare(business, monthly)
+    said, made = await tool.apply_now(business, plan.arguments)
+    assert (
+        said == 'Done: the reminder "Murphy\'s Simparica" is every month, next Sat Jan 16, 9:00 AM.'
+    )
+    [saved] = await reminders.reminders(business_id)
+    assert (saved.id, saved.repeat, saved.every) == (pill, MONTHLY, 1)
+    assert saved.due_at == datetime(2027, 1, 16, 9, tzinfo=LA)
+
+    assert await tool.undo(business, made) == (
+        'Put the reminder "Murphy\'s Simparica" back: once, next Fri Jan 1, 9:00 AM.'
+    )
+    [back] = await reminders.reminders(business_id)
+    assert (back.repeat, back.due_at) == (ONCE, jan_1)
+
+    # Said with no day, but the saved date doesn't follow the last dose: ask, never pick.
+    await reminders.log(
+        business_id, "gave Simparica Trio", member_id=ids["Murphy"],
+        logged_at=datetime(2026, 12, 16, 21, 15, tzinfo=LA),
+    )  # fmt: skip
+    with pytest.raises(OwnerChangeRefusedError, match="which day of the month"):
+        await tool.prepare(business, {**monthly, "when": None})
+    [still] = await reminders.reminders(business_id)
+    assert (still.repeat, still.due_at) == (ONCE, jan_1)
+    await reminders.move(business_id, pill, due_at=datetime(2027, 1, 16, 9, tzinfo=LA), zone=LA)
+
+    # No date said and it fits: the saved next date stays, and the reply names it.
+    plan = await tool.prepare(business, {**monthly, "when": None})
+    said, _ = await tool.apply_now(business, plan.arguments)
+    assert (
+        said == 'Done: the reminder "Murphy\'s Simparica" is every month, next Sat Jan 16, 9:00 AM.'
+    )
+
+    # Nothing saved, so never "Done".
+    await reminders.cancel(business_id, pill)
+    with pytest.raises(OwnerChangeRefusedError):
+        await tool.apply_now(business, plan.arguments)
+    past = {**monthly, "when": "2026-12-01T09:00:00"}
+    other = await reminders.add(business_id, title="vet", due_at=jan_1, zone=LA)
+    with pytest.raises(OwnerChangeRefusedError):
+        await tool.apply_now(
+            business, (await tool.prepare(business, {**past, "reminder_id": str(other)})).arguments
+        )
+    assert (await reminders.get(business_id, other)).repeat == ONCE  # type: ignore[union-attr]
+
+
+@pytest.mark.asyncio
+async def test_a_new_reminder_is_confirmed_with_its_date_time_and_repeat(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 18, 20, 8, tzinfo=LA))
+    business_id, _ = await _household(factory, clock)
+    reminders = HouseholdReminders(factory, clock=clock)
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    tool = AddReminder(reminders)
+    args = {"what": "Give Murphy his Simparica dose", "when": "2027-01-16T09:00:00",
+            "about": "Murphy", "repeat": MONTHLY, "every": 1}  # fmt: skip
+    said, _ = await tool.apply_now(business, (await tool.prepare(business, args)).arguments)
+    assert said == (
+        'Done: I\'ll remind you "Give Murphy his Simparica dose" Sat Jan 16, 9:00 AM, every month.'
+    )
+    once = {**args, "what": "vet", "repeat": ONCE, "when": "2026-12-01T09:00:00"}
+    with pytest.raises(OwnerChangeRefusedError):
+        await tool.apply_now(business, (await tool.prepare(business, once)).arguments)
+    assert len(await reminders.reminders(business_id)) == 1

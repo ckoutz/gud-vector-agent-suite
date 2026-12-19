@@ -156,3 +156,37 @@ async def test_a_newer_misspelled_log_still_counts_and_a_junior_is_not_his_fathe
     await reminders.log(business_id, "vitamin K2", member_id=sam)
     [d3] = await reminders.logs(business_id, search="Sam's vitamin D3")
     assert d3.text == "vitamin D3"
+
+
+@pytest.mark.asyncio
+async def test_next_dose_names_every_saved_reminder_for_it(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 16, 21, 15, tzinfo=LA))
+    business_id, ids = await _household(factory, clock)
+    reminders = HouseholdReminders(factory, clock=clock)
+    await reminders.log(business_id, "gave Pawtrex Trio", member_id=ids["Murphy"])
+    await reminders.add(
+        business_id, title="Murphy's Pawtrex", due_at=datetime(2027, 1, 1, 9, tzinfo=LA),
+        member_id=ids["Murphy"], zone=LA,
+    )  # fmt: skip
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    tools = MomBotReadTools(factory, now=clock)
+    [entry] = await tools.run(business, "logs", {"search": "Murphy's pawtrix"})
+    assert entry["reminder"] == {
+        "what": "Murphy's Pawtrex",
+        "next": "Fri Jan 1, 9:00 AM",
+        "repeats": "once",
+    }
+
+    await reminders.add(
+        business_id, title="Give Murphy his Pawtrex dose", repeat=MONTHLY,
+        due_at=datetime(2027, 1, 16, 9, tzinfo=LA), member_id=ids["Murphy"], zone=LA,
+    )  # fmt: skip
+    [entry] = await tools.run(business, "logs", {"search": "Murphy's pawtrix"})
+    saved = [entry["reminder"], *entry["reminder"]["other_reminders"]]
+    assert sorted((r["next"], r["repeats"]) for r in saved) == [
+        ("Fri Jan 1, 9:00 AM", "once"),
+        ("Sat Jan 16, 9:00 AM", "every month"),
+    ]
