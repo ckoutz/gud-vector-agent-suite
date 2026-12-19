@@ -1002,15 +1002,18 @@ class LogDone(_Small, _Change):
         whose = names.get(member) if member else None
         people = set(log_words(" ".join(names.values())))
         done = [w for w in log_words(what) if w not in people]
+
+        def names_it(r: Reminder) -> bool:
+            # Every word of its name ("rabies booster" isn't "distemper booster").
+            kept = [w for w in log_words(r.title) if w not in people]
+            return bool(kept and done) and words_matched(kept, done) == len(kept)
+
         found = [
             r
             for r in await self._reminders.reminders(household, viewer=SENDER.get())
-            if r.follows_log
-            and (whose is None or r.member == whose)
-            and done
-            and words_matched(done, [w for w in log_words(r.title) if w not in people])
+            if r.follows_log and (whose is None or r.member == whose) and names_it(r)
         ]
-        return found[0] if len(found) == 1 else None  # fmt: skip
+        return found[0] if len(found) == 1 else None
 
     async def apply_now(
         self, business: BusinessRecord, arguments: Mapping[str, JsonValue]

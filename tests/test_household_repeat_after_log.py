@@ -116,6 +116,25 @@ async def test_monthly_after_the_last_dose_follows_each_logged_dose(
     )
     assert said.endswith('Next "Murphy\'s Simparica": Sun Mar 28, 9:00 AM.')
 
+    # A different booster for Murphy doesn't count as this one.
+    booster = await reminders.add(
+        business_id, title="Murphy's rabies booster", due_at=datetime(2027, 6, 1, 9, tzinfo=LA),
+        member_id=ids["Murphy"], zone=LA,
+    )  # fmt: skip
+    await reminders.log(
+        business_id, "rabies booster", member_id=ids["Murphy"],
+        logged_at=datetime(2026, 12, 1, 9, tzinfo=LA),
+    )  # fmt: skip
+    await tool.apply(
+        business,
+        (await tool.prepare(
+            business, {"reminder_id": str(booster), "repeat": MONTHLY, "every": 12}
+        )).arguments,
+    )  # fmt: skip
+    plan = await log.prepare(business, {"what": "distemper booster", "about": "Murphy"})
+    assert plan.arguments["reminder"] is None
+    await reminders.cancel(business_id, booster)
+
     # Something else logged for Murphy doesn't touch it.
     other, _ = await log.apply_now(
         business,
