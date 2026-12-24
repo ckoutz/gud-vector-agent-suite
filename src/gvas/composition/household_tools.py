@@ -3264,10 +3264,10 @@ class MoveEvent:
             raise OwnerChangeRefusedError("Moving events isn't set up yet.")
         household = UUID(str(business.business_id))
         to = arguments.get("to")
-        await self._add(business, arguments, UUID(str(arguments["event"])),
-                        UUID(str(to)) if to else None)  # fmt: skip
         zone = ZoneInfo(await self._calendar.time_zone(household))
         when = _say_span(_moment(str(arguments["start"])), _moment(str(arguments["end"])), zone)
+        await self._add(business, arguments, UUID(str(arguments["event"])),
+                        UUID(str(to)) if to else None)  # fmt: skip
         said = f'Moved "{arguments["title"]}" to {arguments["calendar"]}, {when}.'
         try:
             await self._remover.remove(
