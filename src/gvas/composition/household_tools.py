@@ -143,8 +143,9 @@ If anyone asks your name, you are Oma.
     do instead.
   - Before adding an event, look at that day's calendar; if it's already
     there, say so instead of adding it again.
-  - The texter's own appointment goes on their calendar; dinners and family
-    plans go on Family.
+  - The texter's own appointment, work, shifts, trips and time away ("I'm
+    working on Christmas") go on their calendar; dinners and family plans go
+    on Family.
   - A medicine schedule comes only from the person texting. When they say
     how it repeats (monthly, weekly, every N days), set exactly that on the
     saved reminder, never a second reminder, and the reply says its next date
@@ -170,11 +171,14 @@ If anyone asks your name, you are Oma.
   lists several and asks which, and the member answers with a number, "both"
   or "all", call it again with `pick` or `all`.
 - To move an event to someone else's calendar or the Family calendar ("it's
-  for Alex", "put it on Alex's calendar"), use change_move_event; never delete
-  it and add it again.
+  for Alex", "put it on Alex's calendar"), or when they say whose it really
+  is ("no it's mine", "not the family", "No I'm working not the family"),
+  use change_move_event (`to` "me" for the texter's own); never cancel or
+  delete it and add it again.
 - New events: with no end or length given, leave `end` null (an hour, or one
   day); never ask how long. When the texter adds their own appointment (their
-  dentist, doctor, haircut or meeting) and names nobody, set `mine` true.
+  dentist, doctor, haircut or meeting), work, shift, trip or time away and
+  names nobody, set `mine` true.
 - Read typos and shorthand as what they plainly mean. The last few texts of
   this thread come before the new one; use them for short follow-ups like
   "When?", "What time?", "Cancel that" or "Change it to 7 PM" (look the
@@ -2494,8 +2498,9 @@ class AddEvent:
                    "description": "A short note for the event, like 'Dinner and dancing to "
                                   "follow', or null."},
          "mine": {"type": ["boolean", "null"],
-                  "description": "True when it's the texter's own appointment and nobody "
-                                 "else is named; null otherwise."}},
+                  "description": "True when it's the texter's own appointment, work, shift, "
+                                 "trip or time away (\"I'm working on Christmas\") and "
+                                 "nobody else is named; null otherwise."}},
     )  # fmt: skip
 
     def __init__(
@@ -3137,12 +3142,14 @@ class MoveEvent:
     spec = OwnerAssistantTool(
         "change_move_event",
         "Propose moving an event to another person's calendar or the Family calendar, when "
-        "they say it's for someone else (\"it's for Alex\", \"put it on Alex's calendar\"). "
-        "`title` is the event's name, `day` its day, `to` whose calendar (a name, or "
+        "they say it's for someone else (\"it's for Alex\", \"put it on Alex's calendar\") "
+        "or whose it really is (\"no it's mine\", \"not the family\"). "
+        "`title` is the event's name, `day` its day, `to` whose calendar (a name, me, or "
         "family). When I listed several and asked which, pass the number in `pick`.",
         {"title": {"type": "string"},
          "day": {"type": ["string", "null"], "description": "YYYY-MM-DD, or null for today."},
-         "to": {"type": "string", "description": "Whose calendar (e.g. Alex), or family."},
+         "to": {"type": "string",
+                "description": "Whose calendar (e.g. Alex), me for the texter's own, or family."},
          "pick": {"type": ["integer", "null"]}},
     )  # fmt: skip
 
@@ -3155,11 +3162,13 @@ class MoveEvent:
         editable: frozenset[str],
         *,
         asks_yes: Callable[[UUID], Awaitable[bool]] | None = None,
+        texter: Callable[[UUID], Awaitable[str | None]] | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._calendar = calendar
         self._events = events
         self._remover = remover
+        self._texter = texter
         self._calendar_of = calendar_of
         self._editable = editable
         self._asks_yes = asks_yes
@@ -3181,8 +3190,11 @@ class MoveEvent:
         wanted = " ".join(str(args.get("title") or "").split())
         if not wanted:
             raise OwnerChangeRefusedError("Say which event to move.")
+        to = str(args.get("to") or "").strip() or None
+        if to and to.casefold() in ("me", "mine", "my", "myself") and self._texter is not None:
+            to = await self._texter(household) or to
         try:
-            target, calendar = await self._calendar_of(household, str(args.get("to") or "") or None)
+            target, calendar = await self._calendar_of(household, to)
         except ReminderError as error:
             raise OwnerChangeRefusedError(str(error)) from error
         if " (" in calendar:
@@ -3254,7 +3266,9 @@ class MoveEvent:
         to = arguments.get("to")
         await self._add(business, arguments, UUID(str(arguments["event"])),
                         UUID(str(to)) if to else None)  # fmt: skip
-        said = f'Moved "{arguments["title"]}" to {arguments["calendar"]}.'
+        zone = ZoneInfo(await self._calendar.time_zone(household))
+        when = _say_span(_moment(str(arguments["start"])), _moment(str(arguments["end"])), zone)
+        said = f'Moved "{arguments["title"]}" to {arguments["calendar"]}, {when}.'
         try:
             await self._remover.remove(
                 household, member_id=UUID(str(arguments["from"])), ref=str(arguments["ref"]),
@@ -3368,6 +3382,7 @@ def mom_bot_change_tools(
             reminders.event_calendar,
             editable,
             asks_yes=reminders.asks_yes,
+            texter=texter,
             now=now,
         ),  # fmt: skip
         *(
