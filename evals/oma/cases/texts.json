@@ -1253,5 +1253,93 @@
    ]
   },
   "should": "Log the dose; the reply names the next date a month after it, as saved"
+ },
+ {
+  "id": "own-work-christmas",
+  "from": "bug",
+  "history": [],
+  "text": "I'm working on Christmas",
+  "reads": {},
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2026-12-25",
+    "mine": "true"
+   },
+   "never": [
+    "change_add_chore"
+   ],
+   "says": []
+  },
+  "should": "Add an all-day 'Working' on Alex's own calendar, not Family, with undo"
+ },
+ {
+  "id": "not-the-family-moves",
+  "from": "bug",
+  "history": [
+   [
+    "user",
+    "I'm working on Christmas"
+   ],
+   [
+    "assistant",
+    "Added \"Working\" to the Family calendar, Fri Dec 25, all day. Text \"undo\" to take it back."
+   ]
+  ],
+  "text": "No I'm working not the family",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Working",
+      "who": null,
+      "when": "Fri Dec 25, all day",
+      "kind": "all_day",
+      "status": null
+     }
+    ],
+    "complete": true
+   }
+  },
+  "expect": {
+   "call": [
+    "change_move_event"
+   ],
+   "never": [
+    "change_cancel_events",
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Move Working to Alex's calendar in one step (no delete, no YES), naming the calendar, with undo"
+ },
+ {
+  "id": "yearly-half-birthday",
+  "from": "ok today",
+  "history": [
+   [
+    "user",
+    "What's Sam's half birthday if her birthday is August 17?"
+   ],
+   [
+    "assistant",
+    "Sam's half birthday is February 17."
+   ]
+  ],
+  "text": "Let's add that to the calendar yearly",
+  "reads": {},
+  "expect": {
+   "call": [
+    "change_add_yearly"
+   ],
+   "args": {
+    "month": "2",
+    "day": "17"
+   },
+   "says": []
+  },
+  "should": "Add a yearly Feb 17 date, naming the day and the calendar, with undo"
  }
 ]

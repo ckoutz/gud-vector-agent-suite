@@ -40,7 +40,11 @@ class FakeCalendar:
         members = [Member(FAMILY, "Family", None, True, 0, 0, False),
                    Member(CAM, "Cam", None, False, 0, 0, False),
                    Member(EMILY, "Emily", None, False, 0, 0, False)]  # fmt: skip
-        shown = [e for e in self.events if start <= e.start.date() < end]  # type: ignore[union-attr]
+        shown = [
+            e
+            for e in self.events
+            if start <= (e.start.date() if isinstance(e.start, datetime) else e.start) < end
+        ]
         return HouseholdView("America/Los_Angeles", members, shown, [], None, False, False)
 
 
@@ -102,7 +106,7 @@ async def test_its_for_cam_moves_the_family_event_in_one_step_and_undo_moves_it_
     assert await tool.instant(BUSINESS) is True
 
     said, made = await tool.apply_now(BUSINESS, plan.arguments)
-    assert said == 'Moved "Dentist" to Cam\'s calendar.'
+    assert said == 'Moved "Dentist" to Cam\'s calendar, Thu Dec 17, 2:30 PM to 3:30 PM.'
     [added] = writer.added
     assert added["member_id"] == CAM and added["title"] == "Dentist"
     assert added["start"] == datetime(2026, 12, 17, 14, 30, tzinfo=LA)
@@ -117,13 +121,46 @@ async def test_its_for_cam_moves_the_family_event_in_one_step_and_undo_moves_it_
 
 
 @pytest.mark.asyncio
+async def test_not_the_family_moves_an_all_day_event_to_the_texters_own_calendar() -> None:
+    # "I'm working on Christmas" went on Family; "No I'm working not the family".
+    working = DisplayEvent(
+        id=uuid4(), member_id=FAMILY, title="Working", all_day=True, start=date(2026, 12, 25),
+        end=date(2026, 12, 26), block=None, external_id="fam-working",
+    )  # fmt: skip
+    writer, remover = FakeEvents(), FakeRemover()
+
+    async def texter(_: UUID) -> str | None:
+        return "Cam"
+
+    async def asks_yes(_: UUID) -> bool:
+        return False
+
+    tool = MoveEvent(
+        FakeCalendar([working]), writer, remover, calendar_of,  # type: ignore[arg-type]
+        frozenset({"cam"}), asks_yes=asks_yes, texter=texter, now=lambda: NOW,
+    )  # fmt: skip
+    plan = await tool.prepare(BUSINESS, {"title": "Working", "day": "2026-12-25", "to": "me"})
+    assert plan.summary == 'Move "Working" (Family, Fri Dec 25, all day) to Cam\'s calendar?'
+    assert await tool.instant(BUSINESS) is True
+    said, made = await tool.apply_now(BUSINESS, plan.arguments)
+    assert said == 'Moved "Working" to Cam\'s calendar, Fri Dec 25, all day.'
+    [added] = writer.added
+    assert added["member_id"] == CAM
+    assert (added["start"], added["end"]) == (date(2026, 12, 25), date(2026, 12, 26))
+    assert remover.removed == [(FAMILY, "fam-working")] and writer.deleted == []
+    assert await tool.undo(BUSINESS, made) == 'Moved "Working" back.'
+
+
+@pytest.mark.asyncio
 async def test_a_move_asks_yes_when_the_household_wants_it() -> None:
     assert await _tool([], asks=True)[0].instant(BUSINESS) is False
     assert await _tool([])[0].instant(BUSINESS) is False
     tool, writer, remover = _tool([_event(CAM, "Dentist", 14, "cam-dentist")], asks=True)
     plan = await tool.prepare(BUSINESS, {"title": "dentist", "day": "2026-12-17", "to": "family"})
     assert plan.summary.endswith("to the Family calendar?")
-    assert await tool.apply(BUSINESS, plan.arguments) == 'Moved "Dentist" to the Family calendar.'
+    assert await tool.apply(BUSINESS, plan.arguments) == (
+        'Moved "Dentist" to the Family calendar, Thu Dec 17, 2:30 PM to 3:30 PM.'
+    )
     assert writer.added[0]["member_id"] is None and remover.removed == [(CAM, "cam-dentist")]
 
 

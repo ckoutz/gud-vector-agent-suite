@@ -201,7 +201,9 @@ async def test_oma_gets_the_households_words_in_her_instructions_and_refusals(
     logs = next(tool for tool in request.tools if tool.name == "logs")
     assert "when Pip last had" in logs.description
     moving = next(tool for tool in request.tools if tool.name == "change_move_event")
-    assert moving.parameters["to"]["description"] == "Whose calendar (e.g. Riley), or family."
+    assert moving.parameters["to"]["description"] == (
+        "Whose calendar (e.g. Riley), me for the texter's own, or family."
+    )
     assert model.results == [
         {"error": "Pip can't have to-dos. Say Riley, Jordan or Family instead."}
     ]
