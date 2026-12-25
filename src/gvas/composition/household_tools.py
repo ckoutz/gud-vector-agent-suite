@@ -14,7 +14,7 @@ from urllib.parse import quote_plus
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.domain.identifiers import BusinessId, JsonValue
@@ -3553,7 +3553,10 @@ class HouseholdAwareAnswering:
         # A phone already allowed on the number texts its code straight to Oma.
         await self._joins.redeem(business_id, phone, text)
         if (welcome := await self._joins.welcome(business_id, phone)) is not None:
-            if self._notify is not None:
+            told = self._approvals is not None and (
+                await self._approvals.member_by_phone(business_id, welcome.tell_phone) is not None
+            )
+            if self._notify is not None and told:
                 try:
                     await self._notify.send(
                         business_id, welcome.tell_phone, welcome.told, key=welcome.key
@@ -3567,14 +3570,19 @@ class HouseholdAwareAnswering:
         ):
             # Only a YES straight after the welcome agrees to texts.
             async with self._sessions() as session:
-                since = await session.scalar(
-                    select(func.count()).where(
+                first = await session.scalar(
+                    select(InboundMessage)
+                    .where(
                         InboundMessage.business_id == business_id,
                         InboundMessage.conversation_id == conversation.id,
                         InboundMessage.received_at > asked,
                     )
+                    .order_by(InboundMessage.received_at)
+                    .limit(1)
                 )
-            if (since or 0) <= 1 and (agreed := await self._joins.yes(business_id, phone)):
+            if (first is None or is_yes(_text(first.parts))) and (
+                agreed := await self._joins.yes(business_id, phone)
+            ):
                 return agreed
         name = add_request(text)
         if name is None or self._approvals is None:

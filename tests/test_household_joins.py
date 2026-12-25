@@ -254,3 +254,31 @@ async def test_an_allowed_phone_can_text_its_code_too(
     assert await router.answer(BusinessId(household), code, conversation_ref=refs[SAM_PHONE]) == (
         intro("Emily")
     )
+
+
+@pytest.mark.asyncio
+async def test_a_yes_followed_by_another_text_still_counts_and_a_stopped_inviter_isnt_told(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 25, 8, tzinfo=LA))
+    household, ids = await _household(factory, clock)
+    reminders = HouseholdReminders(factory, clock=clock)
+    await reminders.consent(household, ids["Cam"], CAM_PHONE, source="setup")
+    joins, texter = HouseholdJoins(factory, clock=clock), Texter()
+    router = HouseholdAwareAnswering(Says("gus"), Says("oma"), factory, clock=clock,
+                                     approvals=HouseholdApprovals(factory, clock=clock),
+                                     joins=joins, notify=texter)  # fmt: skip
+    refs = await _threads(factory, household, SAM_PHONE)
+    code = _code(await joins.issue(household, "Emily", CAM_PHONE) or "")
+    await reminders.revoke_consent(household, ids["Cam"])
+    assert await joins.redeem(household, SAM_PHONE, code)
+    biz = BusinessId(household)
+    assert await router.answer(biz, code, conversation_ref=refs[SAM_PHONE]) == intro("Emily")
+    assert texter.sent == []
+    clock.advance(timedelta(minutes=1))
+    await _texted(factory, SAM_PHONE, "YES", clock())
+    clock.advance(timedelta(seconds=5))
+    await _texted(factory, SAM_PHONE, "thanks!", clock())
+    assert await router.answer(biz, "YES", conversation_ref=refs[SAM_PHONE]) != "oma"
+    assert [r.member for r in await reminders.recipients(household)] == ["Emily"]
