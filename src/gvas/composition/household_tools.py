@@ -14,7 +14,7 @@ from urllib.parse import quote_plus
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.domain.identifiers import BusinessId, JsonValue
@@ -80,7 +80,7 @@ from gvas.scheduling.household.house_pros import (
     needs_pro,
     pros_sms,
 )
-from gvas.scheduling.household.joins import HouseholdJoins, add_request
+from gvas.scheduling.household.joins import HouseholdJoins, add_request, is_code_reply
 from gvas.scheduling.household.pictures import (
     PICTURE_PREFIX,
     HouseholdPictures,
@@ -3548,8 +3548,10 @@ class HouseholdAwareAnswering:
         async with self._sessions() as session:
             conversation = await _conversation(session, business_id, conversation_ref)
         phone = conversation.external_conversation_id.rpartition(":")[2] if conversation else ""
-        if not phone.startswith("+"):
+        if conversation is None or not phone.startswith("+"):
             return None
+        # A phone already allowed on the number texts its code straight to Oma.
+        await self._joins.redeem(business_id, phone, text)
         if (welcome := await self._joins.welcome(business_id, phone)) is not None:
             if self._notify is not None:
                 try:
@@ -3559,10 +3561,20 @@ class HouseholdAwareAnswering:
                 except Exception:
                     logger.exception("couldn't tell the household a member joined")
             return welcome.reply
-        if is_yes(text) and not await self._waiting_for_yes(
+        asked = await self._joins.asked_at(business_id, phone) if is_yes(text) else None
+        if asked is not None and not await self._waiting_for_yes(
             BusinessId(business_id), conversation_ref
         ):
-            if (agreed := await self._joins.yes(business_id, phone)) is not None:
+            # Only a YES straight after the welcome agrees to texts.
+            async with self._sessions() as session:
+                since = await session.scalar(
+                    select(func.count()).where(
+                        InboundMessage.business_id == business_id,
+                        InboundMessage.conversation_id == conversation.id,
+                        InboundMessage.received_at > asked,
+                    )
+                )
+            if (since or 0) <= 1 and (agreed := await self._joins.yes(business_id, phone)):
                 return agreed
         name = add_request(text)
         if name is None or self._approvals is None:
@@ -3678,7 +3690,11 @@ class HouseholdAwareAnswering:
                 for row in rows:
                     reply = _text(row.parts)
                     # A pairing code stays in the SMS thread, never in the model's history.
-                    if row.inbound_message_id is not None and not reply.startswith(_CODE_REPLY):
+                    if (
+                        row.inbound_message_id is not None
+                        and not reply.startswith(_CODE_REPLY)
+                        and not is_code_reply(reply)
+                    ):
                         replies.setdefault(row.inbound_message_id, []).append(reply)
             # Reminder texts go out apart from the thread; "done" or "cancel that"
             # often answers one.

@@ -12,11 +12,17 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from gvas.composition.household_tools import HouseholdAwareAnswering
 from gvas.domain.identifiers import BusinessId
 from gvas.domain.messages import ConversationRef
-from gvas.infrastructure.models import Conversation, OwnerChannelEndpoint
+from gvas.infrastructure.models import Conversation, InboundMessage, OwnerChannelEndpoint
 from gvas.infrastructure.telnyx.ingress import TelnyxIngressResult, TelnyxMessagingIngress
 from gvas.infrastructure.telnyx.signature import SIGNATURE_HEADER, TIMESTAMP_HEADER
 from gvas.scheduling.household.approvals import HouseholdApprovals
-from gvas.scheduling.household.joins import JOIN_TTL, HouseholdJoins, add_request, intro
+from gvas.scheduling.household.joins import (
+    JOIN_TTL,
+    HouseholdJoins,
+    add_request,
+    intro,
+    is_code_reply,
+)
 from gvas.scheduling.household.records import HouseholdTextConsentRecord
 from gvas.scheduling.household.reminders import JOINED_SOURCE, HouseholdReminders
 from scheduling_fixtures import Clock
@@ -70,6 +76,21 @@ async def _threads(factory: async_sessionmaker[AsyncSession], household: UUID,
     }  # fmt: skip
 
 
+async def _texted(factory: async_sessionmaker[AsyncSession], phone: str, words: str,
+                  at: datetime) -> None:  # fmt: skip
+    async with factory() as session, session.begin():
+        thread = await session.scalar(
+            select(Conversation).where(Conversation.external_conversation_id.endswith(phone))
+        )
+        assert thread is not None
+        session.add(InboundMessage(id=uuid4(), business_id=thread.business_id,
+                                   endpoint_id=thread.endpoint_id, conversation_id=thread.id,
+                                   message_key=str(uuid4()), sender_external_id=phone,
+                                   sender_role="owner", received_at=at,
+                                   parts=[{"kind": "text", "text": words}],
+                                   routing={}))  # fmt: skip
+
+
 def test_add_request_is_only_add_and_a_single_name() -> None:
     assert add_request("add Emily") == "Emily"
     assert add_request(" Add emily to Oma. ") == "emily"
@@ -77,6 +98,8 @@ def test_add_request_is_only_add_and_a_single_name() -> None:
     assert add_request("add Emily's birthday") is None
     assert "personal calendar" in intro("Sam") and "OpenAI" in intro("Sam")
     assert "Reply YES" in intro("Sam")
+    assert is_code_reply("Code for Sam: K7QM-3XPD. They text it ... it works once. I'll tell you")
+    assert not is_code_reply("Code for the alarm is in the drawer")
 
 
 @pytest.mark.asyncio
@@ -182,3 +205,52 @@ async def test_ingress_lets_in_only_a_joined_phone_or_its_code(
     assert await send(gated, "hello", 2) is TelnyxIngressResult.UNAUTHORIZED_SENDER
     assert await send(gated, "K7QM-3XPD", 3) is TelnyxIngressResult.ACCEPTED
     assert await send(gated, "hello again", 4) is TelnyxIngressResult.ACCEPTED
+
+
+@pytest.mark.asyncio
+async def test_only_a_yes_straight_after_the_welcome_agrees_to_texts(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 25, 8, tzinfo=LA))
+    household, ids = await _household(factory, clock)
+    reminders = HouseholdReminders(factory, clock=clock)
+    await reminders.consent(household, ids["Cam"], CAM_PHONE, source="setup")
+    joins = HouseholdJoins(factory, clock=clock)
+    router = HouseholdAwareAnswering(Says("gus"), Says("oma"), factory, clock=clock,
+                                     approvals=HouseholdApprovals(factory, clock=clock),
+                                     joins=joins)  # fmt: skip
+    refs = await _threads(factory, household, CAM_PHONE, SAM_PHONE)
+    biz = BusinessId(household)
+    code = _code(await joins.issue(household, "Emily", CAM_PHONE) or "")
+    assert await joins.redeem(household, SAM_PHONE, code)
+    assert await router.answer(biz, code, conversation_ref=refs[SAM_PHONE]) == intro("Emily")
+    clock.advance(timedelta(minutes=1))
+    await _texted(factory, SAM_PHONE, "pizza on Friday?", clock())
+    clock.advance(timedelta(minutes=1))
+    await _texted(factory, SAM_PHONE, "YES", clock())
+    # Her YES answers Oma's question about pizza, not the welcome.
+    assert await router.answer(biz, "YES", conversation_ref=refs[SAM_PHONE]) == "oma"
+    assert [r.member for r in await reminders.recipients(household)] == ["Cam"]
+
+
+@pytest.mark.asyncio
+async def test_an_allowed_phone_can_text_its_code_too(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 25, 8, tzinfo=LA))
+    household, ids = await _household(factory, clock)
+    await HouseholdReminders(factory, clock=clock).consent(
+        household, ids["Cam"], CAM_PHONE, source="setup"
+    )
+    joins = HouseholdJoins(factory, clock=clock)
+    router = HouseholdAwareAnswering(Says("gus"), Says("oma"), factory, clock=clock,
+                                     approvals=HouseholdApprovals(factory, clock=clock),
+                                     joins=joins)  # fmt: skip
+    refs = await _threads(factory, household, SAM_PHONE)
+    code = _code(await joins.issue(household, "Emily", CAM_PHONE) or "")
+    # The ingress let this phone in without redeeming (it is on the number's list).
+    assert await router.answer(BusinessId(household), code, conversation_ref=refs[SAM_PHONE]) == (
+        intro("Emily")
+    )

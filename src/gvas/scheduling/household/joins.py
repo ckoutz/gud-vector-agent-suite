@@ -128,6 +128,9 @@ class HouseholdJoins:
                 )
                 .with_for_update()
             )
+            if row is not None:
+                # One phone per member even when two codes are texted at once.
+                await session.get(HouseholdMemberRecord, row.member_id, with_for_update=True)
             if (
                 row is None
                 or row.joined_at is not None
@@ -196,6 +199,13 @@ class HouseholdJoins:
                 intro(name), row.by_phone, f"{name} joined Oma.", f"household-join:{row.id}"
             )
 
+    async def asked_at(self, business_id: UUID, phone: str) -> datetime | None:
+        """When the welcome asked this phone for YES, while it is unanswered."""
+
+        async with self._sessions() as session:
+            row = await self._live(session, business_id, phone)
+        return row.welcomed_at if row and row.said_yes_at is None else None
+
     async def yes(self, business_id: UUID, phone: str) -> str | None:
         """Her YES to texts from Oma, after the welcome asked for it."""
 
@@ -221,6 +231,12 @@ class HouseholdJoins:
                 )
             )  # fmt: skip
         return "Done: I'll text you reminders and the morning summary at this number."
+
+
+def is_code_reply(reply: str) -> bool:
+    """Oma's reply carrying a join code, kept out of the model's history."""
+
+    return reply.startswith("Code for ") and "it works once" in reply
 
 
 def intro(name: str) -> str:
