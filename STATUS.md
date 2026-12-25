@@ -1,10 +1,10 @@
 # Güd Vector — Project Status Dashboard
 
-**Last updated 2026-12-24 20:06 UTC**
+**Last updated 2026-12-25 02:07 UTC**
 
 ## Where we are
 
-No PRs merged in either repo since the last refresh (`2026-12-24 14:06 UTC`). `gud-vector-agent-suite` `main` remains at `1933343` (#218, `2026-12-19 07:27 UTC`) with a `success` GitHub deployment record at `2026-12-19 07:28 UTC` (verify Railway **web** redeployed `1933343`, since web does not auto-deploy on push); `gudvector-site` `main` remains at `6554dbb` (#165, `2026-12-19 22:44 UTC`), deployed to Vercel production at `2026-12-19 22:45 UTC`. Six PRs remain open across both repos: GVAS **#187** and **#97** both have merge conflicts, and stale site stack **#60–#63** (0 ahead of `main`) can be closed. Live probes are healthy: GVAS `/healthz` returns 200 (417 ms), and both `gudvector-site.vercel.app` and `gudvector.com` return 200 and are wired to GVAS. Telnyx toll-free is **Verified** and the Stripe sandbox webhook is `enabled`; the Calendly webhook remains unmounted (`POST /calendly/events` returns 404).
+Since the last refresh (`2026-12-24 20:06 UTC`), GVAS **#219** (`aebcc49`) merged at `2026-12-24 20:52 UTC` with `success` GitHub deployment records for `gud-vector-agent-suite / production` and `larkspur-demo / demo` at `2026-12-24 20:53 UTC` (verify Railway **web** redeployed `aebcc49`, since `web` does not auto-deploy on push), and GVAS **#220** was opened at `2026-12-25 02:01 UTC` (mergeable; `pytest` and Devin Review in progress). `gudvector-site` `main` remains at `6554dbb` (#165, `2026-12-19 22:44 UTC`), deployed to `Production – gudvector-site` at `2026-12-19 22:45 UTC`. Seven PRs are open across both repos: GVAS **#220** (mergeable, CI running), GVAS **#187** and **#97** (both have merge conflicts), and stale site stack **#60–#63** (0 ahead of `main`, safe to close). Live probes are healthy: GVAS `/healthz` returns 200 (248 ms), and both `gudvector-site.vercel.app` and `gudvector.com` return 200 and are wired to GVAS. Telnyx toll-free is **Verified** and the Stripe sandbox webhook is `enabled`; the Calendly webhook remains unmounted (`POST /calendly/events` returns 404).
 
 ## Demo pipeline
 
@@ -14,7 +14,7 @@ Statuses come from public GET/POST probes, provider APIs and GitHub deployment r
 | --- | --- | --- |
 | Contact form | LIVE | Both site homepages return 200. The form is wired to Resend. |
 | Calendly | LIVE / BLOCKED | Lookup, availability and booking are deployed. `POST /calendly/events` returns 404 because the webhook is not mounted. |
-| Quote drafting | LIVE | The Slack and Telnyx owner flows are deployed (`1933343`; verify Railway **web** redeploy). |
+| Quote drafting | LIVE | The Slack and Telnyx owner flows are deployed (`aebcc49`; verify Railway **web** redeploy). |
 | Owner approval | LIVE / PR OPEN | Slack/SMS commands, signed e-mail links and dashboard approve/decline are live. Natural yeses are in #97, which has merge conflicts. |
 | Email/SMS delivery | LIVE | Resend is wired. Telnyx toll-free is **Verified**. Customer SMS needs recorded consent. |
 | /q/\<token\> portal | LIVE | `/q/nonexistent-token` returns 200 "couldn't find" on `gudvector-site.vercel.app` and `gudvector.com`. |
@@ -26,12 +26,13 @@ Statuses come from public GET/POST probes, provider APIs and GitHub deployment r
 
 | Repo | PR | Title | Base | Mergeable | CI | Age | Merge order |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| gud-vector-agent-suite | [#187](https://github.com/ckoutz/gud-vector-agent-suite/pull/187) | Speed up GET /v1/household/display by deduplicating queries and bounding concurrency | `main` | **Conflicts** (`dirty`). 1 ahead / 31 behind. | 5 checks passed (`ruff`, `mypy`, `pytest`, `alembic`, Devin Review; last run 2026-12-10) | 14d 3h | **1.** Rebase on `main`, resolve conflicts, re-run CI, then merge. |
-| gud-vector-agent-suite | [#97](https://github.com/ckoutz/gud-vector-agent-suite/pull/97) | Owner texts: natural yeses confirm; a short unclear reply keeps the change waiting | `main` | **Conflicts** (`dirty`). 5 ahead / 315 behind. | 5 checks passed (last run 2026-10-22) | 63d 17h | **2.** Rebase on `main`, resolve conflicts and re-run CI, or close. |
-| gudvector-site | [#60](https://github.com/ckoutz/gudvector-site/pull/60) | Counter screen: + Event (add only) with confirm step and 5-minute Undo | `devin/1796452698-ipad-todos` (stacked; that branch merged as #59) | Mergeable (`unstable`) | 3 Vercel previews failed (rate limited); Devin Review passed | 19d 13h | **Close.** 0 ahead / 166 behind `main`. |
-| gudvector-site | [#61](https://github.com/ckoutz/gudvector-site/pull/61) | Cork board: picture cards (crooked polaroids, enlarge with Pin/Unpin and Take down, shelf) | `devin/1796453209-ipad-events` (stacked on #60) | Mergeable (`unstable`) | 3 Vercel previews failed (rate limited); Devin Review passed | 19d 13h | **Close.** 0 ahead / 157 behind `main`. |
-| gudvector-site | [#62](https://github.com/ckoutz/gudvector-site/pull/62) | Display: the assistant is called Oma (box title, Home Screen app name) | `devin/1796453976-board-pictures` (stacked on #61) | Mergeable (`unstable`) | `gudvector-sitev2` preview and Devin Review passed; 2 previews failed (rate limited) | 19d 12h | **Close.** 0 ahead / 156 behind `main`. |
-| gudvector-site | [#63](https://github.com/ckoutz/gudvector-site/pull/63) | Side column: Due soon for dated to-dos; Family stickies, no to-dos on pets (and #58's chores column merged in) | `devin/1796457972-oma-name` (stacked on #62) | Mergeable (`unstable`) | `gudvector-sitev2` preview and Devin Review passed; 2 previews failed (rate limited) | 19d 11h | **Close.** 0 ahead / 150 behind `main`. |
+| gud-vector-agent-suite | [#220](https://github.com/ckoutz/gud-vector-agent-suite/pull/220) | Household: a member can join Oma by texting a one-time code from their own phone (off by default) | `main` | Mergeable (`UNSTABLE`) | `ruff`, `mypy`, `alembic` passed; `pytest` in progress; Devin Review pending | 5m | **1.** Wait for `pytest` and Devin Review to pass, merge, and redeploy Railway **web**. |
+| gud-vector-agent-suite | [#187](https://github.com/ckoutz/gud-vector-agent-suite/pull/187) | Speed up GET /v1/household/display by deduplicating queries and bounding concurrency | `main` | **Conflicts** (`DIRTY`). 1 ahead / 32 behind. | 5 checks passed (`ruff`, `mypy`, `pytest`, `alembic`, Devin Review; last run 2026-12-10) | 14d 9h | **2.** Rebase on `main`, resolve conflicts, re-run CI, then merge. |
+| gud-vector-agent-suite | [#97](https://github.com/ckoutz/gud-vector-agent-suite/pull/97) | Owner texts: natural yeses confirm; a short unclear reply keeps the change waiting | `main` | **Conflicts** (`DIRTY`). 5 ahead / 316 behind. | 5 checks passed (last run 2026-10-22) | 63d 23h | **3.** Rebase on `main`, resolve conflicts and re-run CI, or close. |
+| gudvector-site | [#60](https://github.com/ckoutz/gudvector-site/pull/60) | Counter screen: + Event (add only) with confirm step and 5-minute Undo | `devin/1796452698-ipad-todos` (stacked; that branch merged as #59) | Mergeable (`UNSTABLE`) | 3 Vercel previews failed (rate limited); Devin Review passed | 19d 19h | **Close.** 0 ahead / 166 behind `main`. |
+| gudvector-site | [#61](https://github.com/ckoutz/gudvector-site/pull/61) | Cork board: picture cards (crooked polaroids, enlarge with Pin/Unpin and Take down, shelf) | `devin/1796453209-ipad-events` (stacked on #60) | Mergeable (`UNSTABLE`) | 3 Vercel previews failed (rate limited); Devin Review passed | 19d 19h | **Close.** 0 ahead / 157 behind `main`. |
+| gudvector-site | [#62](https://github.com/ckoutz/gudvector-site/pull/62) | Display: the assistant is called Oma (box title, Home Screen app name) | `devin/1796453976-board-pictures` (stacked on #61) | Mergeable (`UNSTABLE`) | `gudvector-sitev2` preview and Devin Review passed; 2 previews failed (rate limited) | 19d 18h | **Close.** 0 ahead / 156 behind `main`. |
+| gudvector-site | [#63](https://github.com/ckoutz/gudvector-site/pull/63) | Side column: Due soon for dated to-dos; Family stickies, no to-dos on pets (and #58's chores column merged in) | `devin/1796457972-oma-name` (stacked on #62) | Mergeable (`UNSTABLE`) | `gudvector-sitev2` preview and Devin Review passed; 2 previews failed (rate limited) | 19d 17h | **Close.** 0 ahead / 150 behind `main`. |
 
 The stale site stack runs #60 → #61 → #62 → #63. None of the four heads has commits that `main` lacks, so closing them loses nothing.
 
@@ -39,31 +40,32 @@ The stale site stack runs #60 → #61 → #62 → #63. None of the four heads ha
 
 | Target | Result |
 | --- | --- |
-| GVAS `main` | `1933343` (#218), 2026-12-19 07:27 UTC. |
-| GVAS Railway production | Latest GitHub deployment record is `1933343`, `success` at 2026-12-19 07:28 UTC. The record doesn't name the Railway service, so check that the **web** service redeployed (`web` doesn't auto-deploy on push; worker does). |
-| Larkspur demo (Railway) | Latest GitHub deployment record is `1933343`, `success` at 2026-12-19 07:28 UTC. Live HTTP status is unknown (host not on network allowlist). |
-| GVAS HTTP probes | `/health` returns **404** (476 ms) and `/` returns **404** (371 ms). `/healthz` returns **200** `{"status":"ok"}` (417 ms). |
+| GVAS `main` | `aebcc49` (#219), 2026-12-24 20:52 UTC. |
+| GVAS Railway production | Latest GitHub deployment record is `aebcc49`, `success` at 2026-12-24 20:53 UTC. The record doesn't name the Railway service, so check that the **web** service redeployed (`web` doesn't auto-deploy on push; worker does). |
+| Larkspur demo (Railway) | Latest GitHub deployment record is `aebcc49`, `success` at 2026-12-24 20:53 UTC. Live HTTP status is unknown (host not on network allowlist). |
+| GVAS HTTP probes | `/health` returns **404** (354 ms) and `/` returns **404** (347 ms). `/healthz` returns **200** `{"status":"ok"}` (248 ms). |
 | `gudvector-site` `main` and Vercel production | `main` is `6554dbb` (#165), 2026-12-19 22:44 UTC. `Production – gudvector-site` deployed `6554dbb` at 2026-12-19 22:45 UTC. |
-| `gudvector-site.vercel.app` | `/` returns **200** (327 ms). `/q/nonexistent-token` returns **200** "couldn't find" (1152 ms), so the site is wired to GVAS. `/portal` returns **200** (295 ms). |
-| `gudvector.com` | **Up.** Served by Vercel. `/` returns **200** (221 ms), `/q/nonexistent-token` returns **200** "couldn't find" (379 ms), and `/portal` returns **200** (271 ms). `www` returns **308** → `https://gudvector.com/` (166 ms). |
+| `gudvector-site.vercel.app` | `/` returns **200** (257 ms). `/q/nonexistent-token` returns **200** "couldn't find" (1088 ms), so the site is wired to GVAS. `/portal` returns **200** (321 ms). |
+| `gudvector.com` | **Up.** Served by Vercel. `/` returns **200** (259 ms), `/q/nonexistent-token` returns **200** "couldn't find" (301 ms), and `/portal` returns **200** (281 ms). `www` returns **308** → `https://gudvector.com/` (171 ms). |
 | Vercel previews | Site PR previews for #60–#63 still fail with Vercel's build rate limit. Production deploys are not affected. |
 
 ## Integrations
 
 | Integration | Status |
 | --- | --- |
-| Calendly | Wired for lookup, availability and booking, with a per-business scheduler switch. `POST /calendly/events` returns 404 (webhook not mounted). Provider runtime status is unknown. |
+| Calendly | Wired for lookup, availability and booking, with a per-business scheduler switch. `POST /calendly/events` returns 404 (335 ms; webhook not mounted). Provider runtime status is unknown. |
 | Resend | Wired for contact forms, quote links, magic links and owner email. Delivery status is unknown. |
 | Telnyx | Request `f77d0422-bdb9-5f33-9783-2cba342f865c` (+18775411550) is **Verified** (updated 2026-10-08). |
-| Stripe | Sandbox (`livemode=false`). `web-production-9d848.up.railway.app/webhooks/stripe` is `enabled` with **7 events**; an unsigned POST returns 401 (signature check works). A second endpoint, `web-demo-5831.up.railway.app/webhooks/stripe`, is also `enabled` (7 events). |
+| Stripe | Sandbox (`livemode=false`). `web-production-9d848.up.railway.app/webhooks/stripe` is `enabled` with **7 events**; an unsigned POST returns 401 (371 ms; signature check works). A second endpoint, `web-demo-5831.up.railway.app/webhooks/stripe`, is also `enabled` (7 events). |
 | Slack | `/slack/events` is wired on GVAS. Live status is unknown; this pass made no Slack calls. |
 | OpenAI | Wired for review, quotes, intake, owner texts and Oma. Runtime status is unknown. |
 | Cloudflare R2 | Wired when `GVAS_R2_*` is set. Runtime status is unknown. |
 
 ## Owner to-do
 
-- [x] Merge GVAS #208–#218 (#208–#210 merged 2026-12-17; #211–#218 merged 2026-12-19 03:28–07:27 UTC).
-- [ ] Trigger Railway **web** service deploy for `1933343` (#195–#218); `web` doesn't auto-deploy on push (worker does).
+- [x] Merge GVAS #208–#219 (#208–#210 merged 2026-12-17; #211–#218 merged 2026-12-19; #219 merged 2026-12-24 20:52 UTC).
+- [ ] Merge GVAS #220 once `pytest` and Devin Review pass, then redeploy Railway **web**.
+- [ ] Trigger Railway **web** service deploy for `aebcc49` (#195–#219); `web` doesn't auto-deploy on push (worker does).
 - [ ] Rebase GVAS #187 on `main`, resolve merge conflicts, re-run CI, merge, and redeploy Railway **web**.
 - [ ] Rebase GVAS #97 on `main` and resolve its merge conflicts, then re-run CI, or close it.
 - [ ] Close site #60–#63. Their contents are already on `main`.
@@ -81,7 +83,7 @@ The stale site stack runs #60 → #61 → #62 → #63. None of the four heads ha
 
 ## Roadmap
 
-The [roadmap on main](https://github.com/ckoutz/gud-vector-agent-suite/blob/main/docs/roadmap.md) is unchanged since 2026-10-12 (`2348d85`) and is out of date. It doesn't list #78–#218.
+The [roadmap on main](https://github.com/ckoutz/gud-vector-agent-suite/blob/main/docs/roadmap.md) is unchanged since 2026-10-12 (`2348d85`) and is out of date. It doesn't list #78–#219.
 
 - **Done.** Text and voice field notes, evidence review, DOCX publishing and email, and worker logging. R2 storage and plan custody, cost ceilings and Calendly lookup. Slack/Telnyx quotes, hosted quotes and Stripe Checkout. The customer portal, recurring quotes, AI booking and per-business intake. Owner notifications, the owner dashboard and SMS consent. Reschedule/cancel with signed decision links, and owner notification e-mails.
 - **In progress.** The September audit follow-ups. All four are recorded as landed (#23, #25, #26, #28).
@@ -92,10 +94,11 @@ The [roadmap on main](https://github.com/ckoutz/gud-vector-agent-suite/blob/main
 - **Open decisions.** Who supplies the DOCX templates, and where the binding manifest lives. D1–D6 in the [office manager design](https://github.com/ckoutz/gud-vector-agent-suite/blob/main/docs/office_manager.md).
 - **Other follow-ups.** Stripe Connect payouts, the business-key contact form API and a per-business Calendly timezone. A customer-editable phone in the portal. Using the channel-agnostic owner-understanding step in Slack and SMS.
 
-## Recent changes (merged, 2026-12-17 20:06 → 2026-12-24 20:06 UTC)
+## Recent changes (merged, 2026-12-18 02:07 → 2026-12-25 02:07 UTC)
 
-**gud-vector-agent-suite (8).** #211–#218, merged 2026-12-19 03:28 → 07:27 UTC.
+**gud-vector-agent-suite (9).** #219 merged 2026-12-24 20:52 UTC; #211–#218 merged 2026-12-19 03:28 → 07:27 UTC.
 
+- **2026-12-24.** #219 Oma: a texter's own work, shifts and trips go on their calendar; "not the family" moves the event; a move names its day.
 - **2026-12-19.** #211 Oma: log lookup by misspelling or person; "next dose" answers from last log and saved reminder only. #212 Oma: household replay set with made-up names, general questions and runner. #213 Oma: act on best guess for easy-to-undo changes, answer with what she knows, read follow-ups in context, no duplicate events. #214 Oma: "sticker" long after a picture means the last one still up, and reply names it. #215 Oma: find pros by text for a job not on the house list (by trade), read-only. #216 Oma: stated repeat goes on saved reminder exactly as said; reply names next date and repeat. #217 Oma: every confirmation names what was saved (when, whose, which calendar/list) and what wasn't done. #218 Oma: care reminder can repeat counted from each logged dose; late/early dose moves next date.
 
 **gudvector-site (1).** #165, merged 2026-12-19 22:44 UTC.
