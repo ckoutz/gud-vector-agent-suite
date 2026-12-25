@@ -16,7 +16,7 @@ from gvas.infrastructure.telnyx.delivery import (
     TelnyxMessageSender,
     TelnyxOwnerReplyAdapter,
 )
-from gvas.infrastructure.telnyx.ingress import PictureSink, TelnyxMessagingIngress
+from gvas.infrastructure.telnyx.ingress import JoinedPhones, PictureSink, TelnyxMessagingIngress
 from gvas.infrastructure.telnyx.installations import (
     TELNYX_SOURCE_NAMESPACE,
     StaticTelnyxInstallationDirectory,
@@ -62,6 +62,7 @@ def build_telnyx_ingress(
     *,
     pictures: PictureSink | None = None,
     media_client: httpx.AsyncClient | None = None,
+    joins: JoinedPhones | None = None,
 ) -> TelnyxMessagingIngress:
     resolved = settings or TelnyxSettings()
     households = parse_telnyx_installations(resolved.household_installations)
@@ -76,6 +77,7 @@ def build_telnyx_ingress(
         pictures=pictures,
         picture_businesses=frozenset(str(h.business_id) for h in households),
         media_client=media_client,
+        joins=joins,
     )
 
 
@@ -85,6 +87,7 @@ def build_telnyx_webhook_router(
     *,
     pictures: PictureSink | None = None,
     media_client: httpx.AsyncClient | None = None,
+    joins: JoinedPhones | None = None,
 ) -> APIRouter:
     """HTTP route that verifies, normalizes, ingests and enqueues only (and
     keeps a household text's pictures before the carrier's links expire)."""
@@ -92,7 +95,7 @@ def build_telnyx_webhook_router(
     resolved = settings or TelnyxSettings()
     return create_telnyx_router(
         build_telnyx_ingress(
-            ingest_service, resolved, pictures=pictures, media_client=media_client
+            ingest_service, resolved, pictures=pictures, media_client=media_client, joins=joins
         ),
         path=resolved.webhook_path,
     )

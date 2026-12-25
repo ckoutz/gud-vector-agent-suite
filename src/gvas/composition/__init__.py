@@ -137,8 +137,10 @@ from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.dinner import HouseholdDinner
 from gvas.scheduling.household.display_events import HouseholdDisplayEvents
 from gvas.scheduling.household.house_pros import FindPros
+from gvas.scheduling.household.joins import HouseholdJoins
 from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.places import FindPlace
+from gvas.scheduling.household.reminders import ReminderTexter
 from gvas.scheduling.household.weather import FetchForecast
 from gvas.scheduling.household.words import HouseholdWords
 
@@ -211,6 +213,9 @@ class ApplicationPorts:
     # Private requests approved on the member's own phone (or by texting YES 47).
     household_approvals: HouseholdApprovals | None = None
     household_dinner: HouseholdDinner | None = None
+    # A member joining Oma by texting a one-time code, and who to tell (Off by default).
+    household_joins: HouseholdJoins | None = None
+    household_notify: ReminderTexter | None = None
     availability: AvailabilityPort | None = None
     customer_email: CustomerQuoteDeliveryPort | None = None
     # The ledger the metered adapters write to; the ceiling guard reads the same
@@ -461,6 +466,8 @@ def build_application(
             approvals=ports.household_approvals,
             dinner=ports.household_dinner,
             senders=ports.household_senders,
+            joins=ports.household_joins,
+            notify=ports.household_notify,
         )
 
     async def is_family(business_id: UUID) -> bool:

@@ -4,6 +4,7 @@ household tools: reminders and logs kept in Mom Bot, and the family
 calendar copy to read. Any channel that feeds owner messages can use it."""
 
 import calendar
+import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
@@ -79,6 +80,7 @@ from gvas.scheduling.household.house_pros import (
     needs_pro,
     pros_sms,
 )
+from gvas.scheduling.household.joins import HouseholdJoins, add_request, is_code_reply
 from gvas.scheduling.household.pictures import (
     PICTURE_PREFIX,
     HouseholdPictures,
@@ -98,6 +100,7 @@ from gvas.scheduling.household.reminders import (
     LogEntry,
     Reminder,
     ReminderError,
+    ReminderTexter,
     after_log,
     log_words,
     may_edit_calendar,
@@ -117,6 +120,8 @@ from gvas.scheduling.household.routines import (
 from gvas.scheduling.household.screen import HouseholdScreen, ScreenError
 from gvas.scheduling.household.timers import MAX_SECONDS, HouseholdTimers, TimerError
 from gvas.scheduling.household.weather import FetchForecast, HouseholdWeather
+
+logger = logging.getLogger(__name__)
 
 MOM_BOT_PROMPT = f"""You are Oma, the family assistant for one household. A household
 member is texting you. Today and the household's name are in the first message.
@@ -3431,10 +3436,15 @@ class HouseholdAwareAnswering:
         approvals: HouseholdApprovals | None = None,
         dinner: HouseholdDinner | None = None,
         senders: Callable[[UUID, str], Awaitable[UUID | None]] | None = None,
+        joins: HouseholdJoins | None = None,
+        notify: ReminderTexter | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         # Who a conversation that isn't a phone number is with (the pilot's Telegram).
         self._senders = senders
+        # A member joining from their own phone, and who to tell (when that is on).
+        self._joins = joins
+        self._notify = notify
         self._pictures = pictures
         self._approvals = approvals
         self._dinner = dinner
@@ -3465,6 +3475,10 @@ class HouseholdAwareAnswering:
         if text.startswith(PICTURE_PREFIX):
             return await self._picture(business_id, text, conversation_ref)
         said, text = text, without_name(text)
+        if self._joins is not None and (
+            joined := await self._join(UUID(str(business_id)), text, conversation_ref)
+        ):
+            return joined
         if self._approvals is not None and (
             approved := await self._approval(UUID(str(business_id)), text, conversation_ref)
         ):
@@ -3520,7 +3534,62 @@ class HouseholdAwareAnswering:
             if self._senders is None or conversation is None:
                 return None
             return await self._senders(business_id, conversation.external_conversation_id)
-        return await self._approvals.member_by_phone(business_id, phone)
+        member = await self._approvals.member_by_phone(business_id, phone)
+        if member is None and self._joins is not None:
+            member = await self._joins.member(business_id, phone)
+        return member
+
+    async def _join(self, business_id: UUID, text: str, conversation_ref: str) -> str | None:
+        """A member joining from their own phone: Oma's welcome to the code,
+        their YES to texts, and "add Emily" from someone who already texts."""
+
+        if self._joins is None or not conversation_ref:
+            return None
+        async with self._sessions() as session:
+            conversation = await _conversation(session, business_id, conversation_ref)
+        phone = conversation.external_conversation_id.rpartition(":")[2] if conversation else ""
+        if conversation is None or not phone.startswith("+"):
+            return None
+        # A phone already allowed on the number texts its code straight to Oma.
+        await self._joins.redeem(business_id, phone, text)
+        if (welcome := await self._joins.welcome(business_id, phone)) is not None:
+            told = self._approvals is not None and (
+                await self._approvals.member_by_phone(business_id, welcome.tell_phone) is not None
+            )
+            if self._notify is not None and told:
+                try:
+                    await self._notify.send(
+                        business_id, welcome.tell_phone, welcome.told, key=welcome.key
+                    )
+                except Exception:
+                    logger.exception("couldn't tell the household a member joined")
+            return welcome.reply
+        asked = await self._joins.asked_at(business_id, phone) if is_yes(text) else None
+        if asked is not None and not await self._waiting_for_yes(
+            BusinessId(business_id), conversation_ref
+        ):
+            # Only a YES straight after the welcome agrees to texts.
+            async with self._sessions() as session:
+                first = await session.scalar(
+                    select(InboundMessage)
+                    .where(
+                        InboundMessage.business_id == business_id,
+                        InboundMessage.conversation_id == conversation.id,
+                        InboundMessage.received_at > asked,
+                    )
+                    .order_by(InboundMessage.received_at)
+                    .limit(1)
+                )
+            if (first is None or is_yes(without_name(_text(first.parts)))) and (
+                agreed := await self._joins.yes(business_id, phone)
+            ):
+                return agreed
+        name = add_request(text)
+        if name is None or self._approvals is None:
+            return None
+        if await self._approvals.member_by_phone(business_id, phone) is None:
+            return None
+        return await self._joins.issue(business_id, name, phone)
 
     async def _picture(self, business_id: BusinessId, text: str, conversation_ref: str) -> str:
         """Pins the pictures the text brought; an invitation's event goes to
@@ -3629,7 +3698,11 @@ class HouseholdAwareAnswering:
                 for row in rows:
                     reply = _text(row.parts)
                     # A pairing code stays in the SMS thread, never in the model's history.
-                    if row.inbound_message_id is not None and not reply.startswith(_CODE_REPLY):
+                    if (
+                        row.inbound_message_id is not None
+                        and not reply.startswith(_CODE_REPLY)
+                        and not is_code_reply(reply)
+                    ):
                         replies.setdefault(row.inbound_message_id, []).append(reply)
             # Reminder texts go out apart from the thread; "done" or "cancel that"
             # often answers one.

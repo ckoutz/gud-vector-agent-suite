@@ -18,6 +18,8 @@ class TelnyxSettings(BaseSettings):
     # The household's own number(s) for Mom Bot, in the same format. Kept apart
     # from ``installations`` so the business checks on those don't apply.
     household_installations: str = ""
+    # A household member may join Oma by texting a one-time code (Off by default).
+    household_self_join: bool = False
     messaging_profile_id: str = ""
     webhook_path: str = "/telnyx/messaging"
     request_max_age_seconds: int = Field(default=300, gt=0)

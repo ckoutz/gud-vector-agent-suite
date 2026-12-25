@@ -51,6 +51,12 @@ class PictureSink(Protocol):
         ...
 
 
+class JoinedPhones(Protocol):
+    async def phones(self, business_id: UUID) -> frozenset[str]: ...
+
+    async def redeem(self, business_id: UUID, phone: str, text: str) -> bool: ...
+
+
 class TelnyxMessagingIngress:
     """Verifies Telnyx webhooks and performs only the durable ingress handoff.
 
@@ -72,7 +78,9 @@ class TelnyxMessagingIngress:
         pictures: PictureSink | None = None,
         picture_businesses: frozenset[str] = frozenset(),
         media_client: httpx.AsyncClient | None = None,
+        joins: JoinedPhones | None = None,
     ) -> None:
+        self._joins = joins
         self._pictures = pictures
         self._picture_businesses = picture_businesses
         self._media_client = media_client
@@ -107,8 +115,15 @@ class TelnyxMessagingIngress:
                 TelnyxIngressResult.UNKNOWN_INSTALLATION, detail="unknown telnyx number"
             )
         if not installation.is_authorized_owner(message.sender_number):
-            return TelnyxIngressOutcome(
-                TelnyxIngressResult.UNAUTHORIZED_SENDER, detail="sender is not an authorized owner"
+            if not await self._joined(
+                installation.business_id, message.sender_number, message.text
+            ):
+                return TelnyxIngressOutcome(
+                    TelnyxIngressResult.UNAUTHORIZED_SENDER,
+                    detail="sender is not an authorized owner",
+                )
+            installation = installation.model_copy(
+                update={"owner_numbers": installation.owner_numbers | {message.sender_number}}
             )
         if str(installation.business_id) in self._picture_businesses:
             event = await self._with_pictures(event, UUID(str(installation.business_id)))
@@ -120,6 +135,16 @@ class TelnyxMessagingIngress:
         if outcome.status is IngestionStatus.DUPLICATE:
             return TelnyxIngressOutcome(TelnyxIngressResult.DUPLICATE)
         return TelnyxIngressOutcome(TelnyxIngressResult.ACCEPTED, message_id=outcome.message_id)
+
+    async def _joined(self, business_id: UUID, sender: str, text: str | None) -> bool:
+        """A phone that joined the household, or is texting its join code now."""
+
+        if self._joins is None:
+            return False
+        household = UUID(str(business_id))
+        return sender in await self._joins.phones(household) or await self._joins.redeem(
+            household, sender, text or ""
+        )
 
     async def _with_pictures(
         self, event: TelnyxInboundMessageEvent, business_id: UUID

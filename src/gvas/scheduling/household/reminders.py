@@ -186,6 +186,9 @@ class Recipient:
 #: The only people Oma may text, whatever consents are on file: Emily's
 #: texting stays Off until Cameron turns it on here himself.
 TEXTS_ONLY = frozenset({"cam"})
+#: How a YES to texts is filed when the member joined from their own phone
+#: (texted Oma a code, then YES): Oma may text that phone too.
+JOINED_SOURCE = "joined by text"
 #: A pilot person's own Telegram, kept as their address once they linked it
 #: themselves with /start; only the pilot's bot ever writes one.
 TELEGRAM_ADDRESS_PREFIX = "tg:"
@@ -751,7 +754,8 @@ class HouseholdReminders:
             return [
                 Recipient(names[row.member_id], row.phone, row.member_id)
                 for row in rows
-                if row.member_id in names and may_text(names[row.member_id], row.phone)
+                if row.member_id in names
+                and (may_text(names[row.member_id], row.phone) or row.source == JOINED_SOURCE)
             ]
 
     async def asks_yes(self, business_id: UUID) -> bool:
