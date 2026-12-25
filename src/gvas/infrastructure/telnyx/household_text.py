@@ -3,6 +3,7 @@
 A reminder only goes to a phone that is also an authorized sender on that
 number, so Mom Bot can never text anyone who couldn't already text it."""
 
+from collections.abc import Awaitable, Callable
 from uuid import UUID
 
 from gvas.domain.identifiers import BusinessId
@@ -26,7 +27,10 @@ class TelnyxHouseholdTexter:
         ledger: TelnyxDeliveryLedger,
         *,
         messaging_profile_id: str | None = None,
+        joined: Callable[[UUID], Awaitable[frozenset[str]]] | None = None,
     ) -> None:
+        # Phones that joined the household by texting a code (when that is on).
+        self._joined = joined
         self._texts = TelnyxCustomerTextAdapter(
             sender, installations, ledger, messaging_profile_id=messaging_profile_id
         )
@@ -36,7 +40,9 @@ class TelnyxHouseholdTexter:
 
     async def send(self, business_id: UUID, phone: str, text: str, *, key: str) -> None:
         household = BusinessId(business_id)
-        if phone not in self._allowed.get(household, frozenset()):
+        if phone not in self._allowed.get(household, frozenset()) and (
+            self._joined is None or phone not in await self._joined(business_id)
+        ):
             raise TelnyxRoutingError("that phone isn't allowed to text this household")
         await self._texts.send_text(
             CustomerTextRequest(

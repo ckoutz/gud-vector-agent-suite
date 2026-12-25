@@ -18,6 +18,7 @@ from gvas.scheduling.household.records import (
     HouseholdTextConsentRecord,
 )
 from gvas.scheduling.household.reminders import (
+    JOINED_SOURCE,
     HouseholdReminders,
     ReminderTexter,
     in_quiet_hours,
@@ -208,13 +209,18 @@ class HouseholdChores:
         sent = 0
         for (business_id, member_id), rows in groups.items():
             async with self._sessions() as session:
-                phone = await session.scalar(
-                    select(HouseholdTextConsentRecord.phone).where(
-                        HouseholdTextConsentRecord.business_id == business_id,
-                        HouseholdTextConsentRecord.member_id == member_id,
-                        HouseholdTextConsentRecord.revoked_at.is_(None),
+                consent = (
+                    await session.execute(
+                        select(
+                            HouseholdTextConsentRecord.phone, HouseholdTextConsentRecord.source
+                        ).where(
+                            HouseholdTextConsentRecord.business_id == business_id,
+                            HouseholdTextConsentRecord.member_id == member_id,
+                            HouseholdTextConsentRecord.revoked_at.is_(None),
+                        )
                     )
-                )
+                ).first()
+                phone = consent.phone if consent else None
                 last = await session.scalar(
                     select(HouseholdChoreRecord.notified_at)
                     .where(
@@ -230,7 +236,9 @@ class HouseholdChores:
                 names = await HouseholdReminders(self._sessions, clock=self._clock).names(
                     business_id
                 )
-                if not may_text(names.get(member_id, ""), phone):
+                if not may_text(names.get(member_id, ""), phone) and (
+                    consent is None or consent.source != JOINED_SOURCE
+                ):
                     phone = None
             if phone:
                 zone = await HouseholdReminders(self._sessions, clock=self._clock).zone(business_id)

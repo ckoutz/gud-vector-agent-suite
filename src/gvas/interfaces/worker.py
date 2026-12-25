@@ -52,6 +52,7 @@ from gvas.scheduling.core.engine import SchedulingEngine
 from gvas.scheduling.core.sync_job import run_sync_round
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.dinner import HouseholdDinner, flying_today
+from gvas.scheduling.household.joins import HouseholdJoins
 from gvas.scheduling.household.morning import HouseholdMorning
 from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.reminders import HouseholdReminders, ReminderTexter
@@ -183,6 +184,7 @@ def build_household_texter(
         parse_telnyx_installations(telnyx.household_installations),
         SqlChannelDeliveryLedger(sessions),
         messaging_profile_id=telnyx.messaging_profile_id or None,
+        joined=HouseholdJoins(sessions).phones if telnyx.household_self_join else None,
     )
 
 

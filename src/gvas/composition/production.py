@@ -170,6 +170,7 @@ from gvas.infrastructure.telnyx.composition import (
 )
 from gvas.infrastructure.telnyx.config import TelnyxSettings
 from gvas.infrastructure.telnyx.customer_text import TelnyxCustomerTextAdapter
+from gvas.infrastructure.telnyx.household_text import TelnyxHouseholdTexter
 from gvas.infrastructure.telnyx.installations import (
     TELNYX_SOURCE_NAMESPACE,
     TelnyxInstallationError,
@@ -210,6 +211,7 @@ from gvas.scheduling.household.flights import LOOKUP_CREDITS, HouseholdFlights
 from gvas.scheduling.household.groceries import HouseholdGroceries
 from gvas.scheduling.household.house import HouseholdHouse
 from gvas.scheduling.household.house_pros import HouseholdHousePros
+from gvas.scheduling.household.joins import HouseholdJoins
 from gvas.scheduling.household.morning import HouseholdMorning
 from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.reminders import EVERYONE, HouseholdReminders
@@ -782,6 +784,24 @@ def _calendar_connect(
     )
 
 
+def _household_notify(
+    settings: ProductionSettings,
+    client: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> TelnyxHouseholdTexter | None:
+    """Tells the texter who asked for a join code that the member joined."""
+
+    telnyx = settings.telnyx
+    if not (telnyx.household_self_join and telnyx.is_configured and telnyx.household_installations):
+        return None
+    return TelnyxHouseholdTexter(
+        TelnyxMessagingApiSender(telnyx, client),
+        parse_telnyx_installations(telnyx.household_installations),
+        SqlChannelDeliveryLedger(session_factory),
+        messaging_profile_id=telnyx.messaging_profile_id or None,
+    )
+
+
 def _household_events(
     settings: ProductionSettings,
     client: httpx.AsyncClient,
@@ -1004,6 +1024,10 @@ def build_production_ports(
         ),
         household_pictures=household_pictures(settings, client, session_factory),
         household_approvals=household_approvals(settings, client, session_factory),
+        household_joins=(
+            HouseholdJoins(session_factory) if settings.telnyx.household_self_join else None
+        ),
+        household_notify=_household_notify(settings, client, session_factory),
         household_dinner=HouseholdDinner(
             session_factory,
             OpenAIDinnerIdeas(settings.openai, client),
@@ -1115,6 +1139,9 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
                 resolved.telnyx,
                 pictures=household_pictures(resolved, client, session_factory),
                 media_client=client,
+                joins=(
+                    HouseholdJoins(session_factory) if resolved.telnyx.household_self_join else None
+                ),
             )
         )
     if resolved.calendly.webhook_signing_key:
