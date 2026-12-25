@@ -277,7 +277,7 @@ async def test_a_yes_followed_by_another_text_still_counts_and_a_stopped_inviter
     assert await router.answer(biz, code, conversation_ref=refs[SAM_PHONE]) == intro("Emily")
     assert texter.sent == []
     clock.advance(timedelta(minutes=1))
-    await _texted(factory, SAM_PHONE, "YES", clock())
+    await _texted(factory, SAM_PHONE, "Oma, yes", clock())
     clock.advance(timedelta(seconds=5))
     await _texted(factory, SAM_PHONE, "thanks!", clock())
     assert await router.answer(biz, "YES", conversation_ref=refs[SAM_PHONE]) != "oma"

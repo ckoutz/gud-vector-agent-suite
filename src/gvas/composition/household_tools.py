@@ -3580,7 +3580,7 @@ class HouseholdAwareAnswering:
                     .order_by(InboundMessage.received_at)
                     .limit(1)
                 )
-            if (first is None or is_yes(_text(first.parts))) and (
+            if (first is None or is_yes(without_name(_text(first.parts)))) and (
                 agreed := await self._joins.yes(business_id, phone)
             ):
                 return agreed
