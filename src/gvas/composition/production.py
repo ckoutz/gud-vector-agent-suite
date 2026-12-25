@@ -799,6 +799,7 @@ def _household_notify(
         parse_telnyx_installations(telnyx.household_installations),
         SqlChannelDeliveryLedger(session_factory),
         messaging_profile_id=telnyx.messaging_profile_id or None,
+        joined=HouseholdJoins(session_factory).phones,
     )
 
 

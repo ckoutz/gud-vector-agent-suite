@@ -184,7 +184,8 @@ def build_household_texter(
         parse_telnyx_installations(telnyx.household_installations),
         SqlChannelDeliveryLedger(sessions),
         messaging_profile_id=telnyx.messaging_profile_id or None,
-        joined=HouseholdJoins(sessions).phones if telnyx.household_self_join else None,
+        # A phone that joined and said YES keeps getting texts until its YES is revoked.
+        joined=HouseholdJoins(sessions).phones,
     )
 
 

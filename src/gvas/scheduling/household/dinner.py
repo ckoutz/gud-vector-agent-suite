@@ -30,6 +30,7 @@ from gvas.scheduling.household.reminders import (
     HouseholdReminders,
     ReminderTexter,
     in_quiet_hours,
+    may_text,
 )
 
 logger = logging.getLogger(__name__)
@@ -321,7 +322,10 @@ class HouseholdDinner:
                 # tonight's pick goes to everyone.
                 if (
                     plan.state != DECIDED
-                    and recipient.phone.startswith(TELEGRAM_ADDRESS_PREFIX)
+                    and (
+                        recipient.phone.startswith(TELEGRAM_ADDRESS_PREFIX)
+                        or not may_text(recipient.member, recipient.phone)
+                    )
                     and recipient.member_id not in plan.voters
                 ):
                     continue
