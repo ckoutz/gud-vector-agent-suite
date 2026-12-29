@@ -102,11 +102,12 @@ class HouseholdChores:
             if not takes:
                 raise ValueError("To-dos go to a person or Family, not a pet.")
             now = self._clock()
-            for chore_id, text in zip(ids, texts, strict=True):
+            for n, (chore_id, text) in enumerate(zip(ids, texts, strict=True)):
                 session.add(
                     HouseholdChoreRecord(
                         id=chore_id, business_id=business_id, member_id=member_id, text=text,
-                        created_at=now, added_by=added_by[:80] if added_by else None,
+                        created_at=now + timedelta(microseconds=n),  # keeps the typed order
+                        added_by=added_by[:80] if added_by else None,
                         due_on=due_on, private_to=private_to,
                     )
                 )  # fmt: skip
