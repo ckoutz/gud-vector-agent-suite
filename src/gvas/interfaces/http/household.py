@@ -1086,16 +1086,21 @@ def create_household_display_router(
         if len(recent) >= adds_per_hour:
             raise HTTPException(429, "That's a lot of adds; try again later.", headers=_NO_STORE)
         recent.append(now)  # held before the save, so overlapping adds can't pass the cap
-        text = " ".join(body.text.split())
+        # Each line typed on the screen is its own to-do.
+        lines = [" ".join(line.split()) for line in body.text.splitlines()]
+        lines = [line for line in lines if line] or [""]
+        text = lines[0]
         today = clock().astimezone(ZoneInfo(await calendar.time_zone(household))).date()
         try:
             if body.due_on and not today - timedelta(days=1) <= body.due_on <= today + timedelta(
                 days=366
             ):
                 raise ValueError("Pick a due day within the next year.")
-            chore_id = await chores.add(
-                household, text, member_id=body.member_id, added_by=label, due_on=body.due_on
-            )
+            chore_id = (
+                await chores.add_lines(
+                    household, lines, member_id=body.member_id, added_by=label, due_on=body.due_on
+                )
+            )[0]
         except ValueError as error:
             recent.remove(now)
             raise HTTPException(422, str(error), headers=_NO_STORE) from error

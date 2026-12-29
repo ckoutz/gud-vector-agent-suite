@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 #: A person gets at most one text an hour about to-dos added on the screen.
 NOTICE_EVERY = timedelta(hours=1)
+MAX_TODO_LINES = 20
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,10 +66,30 @@ class HouseholdChores:
         due_on: date | None = None,
         private_to: UUID | None = None,
     ) -> UUID:
-        text = " ".join(text.split())
-        if not text or len(text) > 120:
+        made = await self.add_lines(
+            business_id, [text], member_id=member_id, added_by=added_by, due_on=due_on,
+            private_to=private_to,
+        )  # fmt: skip
+        return made[0]
+
+    async def add_lines(
+        self,
+        business_id: UUID,
+        lines: list[str],
+        *,
+        member_id: UUID,
+        added_by: str | None = None,
+        due_on: date | None = None,
+        private_to: UUID | None = None,
+    ) -> list[UUID]:
+        """One to-do per line, all saved or none."""
+
+        texts = [" ".join(line.split()) for line in lines]
+        if not texts or any(not text or len(text) > 120 for text in texts):
             raise ValueError("A chore needs a short description (up to 120 characters).")
-        chore_id = uuid4()
+        if len(texts) > MAX_TODO_LINES:
+            raise ValueError(f"Add up to {MAX_TODO_LINES} to-dos at a time.")
+        ids = [uuid4() for _ in texts]
         async with self._sessions() as session, session.begin():
             takes = await session.scalar(
                 select(HouseholdMemberRecord.does_chores).where(
@@ -80,14 +101,17 @@ class HouseholdChores:
                 raise ValueError("That person isn't in this household.")
             if not takes:
                 raise ValueError("To-dos go to a person or Family, not a pet.")
-            session.add(
-                HouseholdChoreRecord(
-                    id=chore_id, business_id=business_id, member_id=member_id, text=text,
-                    created_at=self._clock(), added_by=added_by[:80] if added_by else None,
-                    due_on=due_on, private_to=private_to,
-                )
-            )  # fmt: skip
-        return chore_id
+            now = self._clock()
+            for n, (chore_id, text) in enumerate(zip(ids, texts, strict=True)):
+                session.add(
+                    HouseholdChoreRecord(
+                        id=chore_id, business_id=business_id, member_id=member_id, text=text,
+                        created_at=now + timedelta(microseconds=n),  # keeps the typed order
+                        added_by=added_by[:80] if added_by else None,
+                        due_on=due_on, private_to=private_to,
+                    )
+                )  # fmt: skip
+        return ids
 
     async def board(
         self, business_id: UUID, zone: ZoneInfo, *, viewer: UUID | None = None
@@ -244,10 +268,13 @@ class HouseholdChores:
                 zone = await HouseholdReminders(self._sessions, clock=self._clock).zone(business_id)
                 if in_quiet_hours(now, zone) or (last is not None and now - last < NOTICE_EVERY):
                     continue
-                items = "; ".join(r.text for r in rows)
+                labels = {r.added_by for r in rows}
+                text = sticky_notice(
+                    [r.text for r in rows], labels.pop() if len(labels) == 1 else None
+                )
                 try:
                     await texter.send(
-                        business_id, phone, f"New on your sticky: {items}"[:300],
+                        business_id, phone, text,
                         key=f"household.todo:{member_id}:{rows[0].id}",
                     )  # fmt: skip
                 except Exception:
@@ -261,6 +288,27 @@ class HouseholdChores:
                     if fresh is not None and fresh.notified_at is None:
                         fresh.notified_at = now
         return sent
+
+
+def sticky_notice(items: list[str], added_on: str | None, limit: int = 300) -> str:
+    """'2 new on your sticky, added on the Kitchen:' then one numbered item a
+    line; items that don't fit become '...and N more'."""
+
+    text = (
+        f"{len(items)} new on your sticky"
+        + (f", added on the {added_on}" if added_on else "")
+        + ":"
+    )
+    whole = text + "".join(f"\n{i + 1}. {item}" for i, item in enumerate(items))
+    if len(whole) <= limit:
+        return whole
+    for i, item in enumerate(items):
+        line, left = f"\n{i + 1}. {item}", len(items) - i
+        more = f"\n…and {left - 1} more" if left > 1 else ""
+        if len(text) + len(line) + len(more) > limit:
+            return text + f"\n…and {left} more"
+        text += line
+    return text
 
 
 def _chore(row: HouseholdChoreRecord) -> Chore:
