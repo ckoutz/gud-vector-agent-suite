@@ -1096,15 +1096,11 @@ def create_household_display_router(
                 days=366
             ):
                 raise ValueError("Pick a due day within the next year.")
-            if any(len(line) > 120 for line in lines):
-                raise ValueError("A chore needs a short description (up to 120 characters).")
-            chore_id = await chores.add(
-                household, text, member_id=body.member_id, added_by=label, due_on=body.due_on
-            )
-            for line in lines[1:]:
-                await chores.add(
-                    household, line, member_id=body.member_id, added_by=label, due_on=body.due_on
+            chore_id = (
+                await chores.add_lines(
+                    household, lines, member_id=body.member_id, added_by=label, due_on=body.due_on
                 )
+            )[0]
         except ValueError as error:
             recent.remove(now)
             raise HTTPException(422, str(error), headers=_NO_STORE) from error

@@ -139,6 +139,8 @@ async def test_screen_adds_and_deletes_only_its_own_todos_and_texts_once_an_hour
         assert gone.status_code == 204
         again = await api.patch(f"{url}/{texted}", json={"text": "Back"}, headers=key)
         assert again.status_code == 404
+        too_many = {**body, "text": "\n".join(f"Thing {n}" for n in range(21))}
+        assert (await api.post(url, json=too_many, headers=key)).status_code == 422
         two = await api.post(url, json={**body, "text": "Eggs\n\n  Bread  rolls \n"}, headers=key)
         assert two.status_code == 201 and two.json()["text"] == "Eggs"
         assert (await api.post(url, json={**body, "text": "x"}, headers=key)).status_code == 429
@@ -221,5 +223,7 @@ def test_sticky_notice_puts_each_item_on_its_own_line() -> None:
     assert sticky_notice(["Take donations to bin", "Pay gardener"], None) == (
         "2 new on your sticky:\n1. Take donations to bin\n2. Pay gardener"
     )
+    snug = ["a" * 100, "b" * 100, "c" * 60]
+    assert sticky_notice(snug, None).endswith("3. " + "c" * 60)
     many = sticky_notice([f"Item number {n} " + "x" * 40 for n in range(12)], "Kitchen")
     assert len(many) <= 300 and many.endswith("more") and "\n1. Item number 0" in many
