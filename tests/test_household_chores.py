@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.interfaces.http.household import create_household_display_router
 from gvas.scheduling.household.calendar import HouseholdCalendar
-from gvas.scheduling.household.chores import HouseholdChores
+from gvas.scheduling.household.chores import HouseholdChores, sticky_notice
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.records import HouseholdChoreRecord
 from scheduling_fixtures import Clock
@@ -139,7 +139,8 @@ async def test_screen_adds_and_deletes_only_its_own_todos_and_texts_once_an_hour
         assert gone.status_code == 204
         again = await api.patch(f"{url}/{texted}", json={"text": "Back"}, headers=key)
         assert again.status_code == 404
-        await api.post(url, json={**body, "text": "Eggs"}, headers=key)
+        two = await api.post(url, json={**body, "text": "Eggs\n\n  Bread  rolls \n"}, headers=key)
+        assert two.status_code == 201 and two.json()["text"] == "Eggs"
         assert (await api.post(url, json={**body, "text": "x"}, headers=key)).status_code == 429
 
     async with factory() as session:
@@ -148,13 +149,18 @@ async def test_screen_adds_and_deletes_only_its_own_todos_and_texts_once_an_hour
 
     texter = Texter()
     assert await chores.send_notices(texter) == 1
-    assert texter.sent == [("+19255550100", "New on your sticky: Buy milk; Eggs")]
+    assert texter.sent == [
+        (
+            "+19255550100",
+            "3 new on your sticky, added on the Kitchen:\n1. Buy milk\n2. Eggs\n3. Bread rolls",
+        )
+    ]
     clock.advance(timedelta(minutes=20))
     await chores.add(business_id, "Bread", member_id=ids["Cam"], added_by="Kitchen")
     assert await chores.send_notices(texter) == 0  # within the hour
     clock.advance(timedelta(minutes=41))
     assert await chores.send_notices(texter) == 1
-    assert texter.sent[-1][1] == "New on your sticky: Bread"
+    assert texter.sent[-1][1] == "1 new on your sticky, added on the Kitchen:\n1. Bread"
     # Emily has no recorded yes: never texted.
     await chores.add(business_id, "Fold laundry", member_id=ids["Emily"], added_by="Kitchen")
     assert await chores.send_notices(texter) == 0
@@ -202,3 +208,18 @@ async def test_a_pet_gets_no_todos_and_family_does(
             business, {"what": "Walk", "days": ["Monday"], "kind": "turns",
                        "people": ["Cam", "Murphy"]},
         )  # fmt: skip
+
+
+def test_sticky_notice_puts_each_item_on_its_own_line() -> None:
+    five = ["Unpack Christmas", "Bedding laundry", "Hang picture frames in hallway",
+            "Print photos for hallway", "Film Rey's video"]  # fmt: skip
+    assert sticky_notice(five, "Counter iPad") == (
+        "5 new on your sticky, added on the Counter iPad:\n1. Unpack Christmas\n"
+        "2. Bedding laundry\n3. Hang picture frames in hallway\n4. Print photos for hallway\n"
+        "5. Film Rey's video"
+    )
+    assert sticky_notice(["Take donations to bin", "Pay gardener"], None) == (
+        "2 new on your sticky:\n1. Take donations to bin\n2. Pay gardener"
+    )
+    many = sticky_notice([f"Item number {n} " + "x" * 40 for n in range(12)], "Kitchen")
+    assert len(many) <= 300 and many.endswith("more") and "\n1. Item number 0" in many

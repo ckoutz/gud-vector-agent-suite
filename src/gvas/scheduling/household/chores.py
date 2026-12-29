@@ -244,10 +244,13 @@ class HouseholdChores:
                 zone = await HouseholdReminders(self._sessions, clock=self._clock).zone(business_id)
                 if in_quiet_hours(now, zone) or (last is not None and now - last < NOTICE_EVERY):
                     continue
-                items = "; ".join(r.text for r in rows)
+                labels = {r.added_by for r in rows}
+                text = sticky_notice(
+                    [r.text for r in rows], labels.pop() if len(labels) == 1 else None
+                )
                 try:
                     await texter.send(
-                        business_id, phone, f"New on your sticky: {items}"[:300],
+                        business_id, phone, text,
                         key=f"household.todo:{member_id}:{rows[0].id}",
                     )  # fmt: skip
                 except Exception:
@@ -261,6 +264,24 @@ class HouseholdChores:
                     if fresh is not None and fresh.notified_at is None:
                         fresh.notified_at = now
         return sent
+
+
+def sticky_notice(items: list[str], added_on: str | None, limit: int = 300) -> str:
+    """'2 new on your sticky, added on the Kitchen:' then one numbered item a
+    line; items that don't fit become '...and N more'."""
+
+    text = (
+        f"{len(items)} new on your sticky"
+        + (f", added on the {added_on}" if added_on else "")
+        + ":"
+    )
+    for i, item in enumerate(items):
+        line, left = f"\n{i + 1}. {item}", len(items) - i
+        more = f"\n…and {left - 1} more" if left > 1 else ""
+        if len(text) + len(line) + len(more) > limit:
+            return text + f"\n…and {left} more"
+        text += line
+    return text
 
 
 def _chore(row: HouseholdChoreRecord) -> Chore:
