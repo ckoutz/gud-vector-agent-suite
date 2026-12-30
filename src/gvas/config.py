@@ -272,6 +272,12 @@ class HouseholdScreenSettings(BaseSettings):
     #: of a year of calendar pages; the answers are the same. Off by default.
     calendar_index: bool = False
 
+    #: Once a night, read each copied calendar from Google and count how far
+    #: the copy has drifted (logged; e-mailed to ``calendar_drift_to`` if set).
+    #: Off by default.
+    calendar_drift: bool = False
+    calendar_drift_to: str = ""
+
     #: Whose calendars the shared screen may change or delete events on, by
     #: name, comma separated (the Family calendar always).
     edit_members: str = "Cam"
