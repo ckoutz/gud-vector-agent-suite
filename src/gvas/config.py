@@ -268,6 +268,10 @@ class HouseholdScreenSettings(BaseSettings):
         env_prefix="GVAS_HOUSEHOLD_SCREEN_", env_file=".env", extra="ignore"
     )
 
+    #: Oma's calendar word search reads the word index (migration 0088) instead
+    #: of a year of calendar pages; the answers are the same. Off by default.
+    calendar_index: bool = False
+
     #: Whose calendars the shared screen may change or delete events on, by
     #: name, comma separated (the Family calendar always).
     edit_members: str = "Cam"

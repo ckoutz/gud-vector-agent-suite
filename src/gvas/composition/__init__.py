@@ -87,7 +87,7 @@ from gvas.composition.report_publication import (
 )
 from gvas.composition.review import CoordinateFieldNoteReviewService
 from gvas.composition.snapshots import BuildFieldNoteCaseSnapshotService
-from gvas.config import IntakeSettings, Settings
+from gvas.config import HouseholdScreenSettings, IntakeSettings, Settings
 from gvas.domain.completeness import CompletenessReviewPort
 from gvas.domain.identifiers import BusinessId
 from gvas.domain.owner_assistant import (
@@ -438,6 +438,7 @@ def build_application(
                 forecast=ports.household_forecast,
                 pros=ports.household_pros,
                 places=ports.household_places,
+                calendar_index=HouseholdScreenSettings().calendar_index,
             ),
             ceilings=ceiling_guard,
             alerts=ports.owner_assistant_alerts,

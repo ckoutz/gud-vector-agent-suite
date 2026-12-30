@@ -4,7 +4,7 @@ the morning summary reads them, and no family reaches another's. Cameron's
 household keeps Google and its own editable names."""
 
 import base64
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.composition.household_tools import MomBotReadTools, mom_bot_change_tools
@@ -29,7 +29,7 @@ from gvas.pilot.calendar import PilotEventWriter
 from gvas.pilot.families import PilotFamilies
 from gvas.scheduling.core.records import SchedulingExternalLinkRecord
 from gvas.scheduling.core.sync_job import run_sync_round
-from gvas.scheduling.household.calendar import OMA_CALENDAR, HouseholdCalendar
+from gvas.scheduling.household.calendar import EVENT_TEXT, OMA_CALENDAR, HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.display_events import HouseholdDisplayEvents
@@ -346,8 +346,9 @@ def test_pilot_oma_never_says_google() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("index", [False, True])
 async def test_find_searches_titles_by_word_a_year_ahead(
-    postgres_session_factory: async_sessionmaker[AsyncSession],
+    postgres_session_factory: async_sessionmaker[AsyncSession], index: bool
 ) -> None:
     factory, clock = postgres_session_factory, Clock(datetime(2026, 12, 29, 17, tzinfo=LA))
     alpha = await pilot_family(factory, clock, "alpha")
@@ -364,7 +365,7 @@ async def test_find_searches_titles_by_word_a_year_ahead(
             alpha["household"], event_id=uuid4(), title=title, start=start, end=end,
             time_zone=ZONE,
         )  # fmt: skip
-    oma = MomBotReadTools(factory, now=clock)
+    oma = MomBotReadTools(factory, now=clock, calendar_index=index)
 
     async def find(words: str) -> tuple[str, list[str]]:
         found = await oma.run(household(alpha), "calendar", {"find": words, "days": None})
@@ -393,3 +394,84 @@ async def test_find_searches_titles_by_word_a_year_ahead(
     found = await oma.run(household(alpha), "calendar", {"find": "wedding"})
     assert found["events"][0]["when"] == "Sat May 8, 4:00 PM to 9:00 PM"
     assert found["complete"] == "Searched Tue Dec 29, 2026 through Wed Dec 29, 2027, soonest first."
+
+
+def test_the_word_index_covers_exactly_what_the_search_reads() -> None:
+    from importlib import import_module
+
+    migration = import_module("gvas.infrastructure.migrations.versions.0088_calendar_word_index")
+    assert migration.EVENT_TEXT == EVENT_TEXT
+
+
+@pytest.mark.asyncio
+async def test_the_word_index_gives_the_same_answers_as_reading_every_page(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Made-up events over two years, every kind of question: the index finds
+    exactly what a year of calendar pages finds, in the same order."""
+
+    factory, clock = postgres_session_factory, Clock(datetime(2026, 12, 29, 17, tzinfo=LA))
+    alpha = await pilot_family(factory, clock, "alpha")
+    writer = PilotEventWriter(factory, clock=clock)
+    names = ["Casey", "Jordan", "Riley", "Zo\u00eb", "Sam", "Avery's", "O\u2019Neil"]
+    kinds = [
+        "wedding",
+        "Weddings",
+        "dentist",
+        "soccer practice",
+        "birthday",
+        "bachelor party",
+        "vet (Biscuit)",
+        "school_play",
+        "50% off sale",
+        "trip to Palm Springs",
+    ]
+    for n in range(160):
+        title = f"{names[n % len(names)]} {kinds[n * 3 % len(kinds)]}"
+        day = date(2026, 11, 1) + timedelta(days=n * 37 % 800)
+        if n % 3:
+            start: date | datetime = day
+            end: date | datetime = day + timedelta(days=(1, 1, 3)[n % 4 % 3])
+        else:
+            start = datetime.combine(day, time(7 + n % 14), LA)
+            end = start + timedelta(hours=(1, 2, 30)[n % 5 % 3])
+        await writer.add(
+            alpha["household"], event_id=uuid4(), title=title, start=start, end=end,
+            time_zone=ZONE,
+        )  # fmt: skip
+    async with factory() as session, session.begin():
+        await session.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+        await session.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_scheduling_external_events_words"
+                f" ON scheduling_external_events USING gin (({EVENT_TEXT}) gin_trgm_ops)"
+            )
+        )
+    pages = MomBotReadTools(factory, now=clock)
+    index = MomBotReadTools(factory, now=clock, calendar_index=True)
+    asks = [
+        *names,
+        *kinds,
+        "Jordan's wedding",
+        "the wedding",
+        "next wedding",
+        "WEDDINGS",
+        "Kyle",
+        "zoe",
+        "o'neil",
+        "school play",
+        "50%",
+        "palm",
+        "Riley soccer",
+        "_",
+        "Avery's dentist",
+        "biscuit",
+        "trip",
+        "party",
+    ]
+    for words in asks:
+        for start in ("", "2026-11-15", "2027-06-01", "2027-12-31"):
+            ask = {"find": words, "start_day": start}
+            assert await index.run(household(alpha), "calendar", ask) == await pages.run(
+                household(alpha), "calendar", ask
+            ), ask

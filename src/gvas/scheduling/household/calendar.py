@@ -2,13 +2,14 @@
 Google events for a date range, each tagged with its member and, for
 vacation and work blocks, its ring."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import String, and_, literal, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.scheduling.core.engine import SchedulingEngine, owner_principal
@@ -29,6 +30,16 @@ STALE_AFTER = timedelta(minutes=15)
 MAX_RANGE = timedelta(days=70)
 #: A pilot family's own calendar, kept in Oma's database (no outside copy).
 OMA_CALENDAR = "oma"
+#: An event's title, place and notes as one lowercase string (curly
+#: apostrophes made straight). Migration 0088 indexes exactly this text.
+EVENT_TEXT = (
+    "lower(replace(title || ' ' || coalesce(location, '') || ' '"
+    " || coalesce(description, ''), '\u2019', ''''))"
+)
+
+
+def event_text() -> Any:
+    return literal_column(EVENT_TEXT, String)
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +197,22 @@ class HouseholdCalendar:
 
         if end <= start or end - start > MAX_RANGE:
             raise ValueError("the range must be 1 to 70 days")
+        return await self._view(business_id, start, end, ())
+
+    async def find(
+        self, business_id: UUID, words: Collection[str], start: date, end: date
+    ) -> HouseholdView:
+        """Events from ``start`` up to ``end`` whose title, place or notes
+        contain any of ``words`` (lowercase), read through the word index.
+        A loose first pass: callers still match the words themselves."""
+
+        if end <= start or not words:
+            raise ValueError("need a range and words")
+        return await self._view(business_id, start, end, tuple(words))
+
+    async def _view(
+        self, business_id: UUID, start: date, end: date, words: tuple[str, ...]
+    ) -> HouseholdView:
         members = await self.members(business_id)
         tags = await HouseholdScreen(self._sessions, clock=self._clock).tags(business_id)
         zone_name = await self.time_zone(business_id)
@@ -221,6 +248,9 @@ class HouseholdCalendar:
                                 SchedulingExternalEventRecord.ends_at > window_start,
                             ),
                         ),
+                        or_(*(event_text().contains(word, autoescape=True) for word in words))
+                        if words
+                        else literal(True),
                     )
                     .order_by(
                         SchedulingExternalEventRecord.starts_on,
