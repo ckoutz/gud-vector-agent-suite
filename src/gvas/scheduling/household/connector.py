@@ -39,7 +39,8 @@ MAX_LINES = 40
 CHORES, SHOPPING = "chores", "shopping"
 TOPICS = (CHORES, SHOPPING)
 _CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-_PHONE = re.compile(r"\+?\d[\d\s().-]{5,}\d")
+#: Any dash or space between the digits (a no-break hyphen as well as "-").
+_PHONE = re.compile(r"[+\uff0b]?\d[\d\s().\-\u2010-\u2015\u2212\ufe63\uff0d]{5,}\d")
 
 
 def _code_hash(code: str) -> str | None:

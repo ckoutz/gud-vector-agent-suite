@@ -89,6 +89,8 @@ async def test_an_assistant_signs_in_and_reads_only_what_the_checklist_allows(
     await chores.add(
         business_id, "Emily's own secret", member_id=ids["Emily"], private_to=ids["Emily"]
     )
+    clock.advance(timedelta(seconds=1))
+    await chores.add(business_id, "Text Sam 555\u2011201\u20113344", member_id=ids["Family"])
     await HouseholdGroceries(factory, clock=clock).add(business_id, ["Milk", "Eggs"], by="Text")
     connector = HouseholdConnector(factory, clock=clock)
     ticks = iter(range(10_000))
@@ -132,7 +134,8 @@ async def test_an_assistant_signs_in_and_reads_only_what_the_checklist_allows(
         assert [t["name"] for t in tools] == ["oma_chores"]
         assert tools[0]["annotations"]["readOnlyHint"] is True
         assert await said(api, key, "oma_chores") == (
-            "- Cam: Take out the bins\n- Family: Call the vet at [number]",
+            "- Cam: Take out the bins\n- Family: Call the vet at [number]\n"
+            "- Family: Text Sam [number]",
             False,
         )
         assert (await said(api, key, "oma_shopping_list"))[1] is True
