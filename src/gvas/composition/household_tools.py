@@ -325,7 +325,11 @@ READ_TOOLS: tuple[OwnerAssistantTool, ...] = (
         "weather",
         "Weather at home (degrees F, chance of rain %): now, the next 12 hours, the next week.",
     ),
-    OwnerAssistantTool("chores", "To-dos on the stickies today, with ids and whether done."),
+    OwnerAssistantTool(
+        "chores",
+        "To-dos on the stickies today, with ids and whether done; also for \"what does "
+        "Sam have to do\".",
+    ),
     OwnerAssistantTool(
         "chore_rules",
         "Recurring chores with ids, their rule, and who has each one on the next 7 days.",
@@ -1298,7 +1302,8 @@ def _length(seconds: int) -> str:
 class AddGroceries(_Small, _Change):
     spec = OwnerAssistantTool(
         "change_add_groceries",
-        "Propose adding lines to the shared shopping list (or grocery list) on the counter screen.",
+        "Propose adding lines to the shared shopping list (or grocery list) on the counter screen; "
+        "\"pick up candles\" or \"need tp\" is shopping.",
         {"items": {"type": "array", "items": {"type": "string"},
                    "description": "One line each, like \"milk\" or \"2 lemons\"."}},
     )  # fmt: skip
@@ -2175,7 +2180,10 @@ class AddAlias(_Change):
 class DoneChore(_Small, _Change):
     spec = OwnerAssistantTool(
         "change_done_chore",
-        "Propose crossing off a chore (id from `chores`).",
+        "Cross off a to-do on a sticky (id from `chores`) when they say it's done, like "
+        '"Sam cleaned his room", "called the insurance" or "vacuuming done": read '
+        "`chores` and pick the matching to-do. To-dos aren't house jobs. A shopping item bought "
+        'or picked up ("picked up dog food") is checked off the shopping list instead.',
         {"chore_id": {"type": "string"}},
     )
 
