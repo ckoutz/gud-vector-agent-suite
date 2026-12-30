@@ -479,9 +479,11 @@ class MomBotReadTools:
         forecast: FetchForecast | None = None,
         pros: FindPros | None = None,
         places: FindPlace | None = None,
+        calendar_index: bool = False,
     ) -> None:
         self._places = places
         self._calendar = HouseholdCalendar(sessions, clock=now)
+        self._calendar_index = calendar_index
         self._pros = HouseholdHousePros(sessions, pros, clock=now)
         self._weather = HouseholdWeather(sessions, forecast, clock=now)
         self._reminders = HouseholdReminders(sessions, clock=now)
@@ -687,9 +689,14 @@ class MomBotReadTools:
         seen: set[tuple[UUID, str]] = set()
         whole: list[tuple[DisplayEvent, dict[str, Any]]] = []
         some: list[tuple[DisplayEvent, dict[str, Any]]] = []
-        while day < stop:
-            view = await self._calendar.view(household, day, min(day + FIND_STEP, stop))
-            day += FIND_STEP
+        views = []
+        if self._calendar_index:
+            views.append(await self._calendar.find(household, find, start, stop))
+        else:
+            while day < stop:
+                views.append(await self._calendar.view(household, day, min(day + FIND_STEP, stop)))
+                day += FIND_STEP
+        for view in views:
             for event, row in _event_rows(view, zone):
                 key = (event.id, row["when"])
                 words = _search_words(f"{event.title} {event.location}")
