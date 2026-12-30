@@ -677,22 +677,23 @@ class MomBotReadTools:
         self, household: UUID, zone: ZoneInfo, start: date, find: set[str]
     ) -> Any:
         stop, day = start + FIND_AHEAD, start
-        seen: set[tuple[str, str, str]] = set()
-        whole: list[dict[str, Any]] = []
-        some: list[dict[str, Any]] = []
+        seen: set[tuple[UUID, str]] = set()
+        whole: list[tuple[DisplayEvent, dict[str, Any]]] = []
+        some: list[tuple[DisplayEvent, dict[str, Any]]] = []
         while day < stop:
             view = await self._calendar.view(household, day, min(day + FIND_STEP, stop))
             day += FIND_STEP
             for event, row in _event_rows(view, zone):
-                key = (event.title, str(event.member_id), row["when"])
+                key = (event.id, row["when"])
                 words = _search_words(f"{event.title} {event.location}")
                 if key in seen or not find & words:
                     continue
                 seen.add(key)
-                (whole if find <= words else some).append(row)
+                (whole if find <= words else some).append((event, row))
         last = stop - timedelta(days=1)
+        found = sorted(whole or some, key=lambda pair: _find_order(pair[0].start, zone))
         return {
-            "events": (whole or some)[:FIND_MAX],
+            "events": [row for _, row in found[:FIND_MAX]],
             "matched": "all the words" if whole else "some of the words" if some else "nothing",
             "complete": (
                 f"Searched {start:%a %b %-d, %Y} through {last:%a %b %-d, %Y}, soonest first."
@@ -709,11 +710,15 @@ _NOT_SEARCHED = frozenset(
 )
 
 
+def _find_order(start: date | datetime, zone: ZoneInfo) -> datetime:
+    return start if isinstance(start, datetime) else datetime.combine(start, time(), zone)
+
+
 def _search_words(text: str) -> set[str]:
     """Lowercase words, without 's or a plural s, for matching titles loosely."""
 
     words = set()
-    for word in re.findall(r"[a-z0-9']+", text.lower().replace("\u2019", "'")):
+    for word in re.findall(r"[\w']+", text.lower().replace("\u2019", "'")):
         word = word.strip("'").removesuffix("'s")
         if len(word) > 3:
             word = word.removesuffix("s")

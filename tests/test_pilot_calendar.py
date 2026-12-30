@@ -358,6 +358,7 @@ async def test_find_searches_titles_by_word_a_year_ahead(
         ("Jordan's bachelor party", date(2027, 3, 18), date(2027, 3, 22)),
         ("Jordana's birthday", date(2027, 3, 18), date(2027, 3, 19)),
         ("Wedding next year", date(2028, 1, 15), date(2028, 1, 16)),
+        ("Zoë's party", date(2027, 6, 1), date(2027, 6, 2)),
     ):  # fmt: skip
         await writer.add(
             alpha["household"], event_id=uuid4(), title=title, start=start, end=end,
@@ -375,6 +376,20 @@ async def test_find_searches_titles_by_word_a_year_ahead(
     assert await find("Jordan") == ("all the words", ["Jordan's bachelor party", wedding])
     assert await find("Riley's wedding") == ("some of the words", [wedding])
     assert await find("Riley") == ("nothing", [])
+    assert await find("zoë") == ("all the words", ["Zoë's party"])
+    # Soonest first, timed and all-day alike; repeats of one title all show.
+    await writer.add(
+        alpha["household"], event_id=uuid4(), title="Jordan's wedding brunch",
+        start=date(2027, 5, 9), end=date(2027, 5, 10), time_zone=ZONE,
+    )  # fmt: skip
+    await writer.add(
+        alpha["household"], event_id=uuid4(), title="Jordan's wedding brunch",
+        start=date(2027, 5, 9), end=date(2027, 5, 10), time_zone=ZONE,
+    )  # fmt: skip
+    assert await find("Jordan wedding") == (
+        "all the words",
+        [wedding, "Jordan's wedding brunch", "Jordan's wedding brunch"],
+    )
     found = await oma.run(household(alpha), "calendar", {"find": "wedding"})
     assert found["events"][0]["when"] == "Sat May 8, 4:00 PM to 9:00 PM"
     assert found["complete"] == "Searched Tue Dec 29, 2026 through Wed Dec 29, 2027, soonest first."
