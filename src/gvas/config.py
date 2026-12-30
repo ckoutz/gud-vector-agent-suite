@@ -289,6 +289,27 @@ class HouseholdScreenSettings(BaseSettings):
         )
 
 
+class HouseholdConnectorSettings(BaseSettings):
+    """Oma's read-only connector for outside assistants, under
+    ``GVAS_HOUSEHOLD_CONNECTOR_*``. Off by default: nothing is mounted."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="GVAS_HOUSEHOLD_CONNECTOR_", env_file=".env", extra="ignore"
+    )
+
+    enabled: bool = False
+    #: This service's public address (the connector's sign-in issuer).
+    public_url: str = ""
+    #: Where an assistant may send its sign-in back to, comma separated.
+    redirect_hosts: str = "claude.ai,claude.com"
+    #: Reads per assistant per hour.
+    reads_per_hour: int = 60
+
+    @property
+    def hosts(self) -> frozenset[str]:
+        return frozenset(h.strip().lower() for h in self.redirect_hosts.split(",") if h.strip())
+
+
 class FlightAwareSettings(BaseSettings):
     """FlightAware AeroAPI for Cam's flight route, under ``GVAS_FLIGHTAWARE_*``."""
 

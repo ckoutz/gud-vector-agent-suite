@@ -826,3 +826,70 @@ class HouseholdJoinRecord(Base):
     welcomed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     said_yes_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HouseholdConnectorClientRecord(Base):
+    """An assistant app (Claude, ...) that registered itself to ask for Oma's
+    read-only connector. Registering opens nothing; a connect code does."""
+
+    __tablename__ = "household_connector_clients"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    redirect_uris: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class HouseholdConnectorLinkRecord(Base):
+    """One assistant's own sign-in to a household's read-only connector: a
+    one-time connect code, then a sign-in code, then its key. Only hashes are
+    kept; revoking it stops that assistant alone."""
+
+    __tablename__ = "household_connector_links"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    label: Mapped[str] = mapped_column(String(80), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    code_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    client_id: Mapped[str | None] = mapped_column(String(64))
+    redirect_uri: Mapped[str | None] = mapped_column(String(512))
+    challenge: Mapped[str | None] = mapped_column(String(128))
+    grant_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    granted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HouseholdConnectorSettingsRecord(Base):
+    """What the household lets its connected assistants read (all off)."""
+
+    __tablename__ = "household_connector_settings"
+
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), primary_key=True
+    )
+    chores: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    shopping: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class HouseholdConnectorReadRecord(Base):
+    """Every read an assistant made (or was refused), for the household."""
+
+    __tablename__ = "household_connector_reads"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_id: Mapped[UUID] = mapped_column(
+        ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    link_id: Mapped[UUID] = mapped_column(
+        ForeignKey("household_connector_links.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    tool: Mapped[str] = mapped_column(String(40), nullable=False)
+    #: "ok", "off" (not on the checklist) or "limited" (too many reads).
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    lines: Mapped[int] = mapped_column(Integer, nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

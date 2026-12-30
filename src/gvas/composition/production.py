@@ -46,6 +46,7 @@ from gvas.config import (
     DemoSettings,
     FlightAwareSettings,
     GoogleCalendarSettings,
+    HouseholdConnectorSettings,
     HouseholdPushSettings,
     HouseholdScreenSettings,
     IntakeSettings,
@@ -180,6 +181,7 @@ from gvas.infrastructure.usage_ledger import SqlUsageLedger
 from gvas.infrastructure.visit_links import VisitLinkService
 from gvas.infrastructure.web_push import WebPusher
 from gvas.interfaces.http.app import create_app
+from gvas.interfaces.http.connector import create_household_connector_router
 from gvas.interfaces.http.google_calendar import create_google_notify_router
 from gvas.interfaces.http.household import (
     create_household_approval_router,
@@ -201,6 +203,7 @@ from gvas.scheduling.field_service.booking import FieldServiceScheduling
 from gvas.scheduling.household.approvals import HouseholdApprovals
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
+from gvas.scheduling.household.connector import HouseholdConnector
 from gvas.scheduling.household.day_stickers import HouseholdDayStickers
 from gvas.scheduling.household.dinner import HouseholdDinner, flying_today
 from gvas.scheduling.household.display import HouseholdDisplayLinks
@@ -1236,6 +1239,16 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
             ),
         )
     )
+    connector = HouseholdConnectorSettings()
+    if connector.enabled:
+        routers.append(
+            create_household_connector_router(
+                HouseholdConnector(session_factory),
+                public_url=connector.public_url,
+                redirect_hosts=connector.hosts,
+                reads_per_hour=connector.reads_per_hour,
+            )
+        )
     if resolved.google.is_configured and resolved.google.household_redirect_uri:
         routers.append(
             create_household_google_router(
