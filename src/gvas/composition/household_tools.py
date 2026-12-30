@@ -1302,7 +1302,8 @@ def _length(seconds: int) -> str:
 class AddGroceries(_Small, _Change):
     spec = OwnerAssistantTool(
         "change_add_groceries",
-        "Propose adding lines to the shared shopping list (or grocery list) on the counter screen.",
+        "Propose adding lines to the shared shopping list (or grocery list) on the counter screen; "
+        "\"pick up candles\" or \"need tp\" is shopping.",
         {"items": {"type": "array", "items": {"type": "string"},
                    "description": "One line each, like \"milk\" or \"2 lemons\"."}},
     )  # fmt: skip
@@ -2181,7 +2182,8 @@ class DoneChore(_Small, _Change):
         "change_done_chore",
         "Cross off a to-do on a sticky (id from `chores`) when they say it's done, like "
         '"Sam cleaned his room", "called the insurance" or "vacuuming done": read '
-        "`chores` and pick the matching to-do. To-dos aren't house jobs.",
+        "`chores` and pick the matching to-do. To-dos aren't house jobs. Something bought or "
+        'picked up ("picked up dog food") is checked off the shopping list instead.',
         {"chore_id": {"type": "string"}},
     )
 
