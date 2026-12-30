@@ -2563,10 +2563,12 @@ class AddEvent:
         "Propose adding an event to a person's Google calendar (`about`), or the Family "
         "calendar when nobody is named or they say family. Give `start` as a local "
         "date and time, or a date alone for an all-day event; `end` the same way, or "
-        "null for an hour (or one day).",
+        "null for an hour (or one day). An all-day `end` is the last day itself: March "
+        "18-21 is start 03-18, end 03-21.",
         {"title": {"type": "string"},
          "start": {"type": "string", "description": "YYYY-MM-DDTHH:MM or YYYY-MM-DD"},
-         "end": {"type": ["string", "null"], "description": "Same form as start, or null."},
+         "end": {"type": ["string", "null"],
+                 "description": "Same form as start (all day: the last day), or null."},
          "about": {"type": ["string", "null"],
                    "description": "Whose event it is (e.g. Alex), or null for the family."},
          "location": {"type": ["string", "null"],
@@ -2646,7 +2648,7 @@ class AddEvent:
         if self._events is None:
             raise OwnerChangeRefusedError("Adding events to Google isn't set up yet.")
         zone = await self._zone_of(UUID(str(business.business_id)))
-        start, end = _span(arguments["start"], arguments["end"], zone)
+        start, end = _saved_span(arguments["start"], arguments["end"], zone)
         member = arguments.get("member")
         calendar = str(arguments.get("calendar") or "the Family calendar")
         try:
@@ -2875,7 +2877,8 @@ class AddYearly(_Small, _Change):
 
 
 def _span(start: object, end: object, zone: ZoneInfo) -> tuple[datetime | date, datetime | date]:
-    """(start, end) as zone-aware datetimes, or as dates for all day (end exclusive)."""
+    """(start, end) as zone-aware datetimes, or as dates for all day: the last
+    day said is kept, so the returned ``end`` is the day after it."""
 
     text = str(start or "").strip()
     if len(text) == 10:
@@ -2884,7 +2887,7 @@ def _span(start: object, end: object, zone: ZoneInfo) -> tuple[datetime | date, 
             last = date.fromisoformat(str(end)) if end else first
         except ValueError as error:
             raise OwnerChangeRefusedError("Say the day, like Dec 5.") from error
-        stop = last if last > first else last + timedelta(days=1)
+        stop = last + timedelta(days=1)
         if stop <= first or (stop - first).days > 60:
             raise OwnerChangeRefusedError("That event's days don't add up.")
         return first, stop
@@ -2893,6 +2896,16 @@ def _span(start: object, end: object, zone: ZoneInfo) -> tuple[datetime | date, 
     if not begins < ends <= begins + timedelta(days=14):
         raise OwnerChangeRefusedError("The event has to end after it starts.")
     return begins, ends
+
+
+def _saved_span(
+    start: object, end: object, zone: ZoneInfo
+) -> tuple[datetime | date, datetime | date]:
+    """A planned event's (start, end) as `_span` returned them (all-day end exclusive)."""
+
+    if len(str(start)) == 10:
+        return date.fromisoformat(str(start)), date.fromisoformat(str(end))
+    return _span(start, end, zone)
 
 
 class _CardChange(_Change):
