@@ -200,3 +200,14 @@ def test_the_connector_is_off_by_default() -> None:
     settings = HouseholdConnectorSettings(_env_file=None)
     assert not settings.enabled
     assert settings.hosts == {"claude.ai", "claude.com"}
+
+
+@pytest.mark.asyncio
+async def test_without_a_public_address_the_sign_in_is_advertised_over_https() -> None:
+    app = create_app(routers=(create_household_connector_router(HouseholdConnector(None)),))  # type: ignore[arg-type]
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://oma.example"
+    ) as api:
+        meta = (await api.get("/.well-known/oauth-protected-resource")).json()
+    assert meta["resource"] == "https://oma.example/mcp"
+    assert meta["authorization_servers"] == ["https://oma.example"]

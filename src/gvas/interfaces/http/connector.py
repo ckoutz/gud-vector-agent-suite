@@ -71,7 +71,9 @@ def create_household_connector_router(
     registrations: deque[float] = deque()
 
     def base(request: Request) -> str:
-        return public_url.rstrip("/") or str(request.base_url).rstrip("/")
+        # Behind Railway's proxy the request looks like plain http; assistants
+        # only sign in over https.
+        return public_url.rstrip("/") or str(request.base_url.replace(scheme="https")).rstrip("/")
 
     def spent(recent: deque[float], window: float, limit: int) -> bool:
         now = monotonic()
