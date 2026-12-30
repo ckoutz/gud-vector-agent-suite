@@ -51,7 +51,11 @@ def _code_hash(code: str) -> str | None:
 
 
 def _short(text: str) -> str:
-    return _PHONE.sub("[number]", " ".join(text.split()))[:80]
+    # A phone number has 7 or more digits; "100-150 g" or "2-3 lbs" stays.
+    return _PHONE.sub(
+        lambda m: "[number]" if sum(c.isdigit() for c in m[0]) >= 7 else m[0],
+        " ".join(text.split()),
+    )[:80]
 
 
 @dataclass(frozen=True, slots=True)

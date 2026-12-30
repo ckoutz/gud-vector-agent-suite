@@ -91,7 +91,9 @@ async def test_an_assistant_signs_in_and_reads_only_what_the_checklist_allows(
     )
     clock.advance(timedelta(seconds=1))
     await chores.add(business_id, "Text Sam 555\u2011201\u20113344", member_id=ids["Family"])
-    await HouseholdGroceries(factory, clock=clock).add(business_id, ["Milk", "Eggs"], by="Text")
+    await HouseholdGroceries(factory, clock=clock).add(
+        business_id, ["Milk", "100\u2013150 g of Parmesan"], by="Text"
+    )
     connector = HouseholdConnector(factory, clock=clock)
     ticks = iter(range(10_000))
     app = create_app(
@@ -140,7 +142,10 @@ async def test_an_assistant_signs_in_and_reads_only_what_the_checklist_allows(
         )
         assert (await said(api, key, "oma_shopping_list"))[1] is True
         await connector.allow(business_id, "shopping", True)
-        assert await said(api, key, "oma_shopping_list") == ("- Milk\n- Eggs", False)
+        assert await said(api, key, "oma_shopping_list") == (
+            "- Milk\n- 100\u2013150 g of Parmesan",
+            False,
+        )
         # Rate-limited per assistant: the fifth read this hour is refused.
         assert await said(api, key, "oma_chores") == (
             "Too many reads this hour; try again later.",
