@@ -2182,8 +2182,8 @@ class DoneChore(_Small, _Change):
         "change_done_chore",
         "Cross off a to-do on a sticky (id from `chores`) when they say it's done, like "
         '"Sam cleaned his room", "called the insurance" or "vacuuming done": read '
-        "`chores` and pick the matching to-do. To-dos aren't house jobs. Something bought or "
-        'picked up ("picked up dog food") is checked off the shopping list instead.',
+        "`chores` and pick the matching to-do. To-dos aren't house jobs. A shopping item bought "
+        'or picked up ("picked up dog food") is checked off the shopping list instead.',
         {"chore_id": {"type": "string"}},
     )
 
