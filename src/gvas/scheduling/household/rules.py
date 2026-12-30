@@ -8,8 +8,9 @@ VACATION = "vacation"
 WORKING = "working"
 _PREFIXES = {VACATION: "Vacation", WORKING: "Working"}
 # "Work", "Worked: nights", "Shift on Christmas" and "Work trip" count;
-# "Workout", "Work dinner" and "Work on the deck" don't.
-_WORK = re.compile(r"(?:worked|shift|work(?!\s+(?:dinner|on\s+(?:the|my|our|a|an))\b))\b")
+# "Workout", "Work dinner" and a project ("Work on the deck", "Worked on
+# the deck") don't.
+_WORK = re.compile(r"(?:shift|(?:worked|work)(?!\s+(?:dinner|on)\b))\b")
 
 
 def is_work_title(title: str) -> bool:
