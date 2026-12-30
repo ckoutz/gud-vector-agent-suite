@@ -27,8 +27,10 @@ from gvas.composition.production import (
     pilot_telegram,
     worker_identity,
 )
+from gvas.config import HouseholdScreenSettings
 from gvas.infrastructure.backups import Backups
 from gvas.infrastructure.calendar_credentials import CalendarTokenCipher, StoredRefreshTokens
+from gvas.infrastructure.calendar_drift_email import EmailDriftReport
 from gvas.infrastructure.db import create_session_factory
 from gvas.infrastructure.delivery_ledger import SqlChannelDeliveryLedger
 from gvas.infrastructure.google_calendar import (
@@ -40,6 +42,7 @@ from gvas.infrastructure.google_calendar import (
 )
 from gvas.infrastructure.household_dinner import OpenAIDinnerIdeas
 from gvas.infrastructure.open_meteo import open_meteo
+from gvas.infrastructure.resend import ResendOwnerEmailAdapter
 from gvas.infrastructure.telegram.household_text import TelegramHouseholdTexter
 from gvas.infrastructure.telegram.links import TelegramLinks
 from gvas.infrastructure.telnyx.api import TelnyxMessagingApiSender
@@ -52,6 +55,7 @@ from gvas.scheduling.core.engine import SchedulingEngine
 from gvas.scheduling.core.sync_job import run_sync_round
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.dinner import HouseholdDinner, flying_today
+from gvas.scheduling.household.drift import NightlyCalendarDrift
 from gvas.scheduling.household.joins import HouseholdJoins
 from gvas.scheduling.household.morning import HouseholdMorning
 from gvas.scheduling.household.pictures import HouseholdPictures
@@ -189,6 +193,32 @@ def build_household_texter(
     )
 
 
+def build_calendar_drift(
+    runtime: ProductionRuntime,
+    sessions: async_sessionmaker[AsyncSession],
+    calendar_sync: "CalendarSync | None",
+) -> NightlyCalendarDrift | None:
+    """The nightly copy-vs-Google count, only when switched on."""
+
+    screen = HouseholdScreenSettings()
+    if not screen.calendar_drift or calendar_sync is None:
+        return None
+    to = screen.calendar_drift_to.strip()
+    report = (
+        EmailDriftReport(ResendOwnerEmailAdapter(runtime.settings.resend, runtime.http_client), to)
+        if to
+        else None
+    )
+    return NightlyCalendarDrift(sessions, calendar_sync[3], report)
+
+
+async def _check_drift(drift: NightlyCalendarDrift) -> None:
+    try:
+        await drift.run_due()
+    except Exception:
+        logger.exception("calendar drift check failed; trying again next round")
+
+
 async def _send_reminders(reminders: HouseholdReminders, texter: ReminderTexter) -> None:
     try:
         sent = await reminders.send_due(texter)
@@ -271,6 +301,7 @@ async def run_worker(runtime: ProductionRuntime, stopping: asyncio.Event) -> int
         link_base_url=runtime.settings.intake.decision_link_base_url,
     )
     calendar_sync = build_calendar_sync(runtime, schedule_sessions)
+    calendar_drift = build_calendar_drift(runtime, schedule_sessions, calendar_sync)
     household_texter = build_household_texter(runtime, schedule_sessions)
     reminders = HouseholdReminders(schedule_sessions)
     chore_rules = HouseholdChoreRules(schedule_sessions)
@@ -312,6 +343,8 @@ async def run_worker(runtime: ProductionRuntime, stopping: asyncio.Event) -> int
                 await _forget_pilot_texts(pilot_removal)
             if backups is not None:
                 await _back_up(backups)
+            if calendar_drift is not None:
+                await _check_drift(calendar_drift)
             next_schedule_sweep = time.monotonic() + SCHEDULE_SWEEP_SECONDS
         report: WorkerBatchReport = await worker.run_once()
         batches += 1
