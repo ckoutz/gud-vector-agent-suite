@@ -16,7 +16,7 @@ from fastapi import FastAPI
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.composition.household_tools import mom_bot_change_tools
+from gvas.composition.household_tools import MomBotReadTools, mom_bot_change_tools
 from gvas.composition.pilot import PILOT_PROMPT, PILOT_READ_TOOLS, oma_words
 from gvas.composition.production import _editable, _household_events
 from gvas.config import GoogleCalendarSettings, HouseholdScreenSettings, PilotSettings
@@ -343,3 +343,53 @@ def test_pilot_oma_never_says_google() -> None:
          *(c.spec.description for c in changes)]
     )  # fmt: skip
     assert "Google" not in words
+
+
+@pytest.mark.asyncio
+async def test_find_searches_titles_by_word_a_year_ahead(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, Clock(datetime(2026, 12, 29, 17, tzinfo=LA))
+    alpha = await pilot_family(factory, clock, "alpha")
+    writer = PilotEventWriter(factory, clock=clock)
+    for title, start, end in (
+        ("Casey and Jordan's wedding", datetime(2027, 5, 8, 16, tzinfo=LA),
+         datetime(2027, 5, 8, 21, tzinfo=LA)),
+        ("Jordan's bachelor party", date(2027, 3, 18), date(2027, 3, 22)),
+        ("Jordana's birthday", date(2027, 3, 18), date(2027, 3, 19)),
+        ("Wedding next year", date(2028, 1, 15), date(2028, 1, 16)),
+        ("Zoë's party", date(2027, 6, 1), date(2027, 6, 2)),
+    ):  # fmt: skip
+        await writer.add(
+            alpha["household"], event_id=uuid4(), title=title, start=start, end=end,
+            time_zone=ZONE,
+        )  # fmt: skip
+    oma = MomBotReadTools(factory, now=clock)
+
+    async def find(words: str) -> tuple[str, list[str]]:
+        found = await oma.run(household(alpha), "calendar", {"find": words, "days": None})
+        return found["matched"], [e["calendar_wrote"] for e in found["events"]]
+
+    wedding = "Casey and Jordan's wedding"
+    for words in ("Jordan's wedding", "the wedding", "next wedding", "Casey's wedding", "WEDDINGS"):
+        assert await find(words) == ("all the words", [wedding])
+    assert await find("Jordan") == ("all the words", ["Jordan's bachelor party", wedding])
+    assert await find("Riley's wedding") == ("some of the words", [wedding])
+    assert await find("Riley") == ("nothing", [])
+    assert await find("zoë") == ("all the words", ["Zoë's party"])
+    # Soonest first, timed and all-day alike; repeats of one title all show.
+    await writer.add(
+        alpha["household"], event_id=uuid4(), title="Jordan's wedding brunch",
+        start=date(2027, 5, 9), end=date(2027, 5, 10), time_zone=ZONE,
+    )  # fmt: skip
+    await writer.add(
+        alpha["household"], event_id=uuid4(), title="Jordan's wedding brunch",
+        start=date(2027, 5, 9), end=date(2027, 5, 10), time_zone=ZONE,
+    )  # fmt: skip
+    assert await find("Jordan wedding") == (
+        "all the words",
+        [wedding, "Jordan's wedding brunch", "Jordan's wedding brunch"],
+    )
+    found = await oma.run(household(alpha), "calendar", {"find": "wedding"})
+    assert found["events"][0]["when"] == "Sat May 8, 4:00 PM to 9:00 PM"
+    assert found["complete"] == "Searched Tue Dec 29, 2026 through Wed Dec 29, 2027, soonest first."
