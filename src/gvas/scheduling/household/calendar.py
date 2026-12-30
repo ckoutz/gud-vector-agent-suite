@@ -248,7 +248,15 @@ class HouseholdCalendar:
                                 SchedulingExternalEventRecord.ends_at > window_start,
                             ),
                         ),
-                        or_(*(event_text().contains(word, autoescape=True) for word in words))
+                        or_(
+                            *(
+                                event_text().contains(spelling, autoescape=True)
+                                for word in words
+                                # Python lowercases a last capital sigma to ς;
+                                # Postgres may give σ.
+                                for spelling in {word, word.replace("ς", "σ")}
+                            )
+                        )
                         if words
                         else literal(True),
                     )

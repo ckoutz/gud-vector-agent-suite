@@ -425,6 +425,7 @@ async def test_the_word_index_gives_the_same_answers_as_reading_every_page(
         "school_play",
         "50% off sale",
         "trip to Palm Springs",
+        "ΟΔΟΣ walk",
     ]
     for n in range(160):
         title = f"{names[n % len(names)]} {kinds[n * 3 % len(kinds)]}"
@@ -468,6 +469,8 @@ async def test_the_word_index_gives_the_same_answers_as_reading_every_page(
         "biscuit",
         "trip",
         "party",
+        "οδος",
+        "ΟΔΟΣ",
     ]
     for words in asks:
         for first in ("", "2026-11-15", "2027-06-01", "2027-12-31"):
