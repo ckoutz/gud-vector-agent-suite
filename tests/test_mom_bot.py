@@ -107,11 +107,15 @@ async def test_add_event_proposes_then_adds_once_confirmed() -> None:
     trip = await tool.prepare(
         business, {"title": "Vacation: Tahoe", "start": "2026-12-26", "end": "2026-12-28"}
     )
-    assert trip.summary.endswith("Sat Dec 26 to Sun Dec 27, all day?")
+    assert trip.summary.endswith("Sat Dec 26 to Mon Dec 28, all day?")
     await tool.apply(business, trip.arguments)
     assert (events.added[1]["start"], events.added[1]["end"]) == (
-        date(2026, 12, 26), date(2026, 12, 28),
+        date(2026, 12, 26), date(2026, 12, 29),
     )  # fmt: skip
+    one = await tool.prepare(
+        business, {"title": "Working", "start": "2026-12-25", "end": "2026-12-25"}
+    )
+    assert one.summary.endswith("Fri Dec 25, all day?")
 
     for bad in ({"title": "", "start": "2026-12-05T15:00"},
                 {"title": "x", "start": "2026-12-05T15:00", "end": "2026-12-05T14:00"},
