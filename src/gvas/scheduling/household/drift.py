@@ -23,6 +23,7 @@ from gvas.scheduling.core.sync import (
     EVENTS_AHEAD,
     EVENTS_BEHIND,
     LOCATION_LENGTH,
+    RECONNECT,
     TITLE_LENGTH,
     ExternalEventsPort,
 )
@@ -86,7 +87,7 @@ async def calendar_drift(
 
     async with sessions() as session:
         query = select(SchedulingExternalLinkRecord).where(
-            SchedulingExternalLinkRecord.status == ACTIVE,
+            SchedulingExternalLinkRecord.status.in_((ACTIVE, RECONNECT)),
             SchedulingExternalLinkRecord.read_events,
             SchedulingExternalLinkRecord.credentials_ref.is_not(None),
             SchedulingExternalLinkRecord.read_calendar_id.is_not(None),
@@ -94,13 +95,18 @@ async def calendar_drift(
         if household is not None:
             query = query.where(SchedulingExternalLinkRecord.business_id == household)
         links = [
-            (link.id, link.business_id, link.credentials_ref, link.read_calendar_id)
+            (link.id, link.business_id, link.status, link.credentials_ref, link.read_calendar_id)
             for link in await session.scalars(query)
         ]
     drift: dict[UUID, Drift] = {}
-    for link_id, business_id, credentials, calendar_id in links:
+    for link_id, business_id, status, credentials, calendar_id in links:
         assert credentials is not None and calendar_id is not None
-        found = await _link_drift(sessions, provider, link_id, credentials, calendar_id, clock())
+        # A calendar waiting to be reconnected still shows its old copy.
+        found = (
+            Drift(calendars=1, unreadable=1)
+            if status == RECONNECT
+            else await _link_drift(sessions, provider, link_id, credentials, calendar_id, clock())
+        )
         drift[business_id] = drift.get(business_id, Drift()) + found
     return drift
 

@@ -78,6 +78,13 @@ async def test_a_fresh_copy_matches_and_each_kind_of_drift_is_counted(
         business_id
     ] == Drift(calendars=4, unreadable=1)
     assert await calendar_drift(factory, google, clock=clock, household=UUID(int=1)) == {}
+    # Once the sync marks it for reconnecting, it's still counted as unreadable.
+    clock.advance(timedelta(minutes=5))
+    await run_sync_round(factory, Unused(), Unused(), clock=clock, events=google)  # type: ignore[arg-type]
+    google.revoked.clear()
+    assert await calendar_drift(factory, google, clock=clock) == {
+        business_id: Drift(calendars=4, unreadable=1)
+    }
 
 
 class Reports:
