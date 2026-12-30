@@ -1119,6 +1119,18 @@ def create_household_display_router(
         )  # fmt: skip
 
     voice_asks: dict[UUID, deque[float]] = {}
+    # /voice/say plays (stream, plus its whole-reply fallback) per household.
+    voice_says: dict[UUID, deque[float]] = {}
+
+    def metered(counts: dict[UUID, deque[float]], household: UUID, limit: int) -> None:
+        now = monotonic()
+        recent = counts.setdefault(household, deque())
+        while recent and now - recent[0] > 3600:
+            recent.popleft()
+        if len(recent) >= limit:
+            raise HTTPException(429, "That's a lot of talking; try again later.", headers=_NO_STORE)
+        recent.append(now)
+
     # The screen's last few spoken turns, so "Did you mean Cam?" can be answered.
     voice_threads: dict[UUID, deque[tuple[float, str, str]]] = {}
     sample_audio: list[str] = []
@@ -1126,13 +1138,7 @@ def create_household_display_router(
     def speaking(household: UUID) -> HouseholdVoice:
         if voice is None:
             raise HTTPException(404, "Voice isn't set up.", headers=_NO_STORE)
-        now = monotonic()
-        recent = voice_asks.setdefault(household, deque())
-        while recent and now - recent[0] > 3600:
-            recent.popleft()
-        if len(recent) >= ASKS_PER_HOUR:
-            raise HTTPException(429, "That's a lot of talking; try again later.", headers=_NO_STORE)
-        recent.append(now)
+        metered(voice_asks, household, ASKS_PER_HOUR)
         return voice
 
     async def said(talk: HouseholdVoice, text: str) -> str:
@@ -1220,10 +1226,11 @@ def create_household_display_router(
         or the whole MP3 when ``whole``. Only her own last reply, never
         other words, so it can't be used to speak anything else."""
 
-        _, _, screen = await opened_screen(authorization)
+        household, _, screen = await opened_screen(authorization)
         talk = voice
         if talk is None or not talk.stream or not isinstance(talk.speech, StreamingSpeech):
             raise HTTPException(404, "Voice isn't set up.", headers=_NO_STORE)
+        metered(voice_says, household, 2 * ASKS_PER_HOUR)
         now = monotonic()
         last = next(
             (words for at, role, words in reversed(voice_threads.get(screen, ()))

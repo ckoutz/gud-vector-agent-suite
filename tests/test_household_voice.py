@@ -16,7 +16,7 @@ from gvas.interfaces.http.household import create_household_display_router
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
-from gvas.scheduling.household.voice import SAMPLE, HouseholdVoice
+from gvas.scheduling.household.voice import ASKS_PER_HOUR, SAMPLE, HouseholdVoice
 from scheduling_fixtures import Clock
 from test_household_reminders import _household
 
@@ -189,6 +189,16 @@ async def test_a_streamed_answer_plays_as_it_comes_only_with_the_switch_on(
         assert base64.b64decode(whole["audio"]) == b"mp3:Done."
         assert (await api.post(PATH + "/voice/say", json={})).status_code == 401
     assert speech.spoken[-2:] == ["stream:Done.", "Done."]
+
+    # Each play is a fresh synthesis, so plays are capped per household like asks.
+    speech = StreamingFakeSpeech()
+    async with client(HouseholdVoice(speech, answer, stream=True)) as api:
+        await api.post(PATH + "/voice/text", json={"text": "YES"}, headers=wants)
+        codes = [
+            (await api.post(PATH + "/voice/say", json={}, headers=key)).status_code
+            for _ in range(2 * ASKS_PER_HOUR + 1)
+        ]
+    assert codes[:-1] == [200] * (2 * ASKS_PER_HOUR) and codes[-1] == 429
 
 
 @pytest.mark.asyncio
