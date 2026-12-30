@@ -691,7 +691,7 @@ class MomBotReadTools:
                 seen.add(key)
                 (whole if find <= words else some).append((event, row))
         last = stop - timedelta(days=1)
-        found = sorted(whole or some, key=lambda pair: _find_order(pair[0].start, zone))
+        found = sorted(whole or some, key=lambda pair: _find_order(pair[0].start, zone).timestamp())
         return {
             "events": [row for _, row in found[:FIND_MAX]],
             "matched": "all the words" if whole else "some of the words" if some else "nothing",
