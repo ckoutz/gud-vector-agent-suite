@@ -1,5 +1,6 @@
 import base64
 import json
+from collections.abc import AsyncIterator
 from datetime import datetime
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -128,3 +129,80 @@ async def test_openai_voice_uses_marin_tone_4_and_posts_audio_from_memory() -> N
     spoken = json.loads(seen[1].content)
     assert spoken["voice"] == "marin" and spoken["instructions"] == INSTRUCTIONS
     assert spoken["model"] == "gpt-4o-mini-tts" and spoken["input"] == "Hi"
+
+
+class StreamingFakeSpeech(FakeSpeech):
+    async def speak_stream(self, text: str) -> AsyncIterator[bytes]:
+        self.spoken.append("stream:" + text)
+        for i in range(0, len(text), 4):
+            yield text[i : i + 4].encode()
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_answer_plays_as_it_comes_only_with_the_switch_on(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    start = datetime(2026, 12, 5, 13, tzinfo=LA)
+    business_id, _ = await _household(factory, Clock(start))
+    links = HouseholdDisplayLinks(factory, clock=Clock(start))
+    kitchen = await links.issue(business_id, "Kitchen")
+    key = {"Authorization": f"Bearer {kitchen.token}"}
+    wants = key | {"X-Voice-Stream": "1"}
+
+    async def answer(
+        household: UUID, text: str, ref: str, history: tuple[tuple[str, str], ...]
+    ) -> str:
+        return "Done." if text == "YES" else 'Start a "pasta" timer for 9 minutes? Reply YES.'
+
+    def client(voice: HouseholdVoice) -> httpx.AsyncClient:
+        app = FastAPI()
+        app.include_router(
+            create_household_display_router(
+                links, HouseholdCalendar(factory, clock=Clock(start)),
+                HouseholdChores(factory, clock=Clock(start)), voice=voice,
+            )
+        )  # fmt: skip
+        return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://api")
+
+    # Switch off: the whole reply comes back as before, even when the screen asks.
+    speech = StreamingFakeSpeech()
+    async with client(HouseholdVoice(speech, answer)) as api:
+        off = (await api.post(PATH + "/voice/text", json={"text": "pasta"}, headers=wants)).json()
+        assert off["audio"] and off["stream"] is False
+        said = await api.post(PATH + "/voice/say", json={}, headers=key)
+        assert said.status_code == 404
+
+    # Switch on: the reply text comes at once and the voice streams from /voice/say.
+    speech = StreamingFakeSpeech()
+    async with client(HouseholdVoice(speech, answer, stream=True)) as api:
+        assert (await api.post(PATH + "/voice/say", json={}, headers=key)).status_code == 404
+        plain = (await api.post(PATH + "/voice/text", json={"text": "pasta"}, headers=key)).json()
+        assert plain["audio"] and plain["stream"] is False  # an older screen still gets MP3
+        on = (await api.post(PATH + "/voice/text", json={"text": "YES"}, headers=wants)).json()
+        assert on == {"heard": "YES", "reply": "Done.", "audio": "", "stream": True}
+        streamed = await api.post(PATH + "/voice/say", json={}, headers=key)
+        assert streamed.status_code == 200 and streamed.content == b"Done."
+        assert streamed.headers["x-sample-rate"] == "24000"
+        assert streamed.headers["cache-control"] == "no-store"
+        whole = (await api.post(PATH + "/voice/say", json={"whole": True}, headers=key)).json()
+        assert base64.b64decode(whole["audio"]) == b"mp3:Done."
+        assert (await api.post(PATH + "/voice/say", json={})).status_code == 401
+    assert speech.spoken[-2:] == ["stream:Done.", "Done."]
+
+
+@pytest.mark.asyncio
+async def test_openai_streamed_speech_is_the_same_voice_as_pcm() -> None:
+    seen: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=b"PCMPCM")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        voice = OpenAIVoice(OpenAISettings(api_key="k"), client)
+        got = b"".join([piece async for piece in voice.speak_stream("Hi")])
+    assert got == b"PCMPCM"
+    sent = json.loads(seen[0].content)
+    assert sent["response_format"] == "pcm" and sent["voice"] == "marin"
+    assert sent["instructions"] == INSTRUCTIONS and sent["model"] == "gpt-4o-mini-tts"
