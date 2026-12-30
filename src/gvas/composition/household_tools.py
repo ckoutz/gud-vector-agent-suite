@@ -136,6 +136,15 @@ If anyone asks your name, you are Oma.
     Tools that delete ask for YES themselves, so still call them.
   - Answer with what you do know (the last log, a saved reminder, an event's
     title) before saying you don't know or can't.
+  - For "when is", "what day is" or "the next ..." questions, search a year
+    ahead with `calendar` `find`, never just a month. If nothing matches all
+    the words, say what is saved that's close (the same person's events, or
+    the same kind), then offer to add it and ask for its date.
+  - A one-word reply to your last answer (like "Sam's" after you answered
+    about Alex's wedding) corrects it: answer the same question again with
+    that word.
+  - When a correction matches what's already saved, say plainly how it's
+    saved now (title, days, calendar).
   - Read "it", "that", "both", "the same office" and "yes" against the last
     few texts and the calendar.
   - "I", "me" and "my" mean the person texting, never another member.
@@ -297,11 +306,16 @@ READ_TOOLS: tuple[OwnerAssistantTool, ...] = (
     OwnerAssistantTool(
         "calendar",
         "The family calendar (copied from Google) from start_day for `days` days (1-31). "
+        "Or give `find`, words from an event's title or place (like \"wedding\" or "
+        "\"Alex\"), to search from start_day through the next year, soonest first: use it "
+        "for \"when is\", \"what day is\" and \"next ...\" questions. "
         "An event's `address` is the one stored on it; asked for an address, give it with "
         "its `maps` link exactly as written. With no `address`, say none is stored: never "
         "guess one.",
         {"start_day": {"type": "string", "description": "YYYY-MM-DD"},
-         "days": {"type": "integer"}},
+         "days": {"type": "integer"},
+         "find": {"type": ["string", "null"],
+                  "description": "Words to search for a year ahead, or null."}},
     ),
     OwnerAssistantTool(
         "people", "Household members with the other names texts may use for them."
@@ -645,19 +659,11 @@ class MomBotReadTools:
             start = date.fromisoformat(str(args.get("start_day") or ""))
         except ValueError:
             start = self._now().astimezone(zone).date()
+        if find := _search_words(str(args.get("find") or "")):
+            return await self._find_events(household, zone, start, find)
         days = max(1, min(31, int(args.get("days") or 1)))
         view = await self._calendar.view(household, start, start + timedelta(days=days))
-        names = {member.id: member.name for member in view.members}
-        tag_names = {tag.id: tag.name for tag in view.tags}
-        rows = [
-            {"calendar_wrote": event.title, "who": names.get(event.member_id),
-             "when": _say_span(event.start, event.end, zone), "kind": event.block,
-             "status": tag_names.get(event.tag) if event.tag else None,
-             **({"address": event.location, "maps": apple_maps(event.location)}
-                if event.location else {})}
-            for event in view.events
-            if KEPT_OFF_SCREEN not in event.notes or event.member_id == SENDER.get()
-        ]  # fmt: skip
+        rows = [row for _, row in _event_rows(view, zone)]
         return {
             "events": rows,
             "complete": (
@@ -666,6 +672,69 @@ class MomBotReadTools:
             ),
             "out_of_date": view.stale,
         }
+
+    async def _find_events(
+        self, household: UUID, zone: ZoneInfo, start: date, find: set[str]
+    ) -> Any:
+        stop, day = start + FIND_AHEAD, start
+        seen: set[tuple[str, str, str]] = set()
+        whole: list[dict[str, Any]] = []
+        some: list[dict[str, Any]] = []
+        while day < stop:
+            view = await self._calendar.view(household, day, min(day + FIND_STEP, stop))
+            day += FIND_STEP
+            for event, row in _event_rows(view, zone):
+                key = (event.title, str(event.member_id), row["when"])
+                words = _search_words(f"{event.title} {event.location}")
+                if key in seen or not find & words:
+                    continue
+                seen.add(key)
+                (whole if find <= words else some).append(row)
+        last = stop - timedelta(days=1)
+        return {
+            "events": (whole or some)[:FIND_MAX],
+            "matched": "all the words" if whole else "some of the words" if some else "nothing",
+            "complete": (
+                f"Searched {start:%a %b %-d, %Y} through {last:%a %b %-d, %Y}, soonest first."
+            ),
+        }
+
+
+#: How far ahead ``find`` searches (the copy reaches a year ahead), in view-sized steps.
+FIND_AHEAD = timedelta(days=366)
+FIND_STEP = timedelta(days=61)
+FIND_MAX = 10
+_NOT_SEARCHED = frozenset(
+    "a an and at calendar day event for in is my next of on our the to what when whens".split()
+)
+
+
+def _search_words(text: str) -> set[str]:
+    """Lowercase words, without 's or a plural s, for matching titles loosely."""
+
+    words = set()
+    for word in re.findall(r"[a-z0-9']+", text.lower().replace("\u2019", "'")):
+        word = word.strip("'").removesuffix("'s")
+        if len(word) > 3:
+            word = word.removesuffix("s")
+        if word and word not in _NOT_SEARCHED:
+            words.add(word)
+    return words
+
+
+def _event_rows(view: Any, zone: ZoneInfo) -> list[tuple[DisplayEvent, dict[str, Any]]]:
+    names = {member.id: member.name for member in view.members}
+    tag_names = {tag.id: tag.name for tag in view.tags}
+    return [
+        (event,
+         {"calendar_wrote": event.title, "who": names.get(event.member_id),
+          "when": _say_span(event.start, event.end, zone), "kind": event.block,
+          "status": tag_names.get(event.tag) if event.tag else None,
+          **({"address": event.location, "maps": apple_maps(event.location)}
+             if event.location else {})})
+        for event in view.events
+        if KEPT_OFF_SCREEN not in event.notes or event.member_id == SENDER.get()
+    ]  # fmt: skip
 
 
 class _Change:

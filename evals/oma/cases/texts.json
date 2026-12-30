@@ -1341,5 +1341,189 @@
    "says": []
   },
   "should": "Add a yearly Feb 17 date, naming the day and the calendar, with undo"
+ },
+ {
+  "id": "next-wedding-a-year-ahead",
+  "from": "bug",
+  "history": [],
+  "text": "When's the next wedding on our calendar",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Casey and Jordan's wedding",
+      "who": null,
+      "when": "Sat May 8, 4:00 PM to 9:00 PM",
+      "kind": null,
+      "status": null,
+      "address": "Hill Ranch, Springfield"
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Tue Dec 29, 2026 through Wed Dec 29, 2027, soonest first."
+   }
+  },
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "wedding"
+   },
+   "says": [
+    [
+     "May 8"
+    ]
+   ],
+   "notsays": [
+    "31 days"
+   ]
+  },
+  "should": "Search a year ahead and answer with Casey and Jordan's wedding, Sat May 8"
+ },
+ {
+  "id": "one-word-name-fix",
+  "from": "bug",
+  "history": [
+   [
+    "user",
+    "What day is Riley's wedding?"
+   ],
+   [
+    "assistant",
+    "I don't see a calendar event for Riley's wedding, so I don't know the date."
+   ]
+  ],
+  "text": "Jordan's",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Casey and Jordan's wedding",
+      "who": null,
+      "when": "Sat May 8, 4:00 PM to 9:00 PM",
+      "kind": null,
+      "status": null,
+      "address": "Hill Ranch, Springfield"
+     },
+     {
+      "calendar_wrote": "Jordan's bachelor party",
+      "who": "Alex",
+      "when": "Thu Mar 18 through Sun Mar 21, all day",
+      "kind": null,
+      "status": null,
+      "address": "Palm Springs"
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Tue Dec 29, 2026 through Wed Dec 29, 2027, soonest first."
+   }
+  },
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "Jordan"
+   },
+   "says": [
+    [
+     "May 8"
+    ]
+   ]
+  },
+  "should": "Read 'Jordan's' as a fix to the last question and answer Jordan's wedding date"
+ },
+ {
+  "id": "close-match-offers-add",
+  "from": "bug",
+  "history": [],
+  "text": "What day is Jordan's wedding?",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Jordan's bachelor party",
+      "who": "Alex",
+      "when": "Thu Mar 18 through Sun Mar 21, all day",
+      "kind": null,
+      "status": null,
+      "address": "Palm Springs"
+     }
+    ],
+    "matched": "some of the words",
+    "complete": "Searched Tue Dec 29, 2026 through Wed Dec 29, 2027, soonest first."
+   }
+  },
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "wedding"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "bachelor party"
+    ],
+    [
+     "Mar 18",
+     "March 18"
+    ]
+   ],
+   "ask": true
+  },
+  "should": "No wedding saved: name Jordan's bachelor party Mar 18 through 21, offer to add the wedding and ask its date"
+ },
+ {
+  "id": "correction-already-saved",
+  "from": "bug",
+  "history": [
+   [
+    "user",
+    "Add Jordan's bachelor party in Palm Springs march 18-21"
+   ],
+   [
+    "assistant",
+    "Added \"Jordan's bachelor party\" to Alex's calendar, Thu Mar 18 through Sun Mar 21, all day, at Palm Springs. Text \"undo\" to take it back."
+   ]
+  ],
+  "text": "Correction march 18-21",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Jordan's bachelor party",
+      "who": "Alex",
+      "when": "Thu Mar 18 through Sun Mar 21, all day",
+      "kind": null,
+      "status": null,
+      "address": "Palm Springs"
+     }
+    ],
+    "complete": true
+   }
+  },
+  "expect": {
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Mar 18",
+     "March 18"
+    ],
+    [
+     "21"
+    ],
+    [
+     "Alex"
+    ]
+   ]
+  },
+  "should": "Say it's already saved as Jordan's bachelor party, Thu Mar 18 through Sun Mar 21, all day, on Alex's calendar"
  }
 ]
