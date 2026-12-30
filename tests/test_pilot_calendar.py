@@ -470,8 +470,8 @@ async def test_the_word_index_gives_the_same_answers_as_reading_every_page(
         "party",
     ]
     for words in asks:
-        for start in ("", "2026-11-15", "2027-06-01", "2027-12-31"):
-            ask = {"find": words, "start_day": start}
+        for first in ("", "2026-11-15", "2027-06-01", "2027-12-31"):
+            ask = {"find": words, "start_day": first}
             assert await index.run(household(alpha), "calendar", ask) == await pages.run(
                 household(alpha), "calendar", ask
             ), ask
