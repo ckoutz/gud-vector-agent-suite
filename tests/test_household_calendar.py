@@ -1,7 +1,7 @@
 import base64
 import json
 from datetime import UTC, date, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -25,6 +25,7 @@ from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.records import HouseholdDisplayLinkRecord
 from gvas.scheduling.household.rules import VACATION, WORKING, block_kind, block_title
+from gvas.scheduling.household.screen import StatusTag, first_tag
 from scheduling_fixtures import START, Clock, seed_business
 
 KEY = base64.b64encode(bytes(range(32))).decode()
@@ -45,6 +46,42 @@ def test_title_rule() -> None:
     assert block_kind("Vacation call", all_day=False, work_blocks=False) is None
     for kind, detail in ((VACATION, "Tahoe"), (WORKING, ""), (VACATION, "")):
         assert block_kind(block_title(kind, detail), all_day=True, work_blocks=True) == kind
+
+
+def test_any_form_of_work_is_a_work_block() -> None:
+    for title in (
+        "Work",
+        "work trip",
+        "Working Christmas",
+        "Worked",
+        "Shift",
+        "Shift: nights",
+        "Work-trip",
+        "Workingman",
+    ):
+        assert block_kind(title, all_day=True, work_blocks=True) == WORKING, title
+    for title in (
+        "Workout",
+        "Work dinner",
+        "Work on the deck",
+        "Shifting furniture",
+        "Homework",
+        "Night shift",
+    ):
+        assert block_kind(title, all_day=True, work_blocks=True) is None, title
+    assert block_kind("Work", all_day=True, work_blocks=False) is None  # Family, Emily
+    assert block_kind("Work", all_day=False, work_blocks=True) is None
+
+
+def test_the_working_tag_reads_any_form_of_work() -> None:
+    cam, emily = uuid4(), uuid4()
+    working = StatusTag(uuid4(), "Working", "Working", cam, "#d0612a", True, True, 0)
+    for title in ("Work", "Work trip", "Shift", "Working"):
+        assert first_tag([working], title, cam) is working, title
+    assert first_tag([working], "Work", emily) is None
+    assert first_tag([working], "Workout", cam) is None
+    other = StatusTag(uuid4(), "Gym", "Work", cam, "#4b5563", True, False, 0)
+    assert first_tag([other], "Workout", cam) is other  # a tag of their own still reads its trigger
 
 
 class FakeEvents:

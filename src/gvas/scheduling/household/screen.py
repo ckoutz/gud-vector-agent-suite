@@ -26,7 +26,7 @@ from gvas.scheduling.household.records import (
     HouseholdScreenSettingsRecord,
     HouseholdStatusTagRecord,
 )
-from gvas.scheduling.household.rules import VACATION, WORKING
+from gvas.scheduling.household.rules import VACATION, WORKING, is_work_title
 
 #: The colours a person or a status tag may have (day-mode shades; the screen
 #: has a lighter night shade for each). Each keeps text readable on its tint.
@@ -59,7 +59,10 @@ class StatusTag:
         return (
             self.enabled
             and (self.member_id is None or self.member_id == member_id)
-            and title.strip().casefold().startswith(self.trigger.casefold())
+            and (
+                title.strip().casefold().startswith(self.trigger.casefold())
+                or (self.trigger.casefold() == WORKING and is_work_title(title))
+            )
         )
 
 
