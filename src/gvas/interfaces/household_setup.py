@@ -14,6 +14,10 @@
     gvas-household-setup house-list --household <uuid> --file house.json \
         --city Springfield --state CA        # the household's own house jobs
     gvas-household-setup oma-words --household <uuid> --file words.json  # its own words
+    gvas-household-setup connector-code --household <uuid> --label Claude  # one assistant
+    gvas-household-setup connector-links --household <uuid>
+    gvas-household-setup connector-revoke --household <uuid> --link <uuid>
+    gvas-household-setup connector-allow --household <uuid> --chores on --shopping off
     gvas-household-setup pilot-invite --name "Lee family"     # pilot service only
     gvas-household-setup pilot-families
     gvas-household-setup pilot-remove --family <id> --confirm "Lee family"  # deletes it all
@@ -43,6 +47,7 @@ from gvas.pilot.families import SIGNUP_DAYS, PilotFamilies
 from gvas.pilot.removal import FamilyRemovalError, PilotRemoval
 from gvas.scheduling.household.approvals import ApprovalError, HouseholdApprovals
 from gvas.scheduling.household.calendar import HouseholdCalendar
+from gvas.scheduling.household.connector import TOPICS, HouseholdConnector
 from gvas.scheduling.household.display import HouseholdDisplayLinks
 from gvas.scheduling.household.house import HouseError, HouseholdHouse
 from gvas.scheduling.household.house_list import house_list_of
@@ -231,6 +236,9 @@ async def _run(arguments: argparse.Namespace) -> None:
             print("Type it in Oma Approve (gudvector.com/approve) within 30 minutes; once.")
             return
         links = HouseholdDisplayLinks(sessions)
+        if arguments.command.startswith("connector-"):
+            await _connector(HouseholdConnector(sessions), household_id, arguments)
+            return
         if arguments.command == "display-link":
             issued = await links.issue(household_id, arguments.label)
             print(f"link {issued.id}")
@@ -259,6 +267,30 @@ async def _run(arguments: argparse.Namespace) -> None:
             raise SystemExit(str(refused)) from refused
     finally:
         await engine.dispose()
+
+
+async def _connector(
+    connector: HouseholdConnector, household_id: UUID, arguments: argparse.Namespace
+) -> None:
+    if arguments.command == "connector-code":
+        link_id, code = await connector.issue_code(household_id, arguments.label)
+        print(f"link {link_id}")
+        print(f"code {code}")
+        print("Type it on the assistant's 'Connect to Oma' page within 30 minutes; it works once.")
+    elif arguments.command == "connector-links":
+        for link in await connector.links(household_id):
+            state = "revoked" if link.revoked_at else "live" if link.connected else "waiting"
+            print(f"{link.id}  {state:7}  {link.label}  last seen {link.last_seen_at or '-'}")
+    elif arguments.command == "connector-revoke":
+        if not await connector.revoke(household_id, UUID(arguments.link)):
+            raise SystemExit("no such connector link for this household")
+        print("revoked; that assistant's next read is refused")
+    else:
+        for topic in TOPICS:
+            if getattr(arguments, topic) is not None:
+                await connector.allow(household_id, topic, arguments.__dict__[topic] == "on")
+        checklist = await connector.checklist(household_id)
+        print(", ".join(f"{t} {'on' if checklist.allows(t) else 'off'}" for t in TOPICS))
 
 
 def _e164(value: str) -> str:
@@ -295,6 +327,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     revoke = commands.add_parser("revoke")
     revoke.add_argument("--household", required=True)
     revoke.add_argument("--link", required=True)
+    connector_code = commands.add_parser("connector-code", help="connect one assistant")
+    connector_code.add_argument("--household", required=True)
+    connector_code.add_argument("--label", default="Claude")
+    commands.add_parser("connector-links").add_argument("--household", required=True)
+    connector_revoke = commands.add_parser("connector-revoke")
+    connector_revoke.add_argument("--household", required=True)
+    connector_revoke.add_argument("--link", required=True)
+    connector_allow = commands.add_parser("connector-allow", help="what assistants may read")
+    connector_allow.add_argument("--household", required=True)
+    for topic in TOPICS:
+        connector_allow.add_argument(f"--{topic}", choices=("on", "off"))
     aliases = commands.add_parser("aliases", help="replace a member's other names")
     aliases.add_argument("--household", required=True)
     aliases.add_argument("--member", required=True)
