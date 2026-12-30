@@ -3,6 +3,7 @@
 Audio is posted from memory and never written anywhere.
 """
 
+from collections.abc import AsyncIterator
 from typing import Final
 
 import httpx
@@ -59,3 +60,22 @@ class OpenAIVoice:
         except httpx.HTTPError as error:
             raise OpenAIVoiceError("speech failed") from error
         return response.content
+
+    async def speak_stream(self, text: str) -> AsyncIterator[bytes]:
+        """The same voice as ``speak``, as raw 24 kHz 16-bit mono PCM, passed
+        on piece by piece as OpenAI makes it."""
+
+        try:
+            async with self._client.stream(
+                "POST",
+                f"{self._settings.api_base_url}/audio/speech",
+                json={"model": TTS_MODEL, "voice": VOICE, "input": text[:4096],
+                      "instructions": INSTRUCTIONS, "response_format": "pcm"},
+                headers=self._headers(),
+                timeout=30.0,
+            ) as response:  # fmt: skip
+                response.raise_for_status()
+                async for piece in response.aiter_bytes():
+                    yield piece
+        except httpx.HTTPError as error:
+            raise OpenAIVoiceError("speech failed") from error

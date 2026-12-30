@@ -113,6 +113,9 @@ class OpenAISettings(BaseSettings):
     review_model: str = "gpt-5.6-luna"
     timeout_seconds: float = Field(default=60.0, gt=0)
     max_audio_bytes: int = Field(default=25 * 1024 * 1024, ge=1)
+    #: Oma's spoken answers on the counter start playing as the first audio
+    #: arrives instead of after the whole reply is made. Off by default.
+    household_voice_stream: bool = False
 
     @property
     def is_configured(self) -> bool:

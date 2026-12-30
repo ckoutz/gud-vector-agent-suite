@@ -1320,4 +1320,4 @@ def _voice(
         )
         return plain_text(reply)
 
-    return HouseholdVoice(OpenAIVoice(openai, client), answer)
+    return HouseholdVoice(OpenAIVoice(openai, client), answer, stream=openai.household_voice_stream)

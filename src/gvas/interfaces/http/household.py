@@ -6,7 +6,7 @@ import base64
 import logging
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as dt_time
 from html import escape
@@ -15,7 +15,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Header, HTTPException, Path, Query, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from gvas.domain.owner import CalendarConnectError
@@ -92,9 +92,11 @@ from gvas.scheduling.household.voice import (
     ASKS_PER_HOUR,
     MAX_AUDIO_BYTES,
     SAMPLE,
+    STREAM_RATE,
     VOICE_THREAD_SECONDS,
     VOICE_TURNS,
     HouseholdVoice,
+    StreamingSpeech,
 )
 from gvas.scheduling.household.weather import HouseholdWeather, Weather
 
@@ -490,10 +492,17 @@ class VoiceOut(BaseModel):
     reply: str
     #: Oma saying ``reply``, base64 MP3; empty when speech is unavailable.
     audio: str
+    #: ``audio`` is left empty: the screen fetches it from /voice/say as it's made.
+    stream: bool = False
 
 
 class VoiceText(BaseModel):
     text: str = Field(max_length=300)
+
+
+class VoiceSay(BaseModel):
+    #: The whole reply at once (base64 MP3), when playing it as it came failed.
+    whole: bool = False
 
 
 class GroceryIn(BaseModel):
@@ -1110,6 +1119,18 @@ def create_household_display_router(
         )  # fmt: skip
 
     voice_asks: dict[UUID, deque[float]] = {}
+    # /voice/say plays (stream, plus its whole-reply fallback) per household.
+    voice_says: dict[UUID, deque[float]] = {}
+
+    def metered(counts: dict[UUID, deque[float]], household: UUID, limit: int) -> None:
+        now = monotonic()
+        recent = counts.setdefault(household, deque())
+        while recent and now - recent[0] > 3600:
+            recent.popleft()
+        if len(recent) >= limit:
+            raise HTTPException(429, "That's a lot of talking; try again later.", headers=_NO_STORE)
+        recent.append(now)
+
     # The screen's last few spoken turns, so "Did you mean Cam?" can be answered.
     voice_threads: dict[UUID, deque[tuple[float, str, str]]] = {}
     sample_audio: list[str] = []
@@ -1117,13 +1138,7 @@ def create_household_display_router(
     def speaking(household: UUID) -> HouseholdVoice:
         if voice is None:
             raise HTTPException(404, "Voice isn't set up.", headers=_NO_STORE)
-        now = monotonic()
-        recent = voice_asks.setdefault(household, deque())
-        while recent and now - recent[0] > 3600:
-            recent.popleft()
-        if len(recent) >= ASKS_PER_HOUR:
-            raise HTTPException(429, "That's a lot of talking; try again later.", headers=_NO_STORE)
-        recent.append(now)
+        metered(voice_asks, household, ASKS_PER_HOUR)
         return voice
 
     async def said(talk: HouseholdVoice, text: str) -> str:
@@ -1133,7 +1148,16 @@ def create_household_display_router(
             logger.warning("household voice: speech failed", exc_info=True)
             return ""
 
-    async def reply_to(talk: HouseholdVoice, household: UUID, screen: UUID, heard: str) -> VoiceOut:
+    def streams(talk: HouseholdVoice, request: Request) -> bool:
+        return (
+            talk.stream
+            and isinstance(talk.speech, StreamingSpeech)
+            and request.headers.get("x-voice-stream") == "1"
+        )
+
+    async def reply_to(
+        talk: HouseholdVoice, household: UUID, screen: UUID, heard: str, streaming: bool = False
+    ) -> VoiceOut:
         if not heard:
             reply = "I didn't catch that. Hold the button and try again."
             return VoiceOut(heard="", reply=reply, audio=await said(talk, reply))
@@ -1144,6 +1168,8 @@ def create_household_display_router(
         history = tuple((role, words) for _, role, words in turns)
         reply = await talk.answer(household, heard, f"display:{screen}", history)
         turns.extend(((now, "owner", heard), (now, "assistant", reply)))
+        if streaming:
+            return VoiceOut(heard=heard, reply=reply, audio="", stream=True)
         return VoiceOut(heard=heard, reply=reply, audio=await said(talk, reply))
 
     @router.post(path + "/voice", response_model=VoiceOut)
@@ -1178,17 +1204,62 @@ def create_household_display_router(
             raise HTTPException(503, "Oma couldn't hear that.", headers=_NO_STORE) from error
         finally:
             del audio
-        return await reply_to(talk, household, screen, heard)
+        return await reply_to(talk, household, screen, heard, streams(talk, request))
 
     @router.post(path + "/voice/text", response_model=VoiceOut)
     async def voice_text(
-        body: VoiceText, response: Response, authorization: Annotated[str, Header()] = ""
-    ) -> VoiceOut:
+        body: VoiceText, request: Request, response: Response,
+        authorization: Annotated[str, Header()] = "",
+    ) -> VoiceOut:  # fmt: skip
         """The screen's YES and No buttons answer Oma's question, spoken back."""
 
         response.headers.update(_NO_STORE)
         household, _, screen = await opened_screen(authorization)
-        return await reply_to(speaking(household), household, screen, body.text.strip())
+        talk = speaking(household)
+        return await reply_to(talk, household, screen, body.text.strip(), streams(talk, request))
+
+    @router.post(path + "/voice/say", response_model=None)
+    async def voice_say(
+        body: VoiceSay, authorization: Annotated[str, Header()] = ""
+    ) -> VoiceOut | StreamingResponse:
+        """Oma's last answer on this screen, spoken: raw PCM as it is made,
+        or the whole MP3 when ``whole``. Only her own last reply, never
+        other words, so it can't be used to speak anything else."""
+
+        household, _, screen = await opened_screen(authorization)
+        talk = voice
+        if talk is None or not talk.stream or not isinstance(talk.speech, StreamingSpeech):
+            raise HTTPException(404, "Voice isn't set up.", headers=_NO_STORE)
+        metered(voice_says, household, 2 * ASKS_PER_HOUR)
+        now = monotonic()
+        last = next(
+            (words for at, role, words in reversed(voice_threads.get(screen, ()))
+             if role == "assistant" and now - at <= VOICE_THREAD_SECONDS),
+            None,
+        )  # fmt: skip
+        if last is None:
+            raise HTTPException(404, "Nothing to say.", headers=_NO_STORE)
+        if body.whole:
+            return VoiceOut(heard="", reply=last, audio=await said(talk, last))
+        pieces = talk.speech.speak_stream(last).__aiter__()
+        try:
+            first = await anext(pieces)
+        except Exception as error:
+            logger.warning("household voice: streamed speech failed", exc_info=True)
+            raise HTTPException(503, "Oma couldn't speak.", headers=_NO_STORE) from error
+
+        async def rest() -> AsyncIterator[bytes]:
+            yield first
+            try:
+                async for piece in pieces:
+                    yield piece
+            except Exception:
+                logger.warning("household voice: streamed speech stopped", exc_info=True)
+
+        return StreamingResponse(
+            rest(), media_type="audio/pcm",
+            headers=_NO_STORE | {"X-Sample-Rate": str(STREAM_RATE)},
+        )  # fmt: skip
 
     @router.post(path + "/voice/sample", response_model=VoiceOut)
     async def voice_sample(
