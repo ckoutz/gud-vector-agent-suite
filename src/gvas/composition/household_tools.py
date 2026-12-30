@@ -325,7 +325,11 @@ READ_TOOLS: tuple[OwnerAssistantTool, ...] = (
         "weather",
         "Weather at home (degrees F, chance of rain %): now, the next 12 hours, the next week.",
     ),
-    OwnerAssistantTool("chores", "To-dos on the stickies today, with ids and whether done."),
+    OwnerAssistantTool(
+        "chores",
+        "To-dos on the stickies today, with ids and whether done; also for \"what does "
+        "Sam have to do\".",
+    ),
     OwnerAssistantTool(
         "chore_rules",
         "Recurring chores with ids, their rule, and who has each one on the next 7 days.",
@@ -2175,7 +2179,9 @@ class AddAlias(_Change):
 class DoneChore(_Small, _Change):
     spec = OwnerAssistantTool(
         "change_done_chore",
-        "Propose crossing off a chore (id from `chores`).",
+        "Cross off a to-do on a sticky (id from `chores`) when they say it's done, like "
+        '"Sam cleaned his room", "called the insurance" or "vacuuming done": read '
+        "`chores` and pick the matching to-do. To-dos aren't house jobs.",
         {"chore_id": {"type": "string"}},
     )
 
