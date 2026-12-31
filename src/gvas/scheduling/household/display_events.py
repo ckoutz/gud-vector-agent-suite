@@ -263,7 +263,36 @@ class HouseholdDisplayEvents:
             )  # fmt: skip
         except Exception as error:
             raise DisplayEventError(str(error) or "Google didn't take the change.") from error
+        await self._retime(business_id, member_id, ref, start, end)
         await self._log(business_id, member_id, ref, "edit", row.title, by)
+
+    async def _retime(
+        self,
+        business_id: UUID,
+        member_id: UUID,
+        ref: str,
+        start: date | datetime,
+        end: date | datetime,
+    ) -> None:
+        """The copy shows the new time at once, so a follow-up ("make it 7")
+        starts from it; Google's next copy confirms it."""
+
+        timed = isinstance(start, datetime) and isinstance(end, datetime)
+        links = select(SchedulingExternalLinkRecord.id).where(
+            SchedulingExternalLinkRecord.business_id == business_id,
+            SchedulingExternalLinkRecord.resource_id == member_id,
+        )
+        async with self._sessions() as session, session.begin():
+            rows = await session.scalars(
+                select(SchedulingExternalEventRecord).where(
+                    SchedulingExternalEventRecord.external_id == ref,
+                    SchedulingExternalEventRecord.link_id.in_(links),
+                )
+            )
+            for row in rows:
+                row.all_day = not timed
+                row.starts_on, row.ends_on = (None, None) if timed else (start, end)
+                row.starts_at, row.ends_at = (start, end) if timed else (None, None)  # type: ignore[assignment]
 
     async def others(self, business_id: UUID, *, member_id: UUID, ref: str) -> bool:
         try:
