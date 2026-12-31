@@ -41,7 +41,7 @@ async def run(cases: list[dict[str, Any]], complete_for: Any, parallel: int) -> 
 async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--live", nargs="*", help="candidate names from candidates.json")
-    parser.add_argument("--set", default="texts", choices=["texts", "general"])
+    parser.add_argument("--set", default="texts", choices=["texts", "general", "scenarios"])
     parser.add_argument("--judge", action="store_true", help="score general answers")
     parser.add_argument("--parallel", type=int, default=3)
     parser.add_argument("--json-out")
