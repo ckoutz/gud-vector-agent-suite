@@ -4,6 +4,7 @@ router decides which). It can also take back an event it added, within
 UNDO_FOR. Each add, undo, change and delete is kept with the display link and
 the time."""
 
+import logging
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -22,6 +23,8 @@ from gvas.scheduling.household.records import (
     HouseholdMemberRecord,
 )
 from gvas.scheduling.household.reminders import HouseholdReminders, may_write_calendar
+
+logger = logging.getLogger(__name__)
 
 UNDO_FOR = timedelta(minutes=5)
 #: How long "Removed. Undo" can bring a status back (the screen offers it ~10 s).
@@ -263,7 +266,10 @@ class HouseholdDisplayEvents:
             )  # fmt: skip
         except Exception as error:
             raise DisplayEventError(str(error) or "Google didn't take the change.") from error
-        await self._retime(business_id, member_id, ref, start, end)
+        try:
+            await self._retime(business_id, member_id, ref, start, end)
+        except Exception:
+            logger.warning("couldn't update the copy; the next sync brings it", exc_info=True)
         await self._log(business_id, member_id, ref, "edit", row.title, by)
 
     async def _retime(
