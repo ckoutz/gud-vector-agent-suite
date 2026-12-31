@@ -1,24 +1,27 @@
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.composition.household_tools import StartTimer, StopTimer
+from gvas.composition.household_tools import SENDER, StartTimer, StopTimer
 from gvas.composition.pilot import _PilotWords
 from gvas.domain.owner_assistant import OwnerChangeRefusedError
 from gvas.interfaces.http.household import create_household_display_router
 from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.chores import HouseholdChores
 from gvas.scheduling.household.display import HouseholdDisplayLinks
-from gvas.scheduling.household.reminders import HouseholdReminders
-from gvas.scheduling.household.timers import HouseholdTimers
+from gvas.scheduling.household.records import HouseholdMemberRecord, HouseholdTimerTextRecord
+from gvas.scheduling.household.reminders import JOINED_SOURCE, HouseholdReminders
+from gvas.scheduling.household.timers import TEXTS_PER_DAY, HouseholdTimers
 from scheduling_fixtures import Clock
-from test_household_reminders import _household
+from test_household_reminders import CAM_PHONE, Texter, _household
 
 LA = ZoneInfo("America/Los_Angeles")
 WEEK = {"start": "2026-12-01", "end": "2026-12-08"}
@@ -180,3 +183,186 @@ async def test_timers_start_and_stop_at_once_with_undo_but_a_pilot_family_says_y
         assert await _PilotWords(tool).instant(business) is False
     await reminders.set_ask_yes(business_id, on=True)
     assert await begin.instant(business) is False
+
+
+async def _people(factory: async_sessionmaker[AsyncSession], start: datetime) -> tuple[Any, ...]:
+    business_id, ids = await _household(factory, Clock(start))
+    async with factory() as session, session.begin():
+        await session.execute(
+            update(HouseholdMemberRecord)
+            .where(HouseholdMemberRecord.resource_id == ids["Murphy"])
+            .values(does_chores=False)
+        )
+    reminders = HouseholdReminders(factory, clock=Clock(start))
+    await reminders.consent(business_id, ids["Cam"], CAM_PHONE, source="setup by Cameron")
+    return business_id, ids, reminders
+
+
+class Failing:
+    def __init__(self) -> None:
+        self.tries = 0
+
+    async def send(self, business_id: UUID, phone: str, text: str, *, key: str) -> None:
+        self.tries += 1
+        raise RuntimeError("telnyx down")
+
+
+@pytest.mark.asyncio
+async def test_a_timer_texts_each_person_once_when_it_ends_even_in_quiet_hours(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    start = datetime(2026, 12, 1, 22, 30, tzinfo=LA)  # quiet hours: it still texts
+    business_id, ids, reminders = await _people(factory, start)
+    now = [start]
+    timers = HouseholdTimers(factory, clock=lambda: now[0])
+
+    async def phones(household: UUID) -> dict[UUID, str]:
+        return {r.member_id: r.phone for r in await reminders.recipients(household) if r.member_id}
+
+    pasta = await timers.start(
+        business_id, "Pasta", 1200, by="Kitchen", text_to=[ids["Cam"], ids["Emily"]]
+    )
+    plain = await timers.start(business_id, "", 90, by="Kitchen", text_to=[ids["Cam"]])
+    stopped = await timers.start(business_id, "Eggs", 60, by="Kitchen", text_to=[ids["Cam"]])
+    screen = await timers.start(business_id, "Oven", 60, by="Kitchen")
+    assert screen.label == "Oven"
+    texter = Texter()
+
+    assert await timers.send_texts(texter, phones) == 0  # nothing has ended
+    await timers.stop(business_id, stopped.id)
+    now[0] = start + timedelta(minutes=2)
+    assert await timers.send_texts(texter, phones) == 1
+    now[0] = start + timedelta(minutes=20)
+    assert await timers.send_texts(texter, phones) == 1
+    assert await timers.send_texts(texter, phones) == 0  # never twice
+    assert [(phone, text) for _, phone, text, _ in texter.sent] == [
+        (CAM_PHONE, "Timer done (1 min 30 sec)"),
+        (CAM_PHONE, "Timer done: Pasta (20 min)"),
+    ]  # Emily never said YES and the stopped timer sends nothing
+    assert texter.sent[1][3] == f"household.timer:{pasta.id}:{ids['Cam']}"
+    assert plain.label == "Timer"
+
+    # Emily says YES later: a new timer reaches her too.
+    await reminders.consent(business_id, ids["Emily"], "+19255550111", source=JOINED_SOURCE)
+    await timers.start(business_id, "Tea", 60, by="Kitchen", text_to=[ids["Emily"]])
+    now[0] += timedelta(minutes=1)
+    assert await timers.send_texts(texter, phones) == 1
+    assert texter.sent[-1][1:3] == ("+19255550111", "Timer done: Tea (1 min)")
+
+
+@pytest.mark.asyncio
+async def test_a_late_failed_or_capped_timer_text_is_not_sent_or_retried(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    start = datetime(2026, 12, 1, 17, tzinfo=LA)
+    business_id, ids, reminders = await _people(factory, start)
+    now = [start]
+    timers = HouseholdTimers(factory, clock=lambda: now[0])
+
+    async def phones(household: UUID) -> dict[UUID, str]:
+        return {r.member_id: r.phone for r in await reminders.recipients(household) if r.member_id}
+
+    await timers.start(business_id, "Roast", 60, by="Kitchen", text_to=[ids["Cam"]])
+    now[0] = start + timedelta(minutes=12)  # the worker was down past the end
+    texter = Texter()
+    assert await timers.send_texts(texter, phones) == 0 and texter.sent == []
+
+    await timers.start(business_id, "Rice", 60, by="Kitchen", text_to=[ids["Cam"]])
+    now[0] += timedelta(minutes=1)
+    failing = Failing()
+    assert await timers.send_texts(failing, phones) == 0
+    assert await timers.send_texts(failing, phones) == 0
+    assert failing.tries == 1
+
+    for left in await timers.running(business_id):
+        await timers.stop(business_id, left.id)
+    for n in range(TEXTS_PER_DAY):
+        made = await timers.start(business_id, f"T{n}", 1, by="Kitchen", text_to=[ids["Cam"]])
+        now[0] += timedelta(seconds=2)
+        await timers.send_texts(texter, phones)
+        await timers.stop(business_id, made.id)
+    assert len(texter.sent) == TEXTS_PER_DAY - 1  # the failed one counts
+    await timers.start(business_id, "One more", 1, by="Kitchen", text_to=[ids["Cam"]])
+    now[0] += timedelta(seconds=2)
+    assert await timers.send_texts(texter, phones) == 0
+
+
+@pytest.mark.asyncio
+async def test_the_screen_asks_who_a_timer_is_for_only_when_timer_texts_are_on(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    start = datetime(2026, 12, 1, 17, tzinfo=LA)
+    business_id, ids, reminders = await _people(factory, start)
+    timers = HouseholdTimers(factory, clock=lambda: start)
+    links = HouseholdDisplayLinks(factory, clock=Clock(start))
+    kitchen = await links.issue(business_id, "Kitchen")
+    auth = {"Authorization": f"Bearer {kitchen.token}"}
+    for on in (False, True):
+        app = FastAPI()
+        app.include_router(
+            create_household_display_router(
+                links, HouseholdCalendar(factory, clock=Clock(start)),
+                HouseholdChores(factory, clock=Clock(start)), timers=timers,
+                reminders=reminders, timer_texts=on, clock=lambda: start,
+            )
+        )  # fmt: skip
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://api"
+        ) as api:
+            people = (await api.get(PATH, params=WEEK, headers=auth)).json()["timer_people"]
+            body = {
+                "label": "Pasta",
+                "seconds": 60,
+                "text_to": [str(ids["Cam"]), str(ids["Emily"])],
+            }
+            made = (await api.post(PATH + "/timers", json=body, headers=auth)).json()
+        if not on:
+            assert people == [] and made["texts"] == []
+        else:
+            assert [(p["name"], p["texts"]) for p in people] == [("Cam", True), ("Emily", False)]
+            assert made["texts"] == ["Cam"]  # Emily hasn't said YES
+    async with factory() as session:
+        chosen = (await session.scalars(select(HouseholdTimerTextRecord.member_id))).all()
+    assert chosen == [ids["Cam"]]
+
+
+@pytest.mark.asyncio
+async def test_oma_texts_the_people_a_timer_is_for_and_says_who_wont_get_one(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    start = datetime(2026, 12, 1, 17, 30, tzinfo=LA)
+    business_id, ids, reminders = await _people(factory, start)
+    timers = HouseholdTimers(factory, clock=Clock(start))
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    off, on = StartTimer(reminders, timers), StartTimer(reminders, timers, texts=True)
+
+    plan = await off.prepare(business, {"label": "Pasta", "minutes": 20, "for": "Cam"})
+    assert plan.summary.endswith(
+        "counter screen? Timer texts are off, so it only rings on the screen."
+    )
+    assert "text_to" not in plan.arguments
+
+    both = await on.prepare(business, {"label": "Pasta", "minutes": 20, "for": "both of us"})
+    assert both.summary == (
+        'Start a 20 minutes "Pasta" timer on the counter screen, and text Cam when it ends? '
+        "Emily hasn't said YES to Oma's texts, so no text for them."
+    )
+    said = await on.apply(business, both.arguments)
+    assert (
+        said
+        == '"Pasta" timer started; it rings on the counter screen at 5:50 PM and texts Cam then.'
+    )
+    token = SENDER.set(ids["Cam"])
+    try:
+        me = await on.prepare(business, {"minutes": 5, "for": "me"})
+    finally:
+        SENDER.reset(token)
+    assert me.arguments["text_to"] == [str(ids["Cam"])]
+    with pytest.raises(OwnerChangeRefusedError, match="No one"):
+        await on.prepare(business, {"minutes": 5, "for": "Grandpa"})
+    plain = await on.prepare(business, {"label": "Pasta", "minutes": 9.5})
+    assert plain.summary == 'Start a 9 minutes 30 seconds "Pasta" timer on the counter screen?'

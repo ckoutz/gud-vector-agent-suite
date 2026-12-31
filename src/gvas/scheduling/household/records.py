@@ -12,6 +12,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -535,6 +536,24 @@ class HouseholdTimerRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     #: Set when someone stops it (before or after it rings).
     stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class HouseholdTimerTextRecord(Base):
+    """A person a kitchen timer texts when it ends; ``outcome`` is set once,
+    before the text goes out, so it is never sent twice."""
+
+    __tablename__ = "household_timer_texts"
+    __table_args__ = (Index("ix_household_timer_texts_member_at", "member_id", "at"),)
+
+    timer_id: Mapped[UUID] = mapped_column(
+        ForeignKey("household_timers.id", ondelete="CASCADE"), primary_key=True
+    )
+    member_id: Mapped[UUID] = mapped_column(
+        ForeignKey("scheduling_resources.id", ondelete="CASCADE"), primary_key=True
+    )
+    #: "sent", "failed", "late", "capped" or "not allowed"; None until it ends.
+    outcome: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class HouseholdGroceryItemRecord(Base):

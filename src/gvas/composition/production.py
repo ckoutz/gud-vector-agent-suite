@@ -1197,6 +1197,7 @@ def build_production_runtime(settings: ProductionSettings | None = None) -> Prod
                 OpenAIProFinder(resolved.openai, client) if resolved.openai.is_configured else None,
             ),
             timers=HouseholdTimers(session_factory),
+            timer_texts=HouseholdScreenSettings().timer_texts,
             groceries=HouseholdGroceries(session_factory),
             flights=HouseholdFlights(
                 session_factory,
