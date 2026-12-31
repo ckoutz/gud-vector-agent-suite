@@ -532,9 +532,7 @@ async def test_texting_take_the_cake_off_a_day_names_it_and_undo_puts_it_back(
     plan = await tool.prepare(business, {"month": 1, "day": 6, "sticker": None})
     assert plan.summary == "Take the sticker off Jan 6?"
     said, made = await tool.apply_now(business, plan.arguments)
-    assert said == (
-        'Took the birthday cake sticker off Wed, Jan 6, 2027. Text "undo" to put it back.'
-    )
+    assert said == "Took the birthday cake sticker off Wed, Jan 6, 2027."
     assert [s.month for s in await days.stickers(business_id)] == [1]
     assert await tool.undo(business, made) == "Put the sticker back on the day."
     assert sorted((s.month, s.day) for s in await days.stickers(business_id)) == [(1, 6), (1, 16)]
@@ -542,10 +540,7 @@ async def test_texting_take_the_cake_off_a_day_names_it_and_undo_puts_it_back(
     # A repeating one comes off just that day.
     plan = await tool.prepare(business, {"month": 1, "day": 16, "sticker": "tree"})
     said, made = await tool.apply_now(business, plan.arguments)
-    assert said == (
-        "Took the tree sticker off Sat, Jan 16, 2027. It stays on its other days. "
-        'Text "undo" to put it back.'
-    )
+    assert said == "Took the tree sticker off Sat, Jan 16, 2027. It stays on its other days."
     [kept] = [s for s in await days.stickers(business_id) if s.id == tree]
     assert kept.skips == (date(2027, 1, 16),) and kept.on(date(2028, 1, 16))
     await tool.undo(business, made)

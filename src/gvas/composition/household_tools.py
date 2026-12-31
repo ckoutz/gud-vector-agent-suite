@@ -1639,8 +1639,7 @@ class RemoveDaySticker(_Small, _Change):
         repeats = any("skipped" in kept for _, kept in off)
         others = " It stays on its other days." if repeats else ""
         return (
-            f"Took {names} off {on:%a}, {day_label(on)}, {on.year}.{others} "
-            'Text "undo" to put it back.',
+            f"Took {names} off {on:%a}, {day_label(on)}, {on.year}.{others}",
             [kept for _, kept in off],
         )
 
