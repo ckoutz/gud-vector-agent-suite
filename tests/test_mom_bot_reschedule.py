@@ -28,6 +28,10 @@ def _timed(member: UUID, title: str, day: int, hour: int, ref: str) -> DisplayEv
     )  # fmt: skip
 
 
+def _day(event: DisplayEvent) -> date:
+    return event.start.date() if isinstance(event.start, datetime) else event.start
+
+
 class FakeCalendar:
     def __init__(self, events: list[DisplayEvent]) -> None:
         self.events = events
@@ -40,8 +44,7 @@ class FakeCalendar:
                    Member(CAM, "Cam", None, False, 0, 0, False),
                    Member(ALEX, "Alex", None, False, 0, 0, False),
                    Member(EMILY, "Emily", None, False, 0, 0, False)]  # fmt: skip
-        day = lambda e: e.start.date() if isinstance(e.start, datetime) else e.start  # noqa: E731
-        shown = [e for e in self.events if start <= day(e) < end]
+        shown = [e for e in self.events if start <= _day(e) < end]
         return HouseholdView("America/Los_Angeles", members, shown, [], None, False, False)
 
     async def find(self, business: UUID, words: Any, start: date, end: date) -> HouseholdView:

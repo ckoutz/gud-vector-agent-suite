@@ -39,6 +39,9 @@ class Writer:
     async def remove(self, business_id: UUID, *, member_id: UUID | None, google_id: str) -> None:
         self.removed.append((member_id, google_id))
 
+    async def others(self, business_id: UUID, *, member_id: UUID | None, google_id: str) -> bool:
+        return False
+
 
 @pytest.mark.asyncio
 async def test_screen_adds_events_and_undoes_only_its_own_within_five_minutes(
