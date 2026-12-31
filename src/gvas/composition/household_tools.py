@@ -3827,6 +3827,17 @@ class HouseholdAwareAnswering:
                 return await self._dinner.vote(UUID(str(business_id)), sender, vote, by_text=True)
         if not history and conversation_ref:
             history = await self._thread(UUID(str(business_id)), said, conversation_ref, sender)
+        if conversation_ref and _BARE_DONE.match(text):
+            texted = await self._texted(UUID(str(business_id)), said, conversation_ref, sender)
+            if len(texted) > 1:
+                return "Which one is done: " + " or ".join(f'"{t}"' for _, t in texted) + "?"
+            if texted:
+                reminder, title = texted[0]
+                text = (
+                    f'Done: "{title}", the reminder just texted (reminder id {reminder}). '
+                    "Mark that reminder done with change_log; it is not a sticky to-do. "
+                    "Don't say the id."
+                )
         token = SENDER.set(sender)
         try:
             return plain_text(
@@ -3836,6 +3847,59 @@ class HouseholdAwareAnswering:
             )
         finally:
             SENDER.reset(token)
+
+    async def _texted(
+        self, business_id: UUID, text: str, conversation_ref: str, sender: UUID | None
+    ) -> list[tuple[UUID, str]]:
+        """Reminders texted since this thread's last text (within the past couple
+        of hours) and not marked done since, newest first: what a bare "done" answers."""
+
+        async with self._sessions() as session:
+            conversation = await _conversation(session, business_id, conversation_ref)
+            if conversation is None:
+                return []
+            since = self._clock() - THREAD_WINDOW
+            earlier = list(
+                await session.scalars(
+                    select(InboundMessage)
+                    .where(
+                        InboundMessage.business_id == business_id,
+                        InboundMessage.conversation_id == conversation.id,
+                        InboundMessage.received_at >= since,
+                    )
+                    .order_by(InboundMessage.received_at.desc())
+                    .limit(2)
+                )
+            )
+            if earlier and _text(earlier[0].parts) == text.strip():
+                earlier = earlier[1:]
+            after = max([since, *(m.received_at for m in earlier[:1])])
+            rows = await session.execute(
+                select(
+                    HouseholdReminderRecord.id,
+                    HouseholdReminderRecord.title,
+                    HouseholdReminderRecord.last_done_at,
+                    HouseholdReminderSendRecord.claimed_at,
+                )
+                .join(
+                    HouseholdReminderSendRecord,
+                    HouseholdReminderSendRecord.reminder_id == HouseholdReminderRecord.id,
+                )
+                .where(
+                    HouseholdReminderRecord.business_id == business_id,
+                    HouseholdReminderSendRecord.claimed_at > after,
+                    or_(
+                        HouseholdReminderRecord.private_to.is_(None),
+                        HouseholdReminderRecord.private_to == sender,
+                    ),
+                )
+                .order_by(HouseholdReminderSendRecord.claimed_at.desc())
+            )
+        texted: dict[UUID, str] = {}
+        for row in rows:
+            if row.last_done_at is None or row.last_done_at < row.claimed_at:
+                texted.setdefault(row.id, row.title)
+        return list(texted.items())
 
     async def _sender(self, business_id: UUID, conversation_ref: str) -> UUID | None:
         """The member whose phone sent this text; None when not known."""
@@ -4066,6 +4130,12 @@ class HouseholdAwareAnswering:
 
 
 _CODE_REPLY = "Your approval code is"
+# "Done" alone answers the reminder Oma just texted, before any sticky.
+_BARE_DONE = re.compile(
+    r"^\W*(?:(?:it['’]?s|it is|all|i['’]?m|yep|yes|ok(?:ay)?)[\s,]+)*"
+    r"(?:done|finished|did it)(?:\s+(?:with\s+)?(?:it|that|this))?(?:\s+now)?\W*$",
+    re.IGNORECASE,
+)
 _APPROVAL_TEXT = re.compile(
     r"^\s*(?:(?P<test>test (?:an? |my )?approvals?)|(?P<pair>set ?up (?:my )?approvals?))"
     r"\s*[.!?]*\s*$",
