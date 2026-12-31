@@ -70,6 +70,35 @@ async def test_a_birthday_is_a_yearly_family_event_with_two_reminders_and_undo(
 
 
 @pytest.mark.asyncio
+async def test_a_yearly_date_already_there_is_not_added_twice(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    business_id, _ = await _household(factory, Clock(datetime(2026, 12, 1, 8, tzinfo=LA)))
+    tool = AddYearly(HouseholdReminders(factory), FakeEvents())
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    plan = await tool.prepare(business, {"what": "Cam's birthday", "month": 7, "day": 3})
+    await tool.apply_now(business, plan.arguments)
+    # Emily's long list named it again (12/28).
+    with pytest.raises(OwnerChangeRefusedError, match="already on July 3 every year"):
+        await tool.prepare(business, {"what": "cams Birthday", "month": 7, "day": 3})
+    plan = await tool.prepare(business, {"what": "Mary-Jane's birthday", "month": 5, "day": 1})
+    await tool.apply_now(business, plan.arguments)
+    with pytest.raises(OwnerChangeRefusedError, match="already"):
+        await tool.prepare(business, {"what": "Mary Jane\u2019s birthday", "month": 5, "day": 1})
+    plan = await tool.prepare(business, {"what": "A.J.'s birthday", "month": 6, "day": 2})
+    await tool.apply_now(business, plan.arguments)
+    with pytest.raises(OwnerChangeRefusedError, match="already"):
+        await tool.prepare(business, {"what": "AJ's birthday", "month": 6, "day": 2})
+    assert await tool.prepare(business, {"what": "Cam's birthday", "month": 7, "day": 4})
+    assert await tool.prepare(business, {"what": "Mike's birthday", "month": 7, "day": 3})
+    private = {"what": "Cam's birthday", "month": 7, "day": 3, "private": True}
+    with pytest.raises(OwnerChangeRefusedError) as refused:
+        await tool.prepare(business, private)
+    assert "already" not in str(refused.value)  # a private copy isn't refused as a repeat
+
+
+@pytest.mark.asyncio
 async def test_a_surprise_goes_on_the_texters_own_calendar_off_the_screen(
     postgres_session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
