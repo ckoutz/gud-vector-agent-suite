@@ -1543,6 +1543,17 @@ def create_household_display_router(
             out.texts = [names[member] for member in chosen if member in names]
         return out
 
+    @router.get(path + "/timers", response_model=list[TimerOut])
+    async def list_timers(
+        response: Response, authorization: Annotated[str, Header()] = ""
+    ) -> list[TimerOut]:
+        """The timers counting down or ringing, so a screen can drop one stopped by text
+        within seconds instead of at its next full refresh."""
+
+        response.headers.update(_NO_STORE)
+        household, _ = await opened(authorization)
+        return [TimerOut.of(t) for t in await timers.running(household)] if timers else []
+
     @router.delete(path + "/timers/{timer_id}", status_code=204)
     async def stop_timer(
         timer_id: UUID, response: Response, authorization: Annotated[str, Header()] = ""
