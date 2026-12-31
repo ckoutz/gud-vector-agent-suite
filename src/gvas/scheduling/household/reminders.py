@@ -463,7 +463,8 @@ class HouseholdReminders:
             picked = await self.random_day(business_id, member_id, after=after, at=at, zone=zone)
             if picked is not None:
                 return picked
-            after = _month_day(after.year, after.month, 31)
+            start = after + timedelta(days=1)
+            after = _month_day(start.year, start.month, 31)
         return None
 
     async def reminders(self, business_id: UUID, *, viewer: UUID | None = None) -> list[Reminder]:
