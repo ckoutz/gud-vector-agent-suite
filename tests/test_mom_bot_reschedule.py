@@ -1,6 +1,7 @@
 """Oma moves an event to a new day or time on the same calendar in one step
 ("move it to Thursday", "make it 7"), with undo; made-up calendar only."""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -9,10 +10,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from gvas.composition.household_tools import RescheduleEvent
+from gvas.composition.household_tools import SENDER, RescheduleEvent
 from gvas.domain.owner_assistant import OwnerChangeRefusedError
 from gvas.scheduling.household.calendar import DisplayEvent, HouseholdView, Member
-from gvas.scheduling.household.display_events import DisplayEventError
+from gvas.scheduling.household.display_events import KEPT_OFF_SCREEN, DisplayEventError
 
 LA = ZoneInfo("America/Los_Angeles")
 FAMILY, CAM, EMILY, ALEX = uuid4(), uuid4(), uuid4(), uuid4()
@@ -166,3 +167,21 @@ async def test_refusals_emily_all_day_time_already_then_and_google_failure() -> 
     with pytest.raises(OwnerChangeRefusedError, match="Google didn't take the move"):
         await failing.apply_now(BUSINESS, vet.arguments)
     assert display.moves == []
+
+
+@pytest.mark.asyncio
+async def test_an_event_kept_off_the_screen_is_only_found_by_its_owner() -> None:
+    hidden = replace(_timed(ALEX, "Surprise party", 18, 17, "secret"), notes=KEPT_OFF_SCREEN)
+    tool = _tool([hidden], FakeDisplay())
+    args = {"title": "Surprise party", "day": "2026-12-18", "to_time": "18:00"}
+    token = SENDER.set(CAM)
+    try:
+        with pytest.raises(OwnerChangeRefusedError, match="I don't see"):
+            await tool.prepare(BUSINESS, args)
+    finally:
+        SENDER.reset(token)
+    token = SENDER.set(ALEX)
+    try:
+        assert (await tool.prepare(BUSINESS, args)).arguments["ref"] == "secret"
+    finally:
+        SENDER.reset(token)
