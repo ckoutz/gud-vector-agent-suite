@@ -433,7 +433,7 @@ def plain_text(text: str) -> str:
 
 
 def _repeats(r: Reminder) -> str:
-    said = repeat_name_key(r.repeat, r.every)
+    said = repeat_words(r.repeat, r.every)
     return f"{said}, counted from each time it's logged" if r.follows_log else said
 
 
@@ -452,14 +452,14 @@ def _reminder_for(entry: LogEntry, saved: list[Reminder], zone: ZoneInfo) -> Jso
     """The reminder a log was made against, else the same one's saved reminder
     ("gave Simparica Trio" for Murphy and "Murphy's Simparica")."""
 
-    whose = set(log_name_key(entry.member or ""))
-    done = [w for w in log_name_key(entry.text) if w not in whose]
+    whose = set(log_words(entry.member or ""))
+    done = [w for w in log_words(entry.text) if w not in whose]
 
     def said(r: Reminder) -> dict[str, JsonValue]:
         return {"what": r.title, "next": _next(r, zone),
                 "repeats": _repeats(r)}  # fmt: skip
 
-    scored = [(words_matched(done, log_name_key(r.title)), r) for r in saved
+    scored = [(words_matched(done, log_words(r.title)), r) for r in saved
               if r.member == entry.member]  # fmt: skip
     found = next((r for r in saved if r.id == entry.reminder_id), None)
     if found is None:
@@ -671,7 +671,7 @@ class MomBotReadTools:
             start = date.fromisoformat(str(args.get("start_day") or ""))
         except ValueError:
             start = self._now().astimezone(zone).date()
-        if find := _search_name_key(str(args.get("find") or "")):
+        if find := _search_words(str(args.get("find") or "")):
             return await self._find_events(household, zone, start, find)
         days = max(1, min(31, int(args.get("days") or 1)))
         view = await self._calendar.view(household, start, start + timedelta(days=days))
@@ -702,7 +702,7 @@ class MomBotReadTools:
         for view in views:
             for event, row in _event_rows(view, zone):
                 key = (event.id, row["when"])
-                words = _search_name_key(f"{event.title} {event.location}")
+                words = _search_words(f"{event.title} {event.location}")
                 if key in seen or not find & words:
                     continue
                 seen.add(key)
@@ -731,7 +731,7 @@ def _find_order(start: date | datetime, zone: ZoneInfo) -> datetime:
     return start if isinstance(start, datetime) else datetime.combine(start, time(), zone)
 
 
-def _search_name_key(text: str) -> set[str]:
+def _search_words(text: str) -> set[str]:
     """Lowercase words, without 's or a plural s, for matching titles loosely."""
 
     words = set()
@@ -857,7 +857,7 @@ class AddReminder(_Small, _Change):
             )
         kept = ", just for you" if private else ""
         return OwnerChangePlan(
-            summary=f'Remind you "{what}" {_say(when, zone)}, {repeat_name_key(repeat, every)}'
+            summary=f'Remind you "{what}" {_say(when, zone)}, {repeat_words(repeat, every)}'
                     f"{kept}{note}?",
             arguments={"what": what, "when": when.isoformat(), "repeat": repeat, "every": every,
                        "member": str(member) if member else None,
@@ -881,7 +881,7 @@ class AddReminder(_Small, _Change):
             raise OwnerChangeRefusedError(str(error)) from error
         kept = " (just for you)" if arguments.get("private_to") else ""
         when = datetime.fromisoformat(str(arguments["when"]))
-        repeats = repeat_name_key(str(arguments["repeat"]), int(str(arguments["every"])))
+        repeats = repeat_words(str(arguments["repeat"]), int(str(arguments["every"])))
         return (
             f'Done: I\'ll remind you "{arguments["what"]}" {_say(when, zone)}, {repeats}{kept}.',
             str(made),
@@ -920,7 +920,7 @@ class SetReminderRepeat(_Small, _Change):
         if not args.get("when"):
             await self._fits_last_log(household, reminder, repeat, every, zone)
         return OwnerChangePlan(
-            summary=f'Make the reminder "{reminder.title}" {repeat_name_key(repeat, every)}, '
+            summary=f'Make the reminder "{reminder.title}" {repeat_words(repeat, every)}, '
                     f"next {_say(when, zone)}?",
             arguments={"reminder": str(reminder.id), "what": reminder.title, "repeat": repeat,
                        "every": every, "when": when.isoformat() if args.get("when") else None},
@@ -962,7 +962,7 @@ class SetReminderRepeat(_Small, _Change):
         if done is None:
             raise OwnerChangeRefusedError("that reminder was already stopped.")
         was, next_at = done
-        repeats = repeat_name_key(str(arguments["repeat"]), int(str(arguments["every"])))
+        repeats = repeat_words(str(arguments["repeat"]), int(str(arguments["every"])))
         return (
             f'Done: the reminder "{arguments["what"]}" is {repeats}, next {_say(next_at, zone)}.',
             {"reminder": arguments["reminder"], "what": arguments["what"], "was": {**was}},
@@ -976,7 +976,7 @@ class SetReminderRepeat(_Small, _Change):
         if not await self._reminders.put_repeat_back(household, UUID(str(made["reminder"])), was):
             return "That reminder is gone already."
         back = datetime.fromisoformat(str(was["due_at"]))
-        repeats = repeat_name_key(str(was["repeat"]), int(str(was["every"])))
+        repeats = repeat_words(str(was["repeat"]), int(str(was["every"])))
         return f'Put the reminder "{made["what"]}" back: {repeats}, next {_say(back, zone)}.'
 
 
@@ -1025,7 +1025,7 @@ class RepeatAfterLog(_Change):
             )
         when = after_log(last.logged_at, at=reminder.due_at, repeat=repeat, every=every,
                          zone=zone)  # fmt: skip
-        repeats = repeat_name_key(repeat, every)
+        repeats = repeat_words(repeat, every)
         if when is None or when <= self._reminders.now():
             raise OwnerChangeRefusedError(
                 f'{repeats.capitalize()} after the last "{last.text}" '
@@ -1059,7 +1059,7 @@ class RepeatAfterLog(_Change):
             raise OwnerChangeRefusedError(str(error)) from error
         if done is None:
             raise OwnerChangeRefusedError("that reminder was already stopped.")
-        repeats = repeat_name_key(str(arguments["repeat"]), int(str(arguments["every"])))
+        repeats = repeat_words(str(arguments["repeat"]), int(str(arguments["every"])))
         return (
             f'Done: "{arguments["what"]}" is {repeats}, counted from each time it\'s logged; '
             f"next {_say(done[1], zone)}."
@@ -1111,12 +1111,12 @@ class LogDone(_Small, _Change):
 
         names = await self._reminders.names(household)
         whose = names.get(member) if member else None
-        people = set(log_name_key(" ".join(names.values())))
-        done = [w for w in log_name_key(what) if w not in people]
+        people = set(log_words(" ".join(names.values())))
+        done = [w for w in log_words(what) if w not in people]
 
         def names_it(r: Reminder) -> bool:
             # Every word of its name ("rabies booster" isn't "distemper booster").
-            kept = [w for w in log_name_key(r.title) if w not in people]
+            kept = [w for w in log_words(r.title) if w not in people]
             return bool(kept and done) and words_matched(kept, done) == len(kept)
 
         found = [
@@ -1210,7 +1210,7 @@ class MoveReminder(_Change):
         note = f" (quiet hours: sent {_say(sends, zone)})" if sends != when else ""
         return OwnerChangePlan(
             summary=f'Move the reminder "{reminder.title}" to {_say(when, zone)}, '
-            f"{repeat_name_key(reminder.repeat, reminder.every)}{note}?",
+            f"{repeat_words(reminder.repeat, reminder.every)}{note}?",
             arguments={"reminder": str(reminder.id), "what": reminder.title,
                        "when": when.isoformat()},
         )  # fmt: skip
