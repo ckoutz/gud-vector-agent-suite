@@ -102,7 +102,10 @@ UNDO_ALL_NOTE = 'Text "undo" to take them all back.'
 NOTHING_TO_UNDO_REPLY = "There's nothing from the last 10 minutes to undo."
 UNDO_FOR = timedelta(minutes=10)
 OTHER_THREAD_CANCELLED = "A change waiting for a YES elsewhere was dropped."
-_UNDO = re.compile(r"^\s*undo(?:\s+(?:that|it|this))?\s*[.!]*\s*$", re.IGNORECASE)
+_UNDO = re.compile(
+    r"^\s*undo(?:\s+(?:that|it|this))?\s*(?:[.!]*|[-\u2013\u2014,.!]+\s*\S.*)\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
 NO_CHANGE_SET_UP_NOTE = (
     "(Nothing is set up for a YES, so a YES now changes nothing. "
     "To make a change, ask again, one change per text.)"
