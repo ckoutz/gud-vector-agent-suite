@@ -99,6 +99,33 @@ def render_text(message: OutboundOwnerMessage) -> str:
     return "\n".join(part.text for part in message.parts if isinstance(part, TextPart))
 
 
+GSM_LIMIT = 1530
+UNICODE_LIMIT = 670
+_GSM_DOUBLE = frozenset("[]{}\\^~|€")
+
+
+def fit_sms(text: str) -> str:
+    """Cut a reply to what one long text can carry (10 parts), at a line when it can."""
+
+    unicode = any(ord(c) > 126 for c in text)
+    limit = UNICODE_LIMIT if unicode else GSM_LIMIT
+
+    def size(t: str) -> int:
+        return len(t) if unicode else len(t) + sum(c in _GSM_DOUBLE for c in t)
+
+    if size(text) <= limit:
+        return text
+    lines = text.split("\n")
+    for kept in range(len(lines) - 1, 0, -1):
+        cut = "\n".join(lines[:kept]) + f"\n...and {len(lines) - kept} more lines."
+        if size(cut) <= limit:
+            return cut
+    cut = text[: limit - 3]
+    while size(cut) > limit - 3:
+        cut = cut[:-1]
+    return cut.rsplit(" ", 1)[0] + "..."
+
+
 def delivery_key(conversation_ref: ConversationRef, message: OutboundOwnerMessage) -> str:
     return (
         f"{conversation_ref.business_id}:"
@@ -136,7 +163,7 @@ class TelnyxOwnerReplyAdapter:
             raise TelnyxRoutingError(
                 f"no telnyx routing for conversation {conversation_ref.external_conversation_id}"
             )
-        text = render_text(message)
+        text = fit_sms(render_text(message))
         if not text:
             raise TelnyxDeliveryError("owner reply has no deliverable sms content")
         result = await self._sender.send_message(

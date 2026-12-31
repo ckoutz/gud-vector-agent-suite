@@ -32,6 +32,7 @@ from gvas.infrastructure.telnyx.delivery import (
     TelnyxSendRequest,
     TelnyxSendResult,
     delivery_key,
+    fit_sms,
 )
 from gvas.infrastructure.telnyx.routing import SqlTelnyxRoutingResolver
 from gvas.infrastructure.unit_of_work import SqlUnitOfWorkFactory
@@ -301,3 +302,33 @@ async def test_api_sender_hides_provider_errors_and_the_api_key() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(unreachable)) as client:
         with pytest.raises(TelnyxDeliveryError):
             await TelnyxMessagingApiSender(api_settings(), client).send_message(request_for())
+
+
+def test_a_reply_too_long_for_one_text_is_cut_at_a_line_and_says_how_many_more() -> None:
+    lines = [
+        f'Added "Friend {n}\'s birthday" every January {n} to the Family calendar.'
+        for n in range(1, 41)
+    ]
+    fitted = fit_sms("\n".join(lines))
+    assert len(fitted) <= 1530
+    assert fitted.startswith(lines[0])
+    kept = fitted.split("\n")[:-1]
+    assert kept == lines[: len(kept)]
+    assert fitted.endswith(f"...and {40 - len(kept)} more lines.")
+    assert fit_sms("Quote sent.") == "Quote sent."
+    curly = "\u201cMallory\u2019s birthday\u201d " * 40
+    assert len(fit_sms(curly)) <= 670
+    assert fit_sms(curly).endswith("...")
+
+
+@pytest.mark.asyncio
+async def test_a_long_reply_still_goes_out_cut_to_fit() -> None:
+    sender = RecordingSender()
+    resolver = StaticRoutingResolver(
+        TelnyxConversationRouting(from_number=TELNYX_NUMBER, to_number=OWNER_NUMBER)
+    )
+    message = reply(BusinessId(uuid4()))
+    message = message.model_copy(update={"parts": [TextPart(text="Added it.\n" * 400)]})
+    await build_adapter(resolver, sender).send(message.conversation_ref, message)
+    assert len(sender.requests[0].text) <= 1530
+    assert sender.requests[0].text.endswith("more lines.")
