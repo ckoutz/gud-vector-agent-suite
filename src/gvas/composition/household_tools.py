@@ -1911,6 +1911,8 @@ class StartTimer(_Small, _Change):
         if texted:
             arguments["text_to"] = [str(member) for member in texted]
             arguments["text_names"] = list(texted.values())
+        if note:
+            arguments["text_note"] = note.strip()
             texting = f", and text {_said_names(list(texted.values()))} when it ends"
         return OwnerChangePlan(
             summary=f'Start a {_length(seconds)} "{label}" timer on the counter screen'
@@ -1975,6 +1977,8 @@ class StartTimer(_Small, _Change):
         if isinstance(names, list) and names:
             said += f" and texts {_said_names([str(n) for n in names])} then"
         said += "."
+        if note := arguments.get("text_note"):
+            said += f" {note}"
         return said, [str(timer.id), timer.label]
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
