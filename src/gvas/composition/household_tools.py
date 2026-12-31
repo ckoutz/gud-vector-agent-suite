@@ -1936,8 +1936,9 @@ class StartTimer(_Small, _Change):
             if word in _EVERYONE:
                 wanted += [member for member, _ in await self._timers.people(household)]
             elif word in {"me", "myself", "i"}:
-                if (sender := SENDER.get()) is not None:
-                    wanted.append(sender)
+                if (sender := SENDER.get()) is None:
+                    raise OwnerChangeRefusedError('Who should get the text? Say a name, like "for Cam".')
+                wanted.append(sender)
             else:
                 try:
                     member = await self._reminders.member_id(household, part)
