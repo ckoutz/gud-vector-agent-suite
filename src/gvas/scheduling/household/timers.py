@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.scheduling.core.records import SchedulingResourceRecord
@@ -156,7 +156,11 @@ class HouseholdTimers:
                     .where(
                         HouseholdTimerTextRecord.outcome.is_(None),
                         HouseholdTimerRecord.ends_at <= now,
-                        HouseholdTimerRecord.stopped_at.is_(None),
+                        # Silencing it while it rings still texts; stopping it before it ends doesn't.
+                        or_(
+                            HouseholdTimerRecord.stopped_at.is_(None),
+                            HouseholdTimerRecord.stopped_at >= HouseholdTimerRecord.ends_at,
+                        ),
                     )
                     .order_by(HouseholdTimerRecord.ends_at)
                 )
