@@ -435,6 +435,7 @@ class HouseholdDayStickers:
                 select(HouseholdDayStickerRecord)
                 .where(HouseholdDayStickerRecord.business_id == business_id)
                 .order_by(HouseholdDayStickerRecord.created_at, HouseholdDayStickerRecord.id)
+                .with_for_update()
             ):
                 if not _of(row).on(on) or (kind is not None and row.kind != kind):
                     continue
