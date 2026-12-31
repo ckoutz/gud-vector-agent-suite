@@ -3828,7 +3828,7 @@ class HouseholdAwareAnswering:
         if not history and conversation_ref:
             history = await self._thread(UUID(str(business_id)), said, conversation_ref, sender)
         if conversation_ref and _BARE_DONE.match(text):
-            texted = await self._texted(UUID(str(business_id)), text, conversation_ref, sender)
+            texted = await self._texted(UUID(str(business_id)), said, conversation_ref, sender)
             if len(texted) > 1:
                 return "Which one is done: " + " or ".join(f'"{t}"' for _, t in texted) + "?"
             if texted:

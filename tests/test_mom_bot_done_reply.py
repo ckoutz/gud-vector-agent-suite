@@ -81,10 +81,11 @@ async def test_done_after_a_reminder_text_marks_that_reminder_not_a_sticky(
     now = clock()
     trash = await _texted(factory, reminders, household, "take out the trash",
                           now - timedelta(minutes=1))  # fmt: skip
-    await _says(factory, household, conversation, "Done", now)
+    # Said to Oma by name, as "Oma, done".
+    await _says(factory, household, conversation, "Oma, done", now)
     mom_bot = Recorder()
     router = HouseholdAwareAnswering(Recorder(), mom_bot, factory, clock=clock)
-    assert await router.answer(BusinessId(household), "Done", conversation_ref=ref) == "ok"
+    assert await router.answer(BusinessId(household), "Oma, done", conversation_ref=ref) == "ok"
     said = mom_bot.texts[-1]
     assert '"take out the trash"' in said and str(trash) in said and "change_log" in said
     assert "not a sticky" in said
