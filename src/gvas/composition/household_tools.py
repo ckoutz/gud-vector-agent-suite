@@ -2750,7 +2750,7 @@ YEARLY_NUDGES = ((7, "is coming up on"), (1, "is almost here:"))
 
 
 def _words(title: str) -> list[str]:
-    return re.sub(r"[^\w\s]", "", title.casefold()).split()
+    return re.sub(r"[^\w\s]", " ", re.sub(r"['\u2019]", "", title.casefold())).split()
 
 
 class AddYearly(_Small, _Change):

@@ -82,6 +82,10 @@ async def test_a_yearly_date_already_there_is_not_added_twice(
     # Emily's long list named it again (12/28).
     with pytest.raises(OwnerChangeRefusedError, match="already on July 3 every year"):
         await tool.prepare(business, {"what": "cams Birthday", "month": 7, "day": 3})
+    plan = await tool.prepare(business, {"what": "Mary-Jane's birthday", "month": 5, "day": 1})
+    await tool.apply_now(business, plan.arguments)
+    with pytest.raises(OwnerChangeRefusedError, match="already"):
+        await tool.prepare(business, {"what": "Mary Jane\u2019s birthday", "month": 5, "day": 1})
     assert await tool.prepare(business, {"what": "Cam's birthday", "month": 7, "day": 4})
     assert await tool.prepare(business, {"what": "Mike's birthday", "month": 7, "day": 3})
     private = {"what": "Cam's birthday", "month": 7, "day": 3, "private": True}
