@@ -374,15 +374,15 @@ class HouseholdEventWriter:
         *,
         member_id: UUID | None,
         google_id: str,
-        title: str,
+        title: str | None,
         start: datetime | date,
         end: datetime | date,
         time_zone: str,
-        location: str,
-        description: str,
+        location: str | None,
+        description: str | None,
     ) -> None:
         """Changes an event on a member's (or the Family) calendar in Google,
-        so phones show the change too."""
+        so phones show the change too; a None field stays as it is."""
 
         credentials_ref, calendar_id = await self._link(business_id, member_id)
         if isinstance(start, datetime) and isinstance(end, datetime):
@@ -395,7 +395,8 @@ class HouseholdEventWriter:
                 "start": {"date": start.isoformat(), "dateTime": None},
                 "end": {"date": end.isoformat(), "dateTime": None},
             }
-        body = {"summary": title, "location": location, "description": description, **when}
+        fields = {"summary": title, "location": location, "description": description}
+        body = {**{k: v for k, v in fields.items() if v is not None}, **when}
         try:
             token = await self._access_token(credentials_ref)
             response = await self._client.patch(

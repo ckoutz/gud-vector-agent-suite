@@ -197,12 +197,12 @@ class PilotEventWriter:
         *,
         member_id: UUID | None,
         google_id: str,
-        title: str,
+        title: str | None,
         start: datetime | date,
         end: datetime | date,
         time_zone: str,
-        location: str,
-        description: str,
+        location: str | None,
+        description: str | None,
     ) -> None:
         timed = isinstance(start, datetime) and isinstance(end, datetime)
         async with self._sessions() as session, session.begin():
@@ -214,14 +214,14 @@ class PilotEventWriter:
                     SchedulingExternalEventRecord.external_id == google_id,
                 )
                 .values(
-                    title=title[:255],
                     all_day=not timed,
                     starts_on=None if timed else start,
                     ends_on=None if timed else end,
                     starts_at=start if timed else None,
                     ends_at=end if timed else None,
-                    location=location[:1024] or None,
-                    description=description or None,
+                    **({} if title is None else {"title": title[:255]}),
+                    **({} if location is None else {"location": location[:1024] or None}),
+                    **({} if description is None else {"description": description or None}),
                 )  # fmt: skip
             )
             if not changed.rowcount:  # type: ignore[attr-defined]

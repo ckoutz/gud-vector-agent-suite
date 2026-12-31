@@ -94,13 +94,15 @@ class EventWriter(Protocol):
         *,
         member_id: UUID | None,
         google_id: str,
-        title: str,
+        title: str | None,
         start: datetime | date,
         end: datetime | date,
         time_zone: str,
-        location: str,
-        description: str,
-    ) -> None: ...
+        location: str | None,
+        description: str | None,
+    ) -> None:
+        """None leaves that field as it is in Google."""
+        ...
 
     async def remove(
         self, business_id: UUID, *, member_id: UUID | None, google_id: str
@@ -256,9 +258,8 @@ class HouseholdDisplayEvents:
         zone = await self._reminders.zone(business_id)
         try:
             await self._writer.change(
-                business_id, member_id=member_id, google_id=ref, title=row.title,
-                start=start, end=end, time_zone=zone.key, location=row.location or "",
-                description=row.description or "",
+                business_id, member_id=member_id, google_id=ref, title=None, start=start,
+                end=end, time_zone=zone.key, location=None, description=None,
             )  # fmt: skip
         except Exception as error:
             raise DisplayEventError(str(error) or "Google didn't take the change.") from error
