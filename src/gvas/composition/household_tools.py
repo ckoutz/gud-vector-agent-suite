@@ -1999,9 +1999,9 @@ class StartTimer(_Small, _Change):
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
         timer_id, label = made if isinstance(made, list) else ("", "")
         stopped = await self._timers.stop(UUID(str(business.business_id)), UUID(str(timer_id)))
-        return (
-            f"Stopped the {_timer_name(label)}." if stopped else f'"{label}" had stopped already.'
-        )
+        if not stopped:
+            return f'"{label}" had stopped already.'
+        return f"Stopped the {_timer_name(str(label))}."
 
 
 #: Words in a timer's `for` meaning every person in the household.
