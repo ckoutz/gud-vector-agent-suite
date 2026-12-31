@@ -413,6 +413,41 @@ class HouseholdDayStickers:
                 row.skips = [*(row.skips or []), on]
             return True
 
+    async def take_off(
+        self, business_id: UUID, on: date, kind: str | None = None
+    ) -> list[tuple[str, dict[str, JsonValue]]]:
+        """Takes the stickers on ``on`` off it (only ``kind``'s, when given): a
+        one-date one comes off, a repeating one skips just that day. Returns each
+        one's name and what ``put_back`` needs to undo it."""
+
+        async with self._sessions() as session, session.begin():
+            await session.execute(
+                select(
+                    func.pg_advisory_xact_lock(
+                        func.hashtextextended(f"day-stickers:{business_id}", 0)
+                    )
+                )
+            )
+            if kind is not None:
+                kind = await self._kind(session, business_id, kind)
+            off: list[tuple[str, dict[str, JsonValue]]] = []
+            for row in await session.scalars(
+                select(HouseholdDayStickerRecord)
+                .where(HouseholdDayStickerRecord.business_id == business_id)
+                .order_by(HouseholdDayStickerRecord.created_at, HouseholdDayStickerRecord.id)
+                .with_for_update()
+            ):
+                if not _of(row).on(on) or (kind is not None and row.kind != kind):
+                    continue
+                name = await self._name(session, business_id, row.kind)
+                if row.repeat != "month" and row.year is not None:
+                    off.append((name, _kept(row)))
+                    await session.delete(row)
+                else:
+                    off.append((name, {"id": str(row.id), "skipped": on.isoformat()}))
+                    row.skips = [*(row.skips or []), on]
+            return off
+
     async def set_look(
         self,
         business_id: UUID,

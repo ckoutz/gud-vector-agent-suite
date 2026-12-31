@@ -255,6 +255,9 @@ If anyone asks your name, you are Oma.
   with the star"), call change_add_day_sticker again for that day with replace
   true (the sticker they asked for before unless they name another).
   Never pick a sticker yourself or put one on a day unasked.
+  To take a sticker off a day ("take the cake off Jan 6", "remove the
+  stickers from the birthdays"), call change_remove_day_sticker once per day;
+  never put a sticker on to take one off.
   change_yearly_sticker changes the sticker a birthday or anniversary shows
   (a cake and a heart to start).
 - A picture texted in can always become a sticker. When a text says a
@@ -1562,6 +1565,90 @@ class AddDaySticker(_Small, _Change):
         if gone:
             return "Took that sticker off the day."
         return "That sticker is off the day already."
+
+
+class RemoveDaySticker(_Small, _Change):
+    """Takes a sticker off a calendar day on the counter screen (a repeating
+    one only that day), with undo."""
+
+    spec = OwnerAssistantTool(
+        "change_remove_day_sticker",
+        "Take the sticker off a day of the counter screen's calendar (\"take the cake "
+        "off Jan 6\", \"remove the sticker from Dec 24\"). One call per day.",
+        {"month": {"type": "integer", "description": "1-12."},
+         "day": {"type": "integer", "description": "1-31."},
+         "year": {"type": ["integer", "null"], "description": "Only if they said the year."},
+         "sticker": {"type": ["string", "null"],
+                     "description": "The sticker as they named it (\"cake\"), or null "
+                                    "for whatever is on that day."}},
+    )  # fmt: skip
+
+    def __init__(self, reminders: HouseholdReminders, days: HouseholdDayStickers) -> None:
+        super().__init__(reminders)
+        self._days = days
+
+    async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
+        household, zone = await self.household(business)
+        try:
+            month, day = int(args["month"]), int(args["day"])
+            date(2000, month, day)
+            year = int(args.get("year") or 0)
+        except (KeyError, TypeError, ValueError):
+            raise OwnerChangeRefusedError("Say the day, like Jan 6.") from None
+        kind: str | None = None
+        if str(args.get("sticker") or "").strip():
+            try:
+                kind, _ = await self._days.find(household, str(args["sticker"]))
+            except DayStickerError as error:
+                raise OwnerChangeRefusedError(str(error)) from error
+        today = datetime.now(zone).date()
+        on: date | None = None
+        for y in [year] if year else range(today.year, today.year + 8):
+            try:
+                candidate = date(y, month, day)
+            except ValueError:
+                continue
+            if year or candidate >= today:
+                on = candidate
+                break
+        if on is None:
+            raise OwnerChangeRefusedError("That isn't a day on the calendar.")
+        there = [h for h in await self._days.stickers(household)
+                 if h.on(on) and (kind is None or h.kind == kind)]  # fmt: skip
+        if not there:
+            which = "that sticker" if kind else "a sticker"
+            raise OwnerChangeRefusedError(f"{day_label(on)}, {on.year} doesn't have {which}.")
+        return OwnerChangePlan(
+            summary=f"Take the sticker off {day_label(on)}?",
+            arguments={"on": on.isoformat(), "kind": kind},
+        )
+
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
+        household, _ = await self.household(business)
+        on = date.fromisoformat(str(arguments["on"]))
+        kind = arguments.get("kind")
+        try:
+            off = await self._days.take_off(household, on, str(kind) if kind else None)
+        except DayStickerError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+        if not off:
+            raise OwnerChangeRefusedError(f"{day_label(on)} doesn't have a sticker any more.")
+        names = " and ".join(f"the {name} sticker" for name, _ in off)
+        repeats = any("skipped" in kept for _, kept in off)
+        others = " It stays on its other days." if repeats else ""
+        return (
+            f"Took {names} off {on:%a}, {day_label(on)}, {on.year}.{others}",
+            [kept for _, kept in off],
+        )
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        household = UUID(str(business.business_id))
+        kept = [k for k in made if isinstance(k, dict)] if isinstance(made, list) else []
+        if await self._days.put_back(household, kept):
+            return "Put the sticker back on the day."
+        return "That day has another sticker now, so the old one stays off."
 
 
 class SetYearlySticker(_Small, _Change):
@@ -3761,6 +3848,7 @@ def mom_bot_change_tools(
         CheckGroceries(reminders, groceries),
         AddSticker(reminders, HouseholdScreen(sessions, clock=now)),
         AddDaySticker(reminders, days := HouseholdDayStickers(sessions, clock=now)),
+        RemoveDaySticker(reminders, days),
         SetYearlySticker(reminders, days),
         SetFlight(reminders, flights, now),
         RemoveChoreRule(reminders, rules),
