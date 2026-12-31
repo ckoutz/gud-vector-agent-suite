@@ -84,6 +84,10 @@ async def test_a_yearly_date_already_there_is_not_added_twice(
         await tool.prepare(business, {"what": "cams Birthday", "month": 7, "day": 3})
     assert await tool.prepare(business, {"what": "Cam's birthday", "month": 7, "day": 4})
     assert await tool.prepare(business, {"what": "Mike's birthday", "month": 7, "day": 3})
+    private = {"what": "Cam's birthday", "month": 7, "day": 3, "private": True}
+    with pytest.raises(OwnerChangeRefusedError) as refused:
+        await tool.prepare(business, private)
+    assert "already" not in str(refused.value)  # a private copy isn't refused as a repeat
 
 
 @pytest.mark.asyncio

@@ -2789,7 +2789,7 @@ class AddYearly(_Small, _Change):
             date(2000, month, day)
         except (KeyError, TypeError, ValueError):
             raise OwnerChangeRefusedError("Say the month and day, like March 3.") from None
-        for kept_date in await self._reminders.yearly(household):
+        for kept_date in [] if _private_to(args) else await self._reminders.yearly(household):
             if (kept_date.month, kept_date.day) == (month, day) and _words(
                 kept_date.title
             ) == _words(what):
