@@ -103,7 +103,7 @@ NOTHING_TO_UNDO_REPLY = "There's nothing from the last 10 minutes to undo."
 UNDO_FOR = timedelta(minutes=10)
 OTHER_THREAD_CANCELLED = "A change waiting for a YES elsewhere was dropped."
 _UNDO = re.compile(
-    r"^\s*undo(?:\s+(?:that|it|this))?\s*(?:[.!]*|[-\u2013\u2014,:;.!]+\s*\S.*)\s*$",
+    r"^\s*undo(?:\s+(?:that|it|this))?\s*(?:[.!]*|[-\u2013\u2014,.!]+\s*\S.*)\s*$",
     re.IGNORECASE | re.DOTALL,
 )
 NO_CHANGE_SET_UP_NOTE = (
