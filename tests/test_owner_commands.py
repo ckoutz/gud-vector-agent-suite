@@ -553,6 +553,17 @@ async def test_a_small_change_is_still_said_with_its_undo_when_the_model_then_sa
 
 
 @pytest.mark.asyncio
+async def test_undo_with_a_reason_after_a_dash_or_comma_is_still_undo(small: Setup) -> None:
+    for said in ("Undo - wrong cake", "undo, wrong one", "Undo that: not that list"):
+        await small.text("quiet milk")
+        assert await small.text(said) == "Took the note back.", said
+    from gvas.application.owner_assistant import _UNDO
+
+    for other in ("undo the milk note", "undone", "undo milk"):
+        assert not _UNDO.match(other), other
+
+
+@pytest.mark.asyncio
 async def test_undo_only_reaches_back_ten_minutes(small: Setup) -> None:
     await small.text("note milk")
     small.clock.advance(timedelta(minutes=11))
