@@ -913,13 +913,14 @@ class HouseholdReminders:
         if reminder.repeat == RANDOM_DAY and whose:
             local = reminder.due_at.astimezone(zone)
             day = local.date()
-            if day in await self._work_days(
+            # Only on the day itself; one held past quiet hours goes out as it is.
+            if day == now.astimezone(zone).date() and day in await self._work_days(
                 reminder.business_id, whose, day, day + timedelta(days=1)
             ):
                 # A shift was added on the picked day since: pick again, from tomorrow.
                 again = await self.next_random_day(
                     reminder.business_id, whose, at=local.time(), zone=zone,
-                    after=max(day, now.astimezone(zone).date()),
+                    after=day,
                 )  # fmt: skip
                 moved: dict[str, object] = {"due_at": again} if again else {"active": False}
                 async with self._sessions() as session, session.begin():
