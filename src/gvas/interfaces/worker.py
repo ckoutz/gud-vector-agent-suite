@@ -15,6 +15,7 @@ import signal
 import time
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -61,6 +62,7 @@ from gvas.scheduling.household.morning import HouseholdMorning
 from gvas.scheduling.household.pictures import HouseholdPictures
 from gvas.scheduling.household.reminders import HouseholdReminders, ReminderTexter
 from gvas.scheduling.household.routines import HouseholdChoreRules
+from gvas.scheduling.household.timers import HouseholdTimers
 from gvas.scheduling.household.weather import HouseholdWeather
 
 logger = logging.getLogger(__name__)
@@ -95,6 +97,8 @@ async def _sweep_sandboxes(runtime: ProductionRuntime) -> None:
 
 
 SCHEDULE_SWEEP_SECONDS = 60
+#: How often the worker looks for timers that just ended and texts them.
+TIMER_CHECK_SECONDS = 5
 
 
 async def _sweep_schedules(scheduling: SchedulingEngine, messenger: VisitMessenger) -> None:
@@ -229,6 +233,21 @@ async def _send_reminders(reminders: HouseholdReminders, texter: ReminderTexter)
         logger.info("household reminders: %d sent", sent)
 
 
+async def _send_timer_texts(
+    timers: HouseholdTimers, reminders: HouseholdReminders, texter: ReminderTexter
+) -> None:
+    async def phones(household: UUID) -> dict[UUID, str]:
+        return {r.member_id: r.phone for r in await reminders.recipients(household) if r.member_id}
+
+    try:
+        sent = await timers.send_texts(texter, phones)
+    except Exception:
+        logger.exception("household timer texts failed; checking again next round")
+        return
+    if sent:
+        logger.info("household timer texts: %d sent", sent)
+
+
 async def _send_morning(morning: HouseholdMorning, texter: ReminderTexter | None) -> None:
     try:
         sent = await morning.send_due(texter)
@@ -304,6 +323,8 @@ async def run_worker(runtime: ProductionRuntime, stopping: asyncio.Event) -> int
     calendar_drift = build_calendar_drift(runtime, schedule_sessions, calendar_sync)
     household_texter = build_household_texter(runtime, schedule_sessions)
     reminders = HouseholdReminders(schedule_sessions)
+    timers = HouseholdTimers(schedule_sessions) if HouseholdScreenSettings().timer_texts else None
+    next_timer_check = time.monotonic()
     chore_rules = HouseholdChoreRules(schedule_sessions)
     pictures = household_pictures(runtime.settings, runtime.http_client, schedule_sessions)
     todos = HouseholdChores(schedule_sessions)
@@ -327,6 +348,10 @@ async def run_worker(runtime: ProductionRuntime, stopping: asyncio.Event) -> int
         if time.monotonic() >= next_sweep:
             await _sweep_sandboxes(runtime)
             next_sweep = time.monotonic() + sweep_every
+        if timers is not None and household_texter is not None:
+            if time.monotonic() >= next_timer_check:
+                await _send_timer_texts(timers, reminders, household_texter)
+                next_timer_check = time.monotonic() + TIMER_CHECK_SECONDS
         if time.monotonic() >= next_schedule_sweep:
             await _sweep_schedules(scheduling, messenger)
             if calendar_sync is not None:

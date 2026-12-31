@@ -469,6 +469,8 @@ class TimerOut(BaseModel):
     label: str
     seconds: int
     ends_at: datetime
+    #: Who gets a text when it ends.
+    texts: list[str] = []
 
     @classmethod
     def of(cls, timer: Timer) -> "TimerOut":
@@ -512,6 +514,15 @@ class GroceryIn(BaseModel):
 class TimerIn(BaseModel):
     label: str = Field(default="", max_length=60)
     seconds: int
+    #: Members to text when it ends (only those who said YES to texts are).
+    text_to: list[UUID] = Field(default=[], max_length=8)
+
+
+class TimerPersonOut(BaseModel):
+    id: str
+    name: str
+    #: Whether this person may get texts (said YES); if not, the screen says so.
+    texts: bool
 
 
 class DinnerIdeaOut(BaseModel):
@@ -843,6 +854,8 @@ class DisplayOut(BaseModel):
     layout: BoardLayout = BoardLayout(order=[], stickers={})
     #: Kitchen timers counting down or ringing, soonest first.
     timers: list[TimerOut] = []
+    #: Who a timer can be for, when timer texts are on; empty when off.
+    timer_people: list[TimerPersonOut] = []
     #: The shared grocery list: open lines, then today's checked ones.
     groceries: list[GroceryOut] = []
     #: Cam's flight today, if one was set.
@@ -872,6 +885,7 @@ def create_household_display_router(
     pictures: HouseholdPictures | None = None,
     screen: HouseholdScreen | None = None,
     timers: HouseholdTimers | None = None,
+    timer_texts: bool = False,
     groceries: HouseholdGroceries | None = None,
     flights: HouseholdFlights | None = None,
     flight_routes: HouseholdFlightRoutes | None = None,
@@ -1057,6 +1071,7 @@ def create_household_display_router(
             screen=await screen.values(link_id) if screen else ScreenValues(),
             layout=await screen.layout(household) if screen else BoardLayout(order=[], stickers={}),
             timers=[TimerOut.of(t) for t in await timers.running(household)] if timers else [],
+            timer_people=await timer_people(household),
             groceries=[GroceryOut.of(g) for g in await groceries.items(household)]
             if groceries
             else [],
@@ -1480,6 +1495,20 @@ def create_household_display_router(
 
     timer_starts: dict[UUID, deque[float]] = {}
 
+    async def may_get_texts(household: UUID) -> set[UUID]:
+        if reminders is None:
+            return set()
+        return {r.member_id for r in await reminders.recipients(household) if r.member_id}
+
+    async def timer_people(household: UUID) -> list[TimerPersonOut]:
+        if not (timer_texts and timers and reminders):
+            return []
+        allowed = await may_get_texts(household)
+        return [
+            TimerPersonOut(id=str(member), name=name, texts=member in allowed)
+            for member, name in await timers.people(household)
+        ]
+
     @router.post(path + "/timers", response_model=TimerOut, status_code=201)
     async def start_timer(
         body: TimerIn, response: Response, authorization: Annotated[str, Header()] = ""
@@ -1497,12 +1526,22 @@ def create_household_display_router(
         if len(recent) >= adds_per_hour:
             raise HTTPException(429, "That's a lot of timers; try again later.", headers=_NO_STORE)
         recent.append(now)
+        chosen: list[UUID] = []
+        if body.text_to and timer_texts and reminders is not None:
+            allowed = await may_get_texts(household)
+            chosen = [member for member in dict.fromkeys(body.text_to) if member in allowed]
         try:
-            timer = await timers.start(household, body.label, body.seconds, by=label)
+            timer = await timers.start(
+                household, body.label, body.seconds, by=label, text_to=chosen
+            )
         except TimerError as error:
             recent.remove(now)
             raise HTTPException(422, str(error), headers=_NO_STORE) from error
-        return TimerOut.of(timer)
+        out = TimerOut.of(timer)
+        if chosen and reminders is not None:
+            names = await reminders.names(household)
+            out.texts = [names[member] for member in chosen if member in names]
+        return out
 
     @router.delete(path + "/timers/{timer_id}", status_code=204)
     async def stop_timer(

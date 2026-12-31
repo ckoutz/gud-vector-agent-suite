@@ -278,6 +278,10 @@ class HouseholdScreenSettings(BaseSettings):
     calendar_drift: bool = False
     calendar_drift_to: str = ""
 
+    #: The screen's timer picker asks who a timer is for, and the worker texts
+    #: them when it ends (once, only people who said YES to texts). Off by default.
+    timer_texts: bool = False
+
     #: Whose calendars the shared screen may change or delete events on, by
     #: name, comma separated (the Family calendar always).
     edit_members: str = "Cam"

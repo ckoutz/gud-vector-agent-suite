@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from gvas.config import HouseholdScreenSettings
 from gvas.domain.identifiers import BusinessId, JsonValue
 from gvas.domain.messages import ConversationRef
 from gvas.domain.owner_assistant import (
@@ -102,6 +103,7 @@ from gvas.scheduling.household.reminders import (
     ReminderError,
     ReminderTexter,
     after_log,
+    fold_name,
     log_words,
     may_edit_calendar,
     may_text,
@@ -231,8 +233,10 @@ If anyone asks your name, you are Oma.
   before_status set to that status's name and no days; it comes up the day
   before each stretch of that status starts.
 - Kitchen timers ("Oma, pasta timer 9 minutes") count down and ring on the
-  counter screen only, never by text (change_start_timer); several can run.
-  change_stop_timer stops them by name, or all of them.
+  counter screen (change_start_timer); several can run. Only when a timer is
+  said to be for someone ("for Sam", "for both of us", "text me"), set
+  `for`: they also get one text when it ends. change_stop_timer stops them by
+  name, or all of them.
 - One shared shopping list on the counter screen. "Shopping list" and
   "grocery list" are the same list; call it the shopping list.
   change_add_groceries adds lines ("we need milk and eggs" is two),
@@ -1878,14 +1882,20 @@ class CheckGroceries(_Small, _Change):
 class StartTimer(_Small, _Change):
     spec = OwnerAssistantTool(
         "change_start_timer",
-        "Propose a kitchen timer on the counter screen; it rings there, never by text.",
+        "Propose a kitchen timer on the counter screen; it rings there, and texts the people "
+        "in `for` when it ends.",
         {"label": {"type": "string", "description": "Short name, like Pasta or Oven."},
-         "minutes": {"type": "number", "description": "How long; 0.5 for 30 seconds, up to 720."}},
+         "minutes": {"type": "number", "description": "How long; 0.5 for 30 seconds, up to 720."},
+         "for": {"type": "string", "description": "Only when said: who gets a text when it "
+                 "ends (a name, \"me\" or \"both\"). Leave out otherwise."}},
     )  # fmt: skip
 
-    def __init__(self, reminders: HouseholdReminders, timers: HouseholdTimers) -> None:
+    def __init__(
+        self, reminders: HouseholdReminders, timers: HouseholdTimers, *, texts: bool = False
+    ) -> None:
         super().__init__(reminders)
         self._timers = timers
+        self._texts = texts
 
     async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
         try:
@@ -1895,29 +1905,96 @@ class StartTimer(_Small, _Change):
         if not 1 <= seconds <= MAX_SECONDS:
             raise OwnerChangeRefusedError("Say how long, up to 12 hours.")
         label = " ".join(str(args.get("label") or "").split())[:40] or "Timer"
+        texted, note = await self._for(business, str(args.get("for") or ""))
+        arguments: dict[str, JsonValue] = {"label": label, "seconds": seconds}
+        texting = ""
+        if texted:
+            arguments["text_to"] = [str(member) for member in texted]
+            arguments["text_names"] = list(texted.values())
+            texting = f", and text {_said_names(list(texted.values()))} when it ends"
+        if note:
+            arguments["text_note"] = note.strip()
         return OwnerChangePlan(
-            summary=f'Start a {_length(seconds)} "{label}" timer on the counter screen?',
-            arguments={"label": label, "seconds": seconds},
+            summary=f'Start a {_length(seconds)} "{label}" timer on the counter screen'
+            f"{texting}?{note}",
+            arguments=arguments,
         )
+
+    async def _for(self, business: BusinessRecord, who: str) -> tuple[dict[UUID, str], str]:
+        """The people to text when it ends, and a note on anyone left out."""
+
+        if not who.strip():
+            return {}, ""
+        if not self._texts:
+            return {}, " Timer texts are off, so it only rings on the screen."
+        household, _ = await self.household(business)
+        names = await self._reminders.names(household)
+        allowed = {r.member_id for r in await self._reminders.recipients(household)}
+        wanted: list[UUID] = []
+        for part in re.split(r",|&|\band\b", who, flags=re.IGNORECASE):
+            word = fold_name(part)
+            if not word:
+                continue
+            if word in _EVERYONE:
+                wanted += [member for member, _ in await self._timers.people(household)]
+            elif word in {"me", "myself", "i"}:
+                if (sender := SENDER.get()) is None:
+                    raise OwnerChangeRefusedError(
+                        'Who should get the text? Say a name, like "for Cam".'
+                    )
+                wanted.append(sender)
+            else:
+                try:
+                    member = await self._reminders.member_id(household, part)
+                except ReminderError as error:
+                    raise OwnerChangeRefusedError(str(error)) from error
+                if member is not None:
+                    wanted.append(member)
+        wanted = [member for member in dict.fromkeys(wanted) if member in names]
+        texted = {member: names[member] for member in wanted if member in allowed}
+        left = [names[member] for member in wanted if member not in allowed]
+        note = (
+            f" {_said_names(left)} {'has' if len(left) == 1 else 'have'}n't said YES to "
+            "Oma's texts, so no text for them."
+            if left
+            else ""
+        )
+        return texted, note
 
     async def apply_now(
         self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
     ) -> tuple[str, JsonValue]:
         household, zone = await self.household(business)
+        text_to = arguments.get("text_to")
+        names = arguments.get("text_names")
         try:
             timer = await self._timers.start(
-                household, str(arguments["label"]), int(str(arguments["seconds"])), by="Text"
-            )
+                household, str(arguments["label"]), int(str(arguments["seconds"])), by="Text",
+                text_to=[UUID(str(m)) for m in text_to] if isinstance(text_to, list) else [],
+            )  # fmt: skip
         except TimerError as error:
             raise OwnerChangeRefusedError(str(error)) from error
         ends = timer.ends_at.astimezone(zone).strftime("%-I:%M %p")
-        said = f'"{timer.label}" timer started; it rings on the counter screen at {ends}.'
+        said = f'"{timer.label}" timer started; it rings on the counter screen at {ends}'
+        if isinstance(names, list) and names:
+            said += f" and texts {_said_names([str(n) for n in names])} then"
+        said += "."
+        if note := arguments.get("text_note"):
+            said += f" {note}"
         return said, [str(timer.id), timer.label]
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
         timer_id, label = made if isinstance(made, list) else ("", "")
         stopped = await self._timers.stop(UUID(str(business.business_id)), UUID(str(timer_id)))
         return f'Stopped the "{label}" timer.' if stopped else f'"{label}" had stopped already.'
+
+
+#: Words in a timer's `for` meaning every person in the household.
+_EVERYONE = frozenset({"both", "bothofus", "us", "everyone", "everybody", "all", "allofus"})
+
+
+def _said_names(names: list[str]) -> str:
+    return " and ".join(names) if len(names) < 3 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 class SetFlight(_Change):
@@ -2010,20 +2087,26 @@ class StopTimer(_Small, _Change):
             return "Those timers had already stopped.", []
         names = ", ".join(f'"{t.label}"' for t in stopped)
         # Undo starts each again with the time it had left (one already ringing stays off).
-        left: list[JsonValue] = [[t.label, self._timers.left(t)] for t in stopped]
+        left: list[JsonValue] = [
+            [t.label, self._timers.left(t), [str(m) for m in await self._timers.texts_to(t.id)]]
+            for t in stopped
+        ]
         return f"Stopped the {names} timer{'s' * (len(stopped) > 1)}.", left
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
         household = UUID(str(business.business_id))
         again = []
         for entry in made if isinstance(made, list) else []:
-            if not isinstance(entry, list) or len(entry) != 2:
+            if not isinstance(entry, list) or len(entry) not in (2, 3):
                 continue
             label, seconds = str(entry[0]), int(str(entry[1]))
+            texts = entry[2] if len(entry) == 3 and isinstance(entry[2], list) else []
             if seconds < 1:
                 continue
             try:
-                await self._timers.start(household, label, seconds, by="Text")
+                await self._timers.start(
+                    household, label, seconds, by="Text", text_to=[UUID(str(m)) for m in texts]
+                )
             except TimerError as error:
                 return str(error)
             again.append(f'"{label}" ({_length(seconds)} left)')
@@ -3672,7 +3755,7 @@ def mom_bot_change_tools(
         RepeatAfterLog(reminders),
         AddChore(reminders, chores),
         AddChoreRule(reminders, rules),
-        StartTimer(reminders, timers),
+        StartTimer(reminders, timers, texts=HouseholdScreenSettings().timer_texts),
         StopTimer(reminders, timers, narrow=not writes_all),
         AddGroceries(reminders, groceries),
         CheckGroceries(reminders, groceries),
