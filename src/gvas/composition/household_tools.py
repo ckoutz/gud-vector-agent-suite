@@ -1911,9 +1911,9 @@ class StartTimer(_Small, _Change):
         if texted:
             arguments["text_to"] = [str(member) for member in texted]
             arguments["text_names"] = list(texted.values())
+            texting = f", and text {_said_names(list(texted.values()))} when it ends"
         if note:
             arguments["text_note"] = note.strip()
-            texting = f", and text {_said_names(list(texted.values()))} when it ends"
         return OwnerChangePlan(
             summary=f'Start a {_length(seconds)} "{label}" timer on the counter screen'
             f"{texting}?{note}",
@@ -1939,7 +1939,9 @@ class StartTimer(_Small, _Change):
                 wanted += [member for member, _ in await self._timers.people(household)]
             elif word in {"me", "myself", "i"}:
                 if (sender := SENDER.get()) is None:
-                    raise OwnerChangeRefusedError('Who should get the text? Say a name, like "for Cam".')
+                    raise OwnerChangeRefusedError(
+                        'Who should get the text? Say a name, like "for Cam".'
+                    )
                 wanted.append(sender)
             else:
                 try:

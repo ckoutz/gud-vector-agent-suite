@@ -355,7 +355,14 @@ async def test_oma_texts_the_people_a_timer_is_for_and_says_who_wont_get_one(
     assert (
         said
         == '"Pasta" timer started; it rings on the counter screen at 5:50 PM and texts Cam then.'
+        " Emily hasn't said YES to Oma's texts, so no text for them."
     )
+    stop = StopTimer(reminders, timers)
+    plan = await stop.prepare(business, {"label": "Pasta"})
+    _, left = await stop.apply_now(business, plan.arguments)
+    await stop.undo(business, left)
+    (again,) = await timers.running(business_id)
+    assert await timers.texts_to(again.id) == [ids["Cam"]]  # undo keeps who it texts
     token = SENDER.set(ids["Cam"])
     try:
         me = await on.prepare(business, {"minutes": 5, "for": "me"})

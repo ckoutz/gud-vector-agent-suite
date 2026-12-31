@@ -168,7 +168,7 @@ class HouseholdTimers:
                     .where(
                         HouseholdTimerTextRecord.outcome.is_(None),
                         HouseholdTimerRecord.ends_at <= now,
-                        # Silencing it while it rings still texts; stopping it before it ends doesn't.
+                        # Silenced while ringing still texts; stopped before the end doesn't.
                         or_(
                             HouseholdTimerRecord.stopped_at.is_(None),
                             HouseholdTimerRecord.stopped_at >= HouseholdTimerRecord.ends_at,
