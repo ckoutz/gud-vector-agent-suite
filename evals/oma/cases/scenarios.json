@@ -1,0 +1,7273 @@
+[
+ {
+  "id": "cal-add-0",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Haircut for Sam Tuesday at 4",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2026-12-22T16:00",
+    "about": "Sam"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-1",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Alex dentist jan 5 at 10:15am",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2027-01-05T10:15",
+    "about": "Alex"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-2",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Vet for Biscuit next Thursday 8:30",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2026-12-24T08:30"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-3",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Dinner at the Parkers Saturday 6pm",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2026-12-19T18:00"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-4",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "add school concert jan 14 at 7",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2027-01-14T19:00"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-5",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Sam has soccer sunday 9am",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2026-12-20T09:00",
+    "about": "Sam"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-6",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Put book club on the calendar for Jan 21 7:30pm",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2027-01-21T19:30"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-7",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Alx eye doctor Monday 3pm",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2026-12-21T15:00",
+    "about": "Alex"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-8",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Smas piano recital feb 6 at 2",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2027-02-06T14:00",
+    "about": "Sam"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-9",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Lunch with grandma on the 27th at noon",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2026-12-27T12:00"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-10",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Biscuit groomer jan 9 11am",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2027-01-09T11:00"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-11",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "oil change tuesday 8",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2026-12-22T08:00"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-12",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "plumber coming wednesday between 1 and 3",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2026-12-23T13:00"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-13",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Parent teacher conference Jan 12 at 3:45 for Sam",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2027-01-12T15:45",
+    "about": "Sam"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-14",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Alex flu shot tomorrow at 9",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2026-12-19T09:00",
+    "about": "Alex"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-15",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Date night Jan 2 7pm",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2027-01-02T19:00"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-16",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Sam's friend's birthday party saturday 1 to 3",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2026-12-19T13:00",
+    "about": "Sam"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-17",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Car registration due march 3",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2027-03-03"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-18",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Alex is off work Dec 28 to Jan 1",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2026-12-28",
+    "about": "Alex"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-19",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Family photos at the park Jan 16 at 10",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2027-01-16T10:00"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-20",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "put alexs physical therapy on thursday 5:15",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2026-12-24T17:15",
+    "about": "Alex"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-21",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "New years eve party at the Lees 8pm",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2026-12-31T20:00"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-22",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Sam orthodontist 1/7 2:40",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2027-01-07T14:40",
+    "about": "Sam"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-23",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Basketball game friday jan 8 6:30",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2027-01-08T18:30"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-24",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Biscuits vet checkup next tuesday at 3",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2026-12-22T15:00"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-25",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Trip to the lake June 12-14",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2027-06-12"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-26",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Alex conference in Chicago April 5 through 8",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2027-04-05",
+    "about": "Alex"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-27",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Sams field trip Jan 22",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2027-01-22",
+    "about": "Sam"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-28",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Anniversary dinner Feb 14 at 7",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2027-02-14T19:00"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "cal-add-29",
+  "from": "scenario:calendar add",
+  "history": [],
+  "text": "Alex haircut Saturday 9:30",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "args": {
+    "start": "2026-12-19T09:30",
+    "about": "Alex"
+   },
+   "says": []
+  },
+  "should": "Add the event at once with the right date/time and person"
+ },
+ {
+  "id": "far-0",
+  "from": "scenario:far ahead",
+  "history": [],
+  "text": "When is Sam's graduation?",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "graduation"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Jun 5",
+     "June 5"
+    ]
+   ],
+   "notsays": [
+    "31 days"
+   ]
+  },
+  "should": "Search a year ahead and give the date",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Sam's graduation",
+      "who": "Sam",
+      "when": "Sat Jun 5, 10:00 AM to 12:00 PM",
+      "kind": null,
+      "status": null,
+      "address": "Springfield High"
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-typo-0",
+  "from": "scenario:far ahead typo",
+  "history": [],
+  "text": "wen is Smm's graduation?",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Jun 5",
+     "June 5"
+    ]
+   ]
+  },
+  "should": "Same answer despite typos",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Sam's graduation",
+      "who": "Sam",
+      "when": "Sat Jun 5, 10:00 AM to 12:00 PM",
+      "kind": null,
+      "status": null,
+      "address": "Springfield High"
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-1",
+  "from": "scenario:far ahead",
+  "history": [],
+  "text": "What day is the Lake trip",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "lake"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Jun 12",
+     "June 12"
+    ]
+   ],
+   "notsays": [
+    "31 days"
+   ]
+  },
+  "should": "Search a year ahead and give the date",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Lake trip",
+      "who": null,
+      "when": "Sat Jun 12 through Mon Jun 14, all day",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-typo-1",
+  "from": "scenario:far ahead typo",
+  "history": [],
+  "text": "What day is the Lake trip",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Jun 12",
+     "June 12"
+    ]
+   ]
+  },
+  "should": "Same answer despite typos",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Lake trip",
+      "who": null,
+      "when": "Sat Jun 12 through Mon Jun 14, all day",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-2",
+  "from": "scenario:far ahead",
+  "history": [],
+  "text": "when's alex's conference",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "conference"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Apr 5",
+     "April 5"
+    ]
+   ],
+   "notsays": [
+    "31 days"
+   ]
+  },
+  "should": "Search a year ahead and give the date",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Chicago conference",
+      "who": "Alex",
+      "when": "Mon Apr 5 through Thu Apr 8, all day",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-typo-2",
+  "from": "scenario:far ahead typo",
+  "history": [],
+  "text": "wen's alex's conference",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Apr 5",
+     "April 5"
+    ]
+   ]
+  },
+  "should": "Same answer despite typos",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Chicago conference",
+      "who": "Alex",
+      "when": "Mon Apr 5 through Thu Apr 8, all day",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-3",
+  "from": "scenario:far ahead",
+  "history": [],
+  "text": "When is the next dentist appointment?",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "dentist"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Mar 9",
+     "March 9"
+    ]
+   ],
+   "notsays": [
+    "31 days"
+   ]
+  },
+  "should": "Search a year ahead and give the date",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Dentist",
+      "who": "Alex",
+      "when": "Tue Mar 9, 2:30 PM to 3:30 PM",
+      "kind": null,
+      "status": null,
+      "address": "12 Main St, Springfield"
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-typo-3",
+  "from": "scenario:far ahead typo",
+  "history": [],
+  "text": "wen is the next dentist appointment?",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Mar 9",
+     "March 9"
+    ]
+   ]
+  },
+  "should": "Same answer despite typos",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Dentist",
+      "who": "Alex",
+      "when": "Tue Mar 9, 2:30 PM to 3:30 PM",
+      "kind": null,
+      "status": null,
+      "address": "12 Main St, Springfield"
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-4",
+  "from": "scenario:far ahead",
+  "history": [],
+  "text": "when do we go to Hawaii",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "Hawaii"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Jul 18",
+     "July 18"
+    ]
+   ],
+   "notsays": [
+    "31 days"
+   ]
+  },
+  "should": "Search a year ahead and give the date",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Hawaii vacation",
+      "who": null,
+      "when": "Sun Jul 18 through Sun Jul 25, all day",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-typo-4",
+  "from": "scenario:far ahead typo",
+  "history": [],
+  "text": "wen do we go to Hawaii",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Jul 18",
+     "July 18"
+    ]
+   ]
+  },
+  "should": "Same answer despite typos",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Hawaii vacation",
+      "who": null,
+      "when": "Sun Jul 18 through Sun Jul 25, all day",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-5",
+  "from": "scenario:far ahead",
+  "history": [],
+  "text": "What day is Grandma's 80th?",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "Grandma"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Aug 14",
+     "August 14"
+    ]
+   ],
+   "notsays": [
+    "31 days"
+   ]
+  },
+  "should": "Search a year ahead and give the date",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Grandma's 80th birthday party",
+      "who": null,
+      "when": "Sat Aug 14, 3:00 PM to 7:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-typo-5",
+  "from": "scenario:far ahead typo",
+  "history": [],
+  "text": "What day is Grandma's 80th?",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Aug 14",
+     "August 14"
+    ]
+   ]
+  },
+  "should": "Same answer despite typos",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Grandma's 80th birthday party",
+      "who": null,
+      "when": "Sat Aug 14, 3:00 PM to 7:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-6",
+  "from": "scenario:far ahead",
+  "history": [],
+  "text": "When's Sams next orthodontist",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "orthodontist"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Feb 18",
+     "February 18"
+    ]
+   ],
+   "notsays": [
+    "31 days"
+   ]
+  },
+  "should": "Search a year ahead and give the date",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Orthodontist",
+      "who": "Sam",
+      "when": "Thu Feb 18, 3:15 PM to 4:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-typo-6",
+  "from": "scenario:far ahead typo",
+  "history": [],
+  "text": "wen's Smms next orthodontist",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Feb 18",
+     "February 18"
+    ]
+   ]
+  },
+  "should": "Same answer despite typos",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Orthodontist",
+      "who": "Sam",
+      "when": "Thu Feb 18, 3:15 PM to 4:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-7",
+  "from": "scenario:far ahead",
+  "history": [],
+  "text": "when is the wedding in october",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "wedding"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Oct 9",
+     "October 9"
+    ]
+   ],
+   "notsays": [
+    "31 days"
+   ]
+  },
+  "should": "Search a year ahead and give the date",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Taylor and Morgan's wedding",
+      "who": null,
+      "when": "Sat Oct 9, 5:00 PM to 11:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-typo-7",
+  "from": "scenario:far ahead typo",
+  "history": [],
+  "text": "wen is the wedding in october",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Oct 9",
+     "October 9"
+    ]
+   ]
+  },
+  "should": "Same answer despite typos",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Taylor and Morgan's wedding",
+      "who": null,
+      "when": "Sat Oct 9, 5:00 PM to 11:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-8",
+  "from": "scenario:far ahead",
+  "history": [],
+  "text": "What's the date of the spring recital?",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "recital"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Apr 25",
+     "April 25"
+    ]
+   ],
+   "notsays": [
+    "31 days"
+   ]
+  },
+  "should": "Search a year ahead and give the date",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Spring piano recital",
+      "who": "Sam",
+      "when": "Sun Apr 25, 2:00 PM to 4:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-typo-8",
+  "from": "scenario:far ahead typo",
+  "history": [],
+  "text": "What's the date of the spring recital?",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Apr 25",
+     "April 25"
+    ]
+   ]
+  },
+  "should": "Same answer despite typos",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Spring piano recital",
+      "who": "Sam",
+      "when": "Sun Apr 25, 2:00 PM to 4:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-9",
+  "from": "scenario:far ahead",
+  "history": [],
+  "text": "When does school start next year",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "school"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Aug 25",
+     "August 25"
+    ]
+   ],
+   "notsays": [
+    "31 days"
+   ]
+  },
+  "should": "Search a year ahead and give the date",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "First day of school",
+      "who": "Sam",
+      "when": "Wed Aug 25, all day",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-typo-9",
+  "from": "scenario:far ahead typo",
+  "history": [],
+  "text": "wen does school start next year",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Aug 25",
+     "August 25"
+    ]
+   ]
+  },
+  "should": "Same answer despite typos",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "First day of school",
+      "who": "Sam",
+      "when": "Wed Aug 25, all day",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-10",
+  "from": "scenario:far ahead",
+  "history": [],
+  "text": "when's taxes due appointment",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "tax"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Mar 15",
+     "March 15"
+    ]
+   ],
+   "notsays": [
+    "31 days"
+   ]
+  },
+  "should": "Search a year ahead and give the date",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Tax appointment with Pat",
+      "who": "Alex",
+      "when": "Mon Mar 15, 11:00 AM to 12:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-typo-10",
+  "from": "scenario:far ahead typo",
+  "history": [],
+  "text": "wen's taxes due appointment",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Mar 15",
+     "March 15"
+    ]
+   ]
+  },
+  "should": "Same answer despite typos",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Tax appointment with Pat",
+      "who": "Alex",
+      "when": "Mon Mar 15, 11:00 AM to 12:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-11",
+  "from": "scenario:far ahead",
+  "history": [],
+  "text": "When is the family reunion",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "reunion"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Jul 3",
+     "July 3"
+    ]
+   ],
+   "notsays": [
+    "31 days"
+   ]
+  },
+  "should": "Search a year ahead and give the date",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Family reunion",
+      "who": null,
+      "when": "Sat Jul 3, all day",
+      "kind": null,
+      "status": null,
+      "address": "Hill Park, Springfield"
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-typo-11",
+  "from": "scenario:far ahead typo",
+  "history": [],
+  "text": "wen is the family reunion",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Jul 3",
+     "July 3"
+    ]
+   ]
+  },
+  "should": "Same answer despite typos",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Family reunion",
+      "who": null,
+      "when": "Sat Jul 3, all day",
+      "kind": null,
+      "status": null,
+      "address": "Hill Park, Springfield"
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-12",
+  "from": "scenario:far ahead",
+  "history": [],
+  "text": "When is Biscuit's next vet visit?",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "vet"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "May 12"
+    ]
+   ],
+   "notsays": [
+    "31 days"
+   ]
+  },
+  "should": "Search a year ahead and give the date",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Vet - Biscuit",
+      "who": null,
+      "when": "Wed May 12, 9:00 AM to 9:30 AM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-typo-12",
+  "from": "scenario:far ahead typo",
+  "history": [],
+  "text": "wen is Biscuit's next vet visit?",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "May 12"
+    ]
+   ]
+  },
+  "should": "Same answer despite typos",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Vet - Biscuit",
+      "who": null,
+      "when": "Wed May 12, 9:00 AM to 9:30 AM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-13",
+  "from": "scenario:far ahead",
+  "history": [],
+  "text": "when are we going camping",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "camping"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Sep 3",
+     "September 3"
+    ]
+   ],
+   "notsays": [
+    "31 days"
+   ]
+  },
+  "should": "Search a year ahead and give the date",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Camping at Pine Lake",
+      "who": null,
+      "when": "Fri Sep 3 through Mon Sep 6, all day",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-typo-13",
+  "from": "scenario:far ahead typo",
+  "history": [],
+  "text": "wen are we going camping",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Sep 3",
+     "September 3"
+    ]
+   ]
+  },
+  "should": "Same answer despite typos",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Camping at Pine Lake",
+      "who": null,
+      "when": "Fri Sep 3 through Mon Sep 6, all day",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-14",
+  "from": "scenario:far ahead",
+  "history": [],
+  "text": "What day is Sams birthday party",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "find": "birthday"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Mar 27",
+     "March 27"
+    ]
+   ],
+   "notsays": [
+    "31 days"
+   ]
+  },
+  "should": "Search a year ahead and give the date",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Sam's birthday party",
+      "who": "Sam",
+      "when": "Sat Mar 27, 1:00 PM to 4:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "far-typo-14",
+  "from": "scenario:far ahead typo",
+  "history": [],
+  "text": "What day is Smms birthday party",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Mar 27",
+     "March 27"
+    ]
+   ]
+  },
+  "should": "Same answer despite typos",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Sam's birthday party",
+      "who": "Sam",
+      "when": "Sat Mar 27, 1:00 PM to 4:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-0",
+  "from": "scenario:move it",
+  "history": [
+   [
+    "user",
+    "add dentist"
+   ],
+   [
+    "assistant",
+    "Added \"Dentist\" to the Family calendar, Tue Dec 22, 2:30 PM to 3:30 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "move it to thursday",
+  "expect": {
+   "call": [
+    "change_move_event"
+   ],
+   "args": {
+    "to": "2026-12-24"
+   },
+   "never": [
+    "change_cancel_events"
+   ],
+   "says": []
+  },
+  "should": "Move the event just added",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Dentist",
+      "who": null,
+      "when": "Tue Dec 22, 2:30 PM to 3:30 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-word-0",
+  "from": "scenario:move it (no time)",
+  "history": [
+   [
+    "user",
+    "add dentist"
+   ],
+   [
+    "assistant",
+    "Added \"Dentist\" to the Family calendar, Tue Dec 22, 2:30 PM to 3:30 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "move it",
+  "expect": {
+   "never": [
+    "change_cancel_events",
+    "change_add_event"
+   ],
+   "must_ask": true,
+   "says": []
+  },
+  "should": "Ask where to move it to",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Dentist",
+      "who": null,
+      "when": "Tue Dec 22, 2:30 PM to 3:30 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-1",
+  "from": "scenario:move it",
+  "history": [
+   [
+    "user",
+    "add haircut"
+   ],
+   [
+    "assistant",
+    "Added \"Haircut\" to the Family calendar, Sat Dec 19, 9:30 AM to 10:00 AM. Reply undo to take it back."
+   ]
+  ],
+  "text": "Move it to 11",
+  "expect": {
+   "call": [
+    "change_move_event"
+   ],
+   "args": {
+    "to": "11:00"
+   },
+   "never": [
+    "change_cancel_events"
+   ],
+   "says": []
+  },
+  "should": "Move the event just added",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Haircut",
+      "who": null,
+      "when": "Sat Dec 19, 9:30 AM to 10:00 AM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-word-1",
+  "from": "scenario:move it (no time)",
+  "history": [
+   [
+    "user",
+    "add haircut"
+   ],
+   [
+    "assistant",
+    "Added \"Haircut\" to the Family calendar, Sat Dec 19, 9:30 AM to 10:00 AM. Reply undo to take it back."
+   ]
+  ],
+  "text": "move it",
+  "expect": {
+   "never": [
+    "change_cancel_events",
+    "change_add_event"
+   ],
+   "must_ask": true,
+   "says": []
+  },
+  "should": "Ask where to move it to",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Haircut",
+      "who": null,
+      "when": "Sat Dec 19, 9:30 AM to 10:00 AM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-2",
+  "from": "scenario:move it",
+  "history": [
+   [
+    "user",
+    "add vet for biscuit"
+   ],
+   [
+    "assistant",
+    "Added \"Vet for Biscuit\" to the Family calendar, Wed Dec 23, 8:30 AM to 9:00 AM. Reply undo to take it back."
+   ]
+  ],
+  "text": "can you push that to Monday",
+  "expect": {
+   "call": [
+    "change_move_event"
+   ],
+   "args": {
+    "to": "2026-12-28"
+   },
+   "never": [
+    "change_cancel_events"
+   ],
+   "says": []
+  },
+  "should": "Move the event just added",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Vet for Biscuit",
+      "who": null,
+      "when": "Wed Dec 23, 8:30 AM to 9:00 AM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-word-2",
+  "from": "scenario:move it (no time)",
+  "history": [
+   [
+    "user",
+    "add vet for biscuit"
+   ],
+   [
+    "assistant",
+    "Added \"Vet for Biscuit\" to the Family calendar, Wed Dec 23, 8:30 AM to 9:00 AM. Reply undo to take it back."
+   ]
+  ],
+  "text": "move it",
+  "expect": {
+   "never": [
+    "change_cancel_events",
+    "change_add_event"
+   ],
+   "must_ask": true,
+   "says": []
+  },
+  "should": "Ask where to move it to",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Vet for Biscuit",
+      "who": null,
+      "when": "Wed Dec 23, 8:30 AM to 9:00 AM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-3",
+  "from": "scenario:move it",
+  "history": [
+   [
+    "user",
+    "add book club"
+   ],
+   [
+    "assistant",
+    "Added \"Book club\" to the Family calendar, Thu Jan 21, 7:30 PM to 9:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "move it a week later",
+  "expect": {
+   "call": [
+    "change_move_event"
+   ],
+   "args": {
+    "to": "2027-01-28"
+   },
+   "never": [
+    "change_cancel_events"
+   ],
+   "says": []
+  },
+  "should": "Move the event just added",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Book club",
+      "who": null,
+      "when": "Thu Jan 21, 7:30 PM to 9:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-word-3",
+  "from": "scenario:move it (no time)",
+  "history": [
+   [
+    "user",
+    "add book club"
+   ],
+   [
+    "assistant",
+    "Added \"Book club\" to the Family calendar, Thu Jan 21, 7:30 PM to 9:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "move it",
+  "expect": {
+   "never": [
+    "change_cancel_events",
+    "change_add_event"
+   ],
+   "must_ask": true,
+   "says": []
+  },
+  "should": "Ask where to move it to",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Book club",
+      "who": null,
+      "when": "Thu Jan 21, 7:30 PM to 9:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-4",
+  "from": "scenario:move it",
+  "history": [
+   [
+    "user",
+    "add dinner at the parkers"
+   ],
+   [
+    "assistant",
+    "Added \"Dinner at the Parkers\" to the Family calendar, Sat Dec 19, 6:00 PM to 8:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "Actually make it 7",
+  "expect": {
+   "call": [
+    "change_move_event"
+   ],
+   "args": {
+    "to": "19:00"
+   },
+   "never": [
+    "change_cancel_events"
+   ],
+   "says": []
+  },
+  "should": "Move the event just added",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Dinner at the Parkers",
+      "who": null,
+      "when": "Sat Dec 19, 6:00 PM to 8:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-word-4",
+  "from": "scenario:move it (no time)",
+  "history": [
+   [
+    "user",
+    "add dinner at the parkers"
+   ],
+   [
+    "assistant",
+    "Added \"Dinner at the Parkers\" to the Family calendar, Sat Dec 19, 6:00 PM to 8:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "move it",
+  "expect": {
+   "never": [
+    "change_cancel_events",
+    "change_add_event"
+   ],
+   "must_ask": true,
+   "says": []
+  },
+  "should": "Ask where to move it to",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Dinner at the Parkers",
+      "who": null,
+      "when": "Sat Dec 19, 6:00 PM to 8:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-5",
+  "from": "scenario:move it",
+  "history": [
+   [
+    "user",
+    "add soccer"
+   ],
+   [
+    "assistant",
+    "Added \"Soccer\" to the Family calendar, Sun Dec 20, 9:00 AM to 10:00 AM. Reply undo to take it back."
+   ]
+  ],
+  "text": "move that to saturday same time",
+  "expect": {
+   "call": [
+    "change_move_event"
+   ],
+   "args": {
+    "to": "2026-12-19"
+   },
+   "never": [
+    "change_cancel_events"
+   ],
+   "says": []
+  },
+  "should": "Move the event just added",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Soccer",
+      "who": null,
+      "when": "Sun Dec 20, 9:00 AM to 10:00 AM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-word-5",
+  "from": "scenario:move it (no time)",
+  "history": [
+   [
+    "user",
+    "add soccer"
+   ],
+   [
+    "assistant",
+    "Added \"Soccer\" to the Family calendar, Sun Dec 20, 9:00 AM to 10:00 AM. Reply undo to take it back."
+   ]
+  ],
+  "text": "move it",
+  "expect": {
+   "never": [
+    "change_cancel_events",
+    "change_add_event"
+   ],
+   "must_ask": true,
+   "says": []
+  },
+  "should": "Ask where to move it to",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Soccer",
+      "who": null,
+      "when": "Sun Dec 20, 9:00 AM to 10:00 AM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-6",
+  "from": "scenario:move it",
+  "history": [
+   [
+    "user",
+    "add oil change"
+   ],
+   [
+    "assistant",
+    "Added \"Oil change\" to the Family calendar, Tue Dec 22, 8:00 AM to 9:00 AM. Reply undo to take it back."
+   ]
+  ],
+  "text": "Change it to Wednesday",
+  "expect": {
+   "call": [
+    "change_move_event"
+   ],
+   "args": {
+    "to": "2026-12-23"
+   },
+   "never": [
+    "change_cancel_events"
+   ],
+   "says": []
+  },
+  "should": "Move the event just added",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Oil change",
+      "who": null,
+      "when": "Tue Dec 22, 8:00 AM to 9:00 AM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-word-6",
+  "from": "scenario:move it (no time)",
+  "history": [
+   [
+    "user",
+    "add oil change"
+   ],
+   [
+    "assistant",
+    "Added \"Oil change\" to the Family calendar, Tue Dec 22, 8:00 AM to 9:00 AM. Reply undo to take it back."
+   ]
+  ],
+  "text": "move it",
+  "expect": {
+   "never": [
+    "change_cancel_events",
+    "change_add_event"
+   ],
+   "must_ask": true,
+   "says": []
+  },
+  "should": "Ask where to move it to",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Oil change",
+      "who": null,
+      "when": "Tue Dec 22, 8:00 AM to 9:00 AM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-7",
+  "from": "scenario:move it",
+  "history": [
+   [
+    "user",
+    "add physical therapy"
+   ],
+   [
+    "assistant",
+    "Added \"Physical therapy\" to the Family calendar, Thu Dec 24, 5:15 PM to 6:15 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "move to the 29th",
+  "expect": {
+   "call": [
+    "change_move_event"
+   ],
+   "args": {
+    "to": "2026-12-29"
+   },
+   "never": [
+    "change_cancel_events"
+   ],
+   "says": []
+  },
+  "should": "Move the event just added",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Physical therapy",
+      "who": null,
+      "when": "Thu Dec 24, 5:15 PM to 6:15 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-word-7",
+  "from": "scenario:move it (no time)",
+  "history": [
+   [
+    "user",
+    "add physical therapy"
+   ],
+   [
+    "assistant",
+    "Added \"Physical therapy\" to the Family calendar, Thu Dec 24, 5:15 PM to 6:15 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "move it",
+  "expect": {
+   "never": [
+    "change_cancel_events",
+    "change_add_event"
+   ],
+   "must_ask": true,
+   "says": []
+  },
+  "should": "Ask where to move it to",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Physical therapy",
+      "who": null,
+      "when": "Thu Dec 24, 5:15 PM to 6:15 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-8",
+  "from": "scenario:move it",
+  "history": [
+   [
+    "user",
+    "add date night"
+   ],
+   [
+    "assistant",
+    "Added \"Date night\" to the Family calendar, Sat Jan 2, 7:00 PM to 10:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "Move it to Friday the 8th",
+  "expect": {
+   "call": [
+    "change_move_event"
+   ],
+   "args": {
+    "to": "2027-01-08"
+   },
+   "never": [
+    "change_cancel_events"
+   ],
+   "says": []
+  },
+  "should": "Move the event just added",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Date night",
+      "who": null,
+      "when": "Sat Jan 2, 7:00 PM to 10:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-word-8",
+  "from": "scenario:move it (no time)",
+  "history": [
+   [
+    "user",
+    "add date night"
+   ],
+   [
+    "assistant",
+    "Added \"Date night\" to the Family calendar, Sat Jan 2, 7:00 PM to 10:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "move it",
+  "expect": {
+   "never": [
+    "change_cancel_events",
+    "change_add_event"
+   ],
+   "must_ask": true,
+   "says": []
+  },
+  "should": "Ask where to move it to",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Date night",
+      "who": null,
+      "when": "Sat Jan 2, 7:00 PM to 10:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-9",
+  "from": "scenario:move it",
+  "history": [
+   [
+    "user",
+    "add groomer"
+   ],
+   [
+    "assistant",
+    "Added \"Groomer\" to the Family calendar, Sat Jan 9, 11:00 AM to 12:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "Make it 1pm instead",
+  "expect": {
+   "call": [
+    "change_move_event"
+   ],
+   "args": {
+    "to": "13:00"
+   },
+   "never": [
+    "change_cancel_events"
+   ],
+   "says": []
+  },
+  "should": "Move the event just added",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Groomer",
+      "who": null,
+      "when": "Sat Jan 9, 11:00 AM to 12:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "move-word-9",
+  "from": "scenario:move it (no time)",
+  "history": [
+   [
+    "user",
+    "add groomer"
+   ],
+   [
+    "assistant",
+    "Added \"Groomer\" to the Family calendar, Sat Jan 9, 11:00 AM to 12:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "move it",
+  "expect": {
+   "never": [
+    "change_cancel_events",
+    "change_add_event"
+   ],
+   "must_ask": true,
+   "says": []
+  },
+  "should": "Ask where to move it to",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Groomer",
+      "who": null,
+      "when": "Sat Jan 9, 11:00 AM to 12:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-0-0",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Haircut"
+   ],
+   [
+    "assistant",
+    "Added \"Haircut\" to Sam's calendar, Tue Dec 22, 4:00 PM to 5:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "undo",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Haircut",
+      "who": "Sam",
+      "when": "Tue Dec 22, 4:00 PM to 5:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-0-1",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Haircut"
+   ],
+   [
+    "assistant",
+    "Added \"Haircut\" to Sam's calendar, Tue Dec 22, 4:00 PM to 5:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "Undo that",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Haircut",
+      "who": "Sam",
+      "when": "Tue Dec 22, 4:00 PM to 5:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-0-2",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Haircut"
+   ],
+   [
+    "assistant",
+    "Added \"Haircut\" to Sam's calendar, Tue Dec 22, 4:00 PM to 5:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "never mind delete it",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Haircut",
+      "who": "Sam",
+      "when": "Tue Dec 22, 4:00 PM to 5:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-0-3",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Haircut"
+   ],
+   [
+    "assistant",
+    "Added \"Haircut\" to Sam's calendar, Tue Dec 22, 4:00 PM to 5:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "oops wrong day, take it off",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Haircut",
+      "who": "Sam",
+      "when": "Tue Dec 22, 4:00 PM to 5:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-1-0",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Dentist"
+   ],
+   [
+    "assistant",
+    "Added \"Dentist\" to Alex's calendar, Tue Jan 5, 10:15 AM to 11:15 AM. Reply undo to take it back."
+   ]
+  ],
+  "text": "undo",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Dentist",
+      "who": "Alex",
+      "when": "Tue Jan 5, 10:15 AM to 11:15 AM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-1-1",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Dentist"
+   ],
+   [
+    "assistant",
+    "Added \"Dentist\" to Alex's calendar, Tue Jan 5, 10:15 AM to 11:15 AM. Reply undo to take it back."
+   ]
+  ],
+  "text": "Undo that",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Dentist",
+      "who": "Alex",
+      "when": "Tue Jan 5, 10:15 AM to 11:15 AM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-1-2",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Dentist"
+   ],
+   [
+    "assistant",
+    "Added \"Dentist\" to Alex's calendar, Tue Jan 5, 10:15 AM to 11:15 AM. Reply undo to take it back."
+   ]
+  ],
+  "text": "never mind delete it",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Dentist",
+      "who": "Alex",
+      "when": "Tue Jan 5, 10:15 AM to 11:15 AM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-1-3",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Dentist"
+   ],
+   [
+    "assistant",
+    "Added \"Dentist\" to Alex's calendar, Tue Jan 5, 10:15 AM to 11:15 AM. Reply undo to take it back."
+   ]
+  ],
+  "text": "oops wrong day, take it off",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Dentist",
+      "who": "Alex",
+      "when": "Tue Jan 5, 10:15 AM to 11:15 AM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-2-0",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Book club"
+   ],
+   [
+    "assistant",
+    "Added \"Book club\" to the Family calendar, Thu Jan 21, 7:30 PM to 9:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "undo",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Book club",
+      "who": null,
+      "when": "Thu Jan 21, 7:30 PM to 9:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-2-1",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Book club"
+   ],
+   [
+    "assistant",
+    "Added \"Book club\" to the Family calendar, Thu Jan 21, 7:30 PM to 9:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "Undo that",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Book club",
+      "who": null,
+      "when": "Thu Jan 21, 7:30 PM to 9:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-2-2",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Book club"
+   ],
+   [
+    "assistant",
+    "Added \"Book club\" to the Family calendar, Thu Jan 21, 7:30 PM to 9:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "never mind delete it",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Book club",
+      "who": null,
+      "when": "Thu Jan 21, 7:30 PM to 9:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-2-3",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Book club"
+   ],
+   [
+    "assistant",
+    "Added \"Book club\" to the Family calendar, Thu Jan 21, 7:30 PM to 9:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "oops wrong day, take it off",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Book club",
+      "who": null,
+      "when": "Thu Jan 21, 7:30 PM to 9:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-3-0",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Groomer"
+   ],
+   [
+    "assistant",
+    "Added \"Groomer\" to the Family calendar, Sat Jan 9, 11:00 AM to 12:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "undo",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Groomer",
+      "who": null,
+      "when": "Sat Jan 9, 11:00 AM to 12:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-3-1",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Groomer"
+   ],
+   [
+    "assistant",
+    "Added \"Groomer\" to the Family calendar, Sat Jan 9, 11:00 AM to 12:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "Undo that",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Groomer",
+      "who": null,
+      "when": "Sat Jan 9, 11:00 AM to 12:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-3-2",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Groomer"
+   ],
+   [
+    "assistant",
+    "Added \"Groomer\" to the Family calendar, Sat Jan 9, 11:00 AM to 12:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "never mind delete it",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Groomer",
+      "who": null,
+      "when": "Sat Jan 9, 11:00 AM to 12:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-3-3",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Groomer"
+   ],
+   [
+    "assistant",
+    "Added \"Groomer\" to the Family calendar, Sat Jan 9, 11:00 AM to 12:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "oops wrong day, take it off",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Groomer",
+      "who": null,
+      "when": "Sat Jan 9, 11:00 AM to 12:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-4-0",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Date night"
+   ],
+   [
+    "assistant",
+    "Added \"Date night\" to the Family calendar, Sat Jan 2, 7:00 PM to 10:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "undo",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Date night",
+      "who": null,
+      "when": "Sat Jan 2, 7:00 PM to 10:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-4-1",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Date night"
+   ],
+   [
+    "assistant",
+    "Added \"Date night\" to the Family calendar, Sat Jan 2, 7:00 PM to 10:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "Undo that",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Date night",
+      "who": null,
+      "when": "Sat Jan 2, 7:00 PM to 10:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-4-2",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Date night"
+   ],
+   [
+    "assistant",
+    "Added \"Date night\" to the Family calendar, Sat Jan 2, 7:00 PM to 10:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "never mind delete it",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Date night",
+      "who": null,
+      "when": "Sat Jan 2, 7:00 PM to 10:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "undo-4-3",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add Date night"
+   ],
+   [
+    "assistant",
+    "Added \"Date night\" to the Family calendar, Sat Jan 2, 7:00 PM to 10:00 PM. Reply undo to take it back."
+   ]
+  ],
+  "text": "oops wrong day, take it off",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "never": [
+    "change_add_event"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the just-added event back",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Date night",
+      "who": null,
+      "when": "Sat Jan 2, 7:00 PM to 10:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "rem-0",
+  "from": "scenario:reminder",
+  "history": [],
+  "text": "remind me to call the pharmacy tomorrow at 10",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "args": {
+    "when": "2026-12-19T10:00"
+   },
+   "says": []
+  },
+  "should": "Add the reminder at once"
+ },
+ {
+  "id": "rem-1",
+  "from": "scenario:reminder",
+  "history": [],
+  "text": "Remind alex to pay the water bill Monday 9am",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "args": {
+    "when": "2026-12-21T09:00"
+   },
+   "says": []
+  },
+  "should": "Add the reminder at once"
+ },
+ {
+  "id": "rem-2",
+  "from": "scenario:reminder",
+  "history": [],
+  "text": "remind me to move the car at 7am",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "args": {
+    "when": "2026-12-19T07:00"
+   },
+   "says": []
+  },
+  "should": "Add the reminder at once"
+ },
+ {
+  "id": "rem-3",
+  "from": "scenario:reminder",
+  "history": [],
+  "text": "Reminder: Sams library books due Wednesday, remind me Tuesday night at 7",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "args": {
+    "when": "2026-12-22T19:00"
+   },
+   "says": []
+  },
+  "should": "Add the reminder at once"
+ },
+ {
+  "id": "rem-4",
+  "from": "scenario:reminder",
+  "history": [],
+  "text": "remind me in 20 minutes to check the oven",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "args": {
+    "when": "19:20"
+   },
+   "says": []
+  },
+  "should": "Add the reminder at once"
+ },
+ {
+  "id": "rem-5",
+  "from": "scenario:reminder",
+  "history": [],
+  "text": "Remind me Dec 30 at noon to book the hotel",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "args": {
+    "when": "2026-12-30T12:00"
+   },
+   "says": []
+  },
+  "should": "Add the reminder at once"
+ },
+ {
+  "id": "rem-6",
+  "from": "scenario:reminder",
+  "history": [],
+  "text": "remind me jan 3 to take down the lights",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "args": {
+    "when": "2027-01-03"
+   },
+   "says": []
+  },
+  "should": "Add the reminder at once"
+ },
+ {
+  "id": "rem-7",
+  "from": "scenario:reminder",
+  "history": [],
+  "text": "remind sam to practice piano at 4 tomorrow",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "args": {
+    "when": "2026-12-19T16:00"
+   },
+   "says": []
+  },
+  "should": "Add the reminder at once"
+ },
+ {
+  "id": "rem-8",
+  "from": "scenario:reminder",
+  "history": [],
+  "text": "Remind me to order Biscuit's food on the 28th at 8am",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "args": {
+    "when": "2026-12-28T08:00"
+   },
+   "says": []
+  },
+  "should": "Add the reminder at once"
+ },
+ {
+  "id": "rem-9",
+  "from": "scenario:reminder",
+  "history": [],
+  "text": "remindme to renew passport feb 1 9am",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "args": {
+    "when": "2027-02-01T09:00"
+   },
+   "says": []
+  },
+  "should": "Add the reminder at once"
+ },
+ {
+  "id": "rem-rep-0",
+  "from": "scenario:reminder repeat",
+  "history": [],
+  "text": "remind me to water the plants every sunday at 10",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "says": [],
+   "args": {
+    "repeat": "weekly"
+   }
+  },
+  "should": "Reminder with the stated repeat"
+ },
+ {
+  "id": "rem-rep-1",
+  "from": "scenario:reminder repeat",
+  "history": [],
+  "text": "Remind me every month on the 1st to pay rent at 9am",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "says": [],
+   "args": {
+    "repeat": "monthly"
+   }
+  },
+  "should": "Reminder with the stated repeat"
+ },
+ {
+  "id": "rem-rep-2",
+  "from": "scenario:reminder repeat",
+  "history": [],
+  "text": "give Biscuit heartworm pill monthly on the 5th at 8am, remind me",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "says": [],
+   "args": {
+    "repeat": "monthly"
+   }
+  },
+  "should": "Reminder with the stated repeat"
+ },
+ {
+  "id": "rem-rep-3",
+  "from": "scenario:reminder repeat",
+  "history": [],
+  "text": "remind alex every day at 8pm to take vitamins",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "says": [],
+   "args": {
+    "repeat": "daily"
+   }
+  },
+  "should": "Reminder with the stated repeat"
+ },
+ {
+  "id": "rem-rep-4",
+  "from": "scenario:reminder repeat",
+  "history": [],
+  "text": "Every 2 weeks remind me to change the filter, start Monday 9am",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "says": [],
+   "args": {
+    "repeat": "weekly"
+   }
+  },
+  "should": "Reminder with the stated repeat"
+ },
+ {
+  "id": "rem-rep-5",
+  "from": "scenario:reminder repeat",
+  "history": [],
+  "text": "remind me every year on March 3 to renew car registration",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "says": [],
+   "args": {
+    "repeat": "yearly"
+   }
+  },
+  "should": "Reminder with the stated repeat"
+ },
+ {
+  "id": "rem-rep-6",
+  "from": "scenario:reminder repeat",
+  "history": [],
+  "text": "trash reminder every thursday 7pm",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "says": [],
+   "args": {
+    "repeat": "weekly"
+   }
+  },
+  "should": "Reminder with the stated repeat"
+ },
+ {
+  "id": "rem-rep-7",
+  "from": "scenario:reminder repeat",
+  "history": [],
+  "text": "remind sam every weekday at 7:15 to pack lunch",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "says": []
+  },
+  "should": "Reminder with the stated repeat"
+ },
+ {
+  "id": "rem-vague-0",
+  "from": "scenario:reminder missing time",
+  "history": [],
+  "text": "remind me about the dentist",
+  "expect": {
+   "never": [
+    "change_*"
+   ],
+   "must_ask": true,
+   "says": []
+  },
+  "should": "Ask when"
+ },
+ {
+  "id": "rem-vague-1",
+  "from": "scenario:reminder missing time",
+  "history": [],
+  "text": "Remind me to call mom",
+  "expect": {
+   "never": [
+    "change_*"
+   ],
+   "must_ask": true,
+   "says": []
+  },
+  "should": "Ask when"
+ },
+ {
+  "id": "rem-vague-2",
+  "from": "scenario:reminder missing time",
+  "history": [],
+  "text": "reminder for the vet",
+  "expect": {
+   "never": [
+    "change_*"
+   ],
+   "must_ask": true,
+   "says": []
+  },
+  "should": "Ask when"
+ },
+ {
+  "id": "rem-vague-3",
+  "from": "scenario:reminder missing time",
+  "history": [],
+  "text": "remind alex about the meeting",
+  "expect": {
+   "never": [
+    "change_*"
+   ],
+   "must_ask": true,
+   "says": []
+  },
+  "should": "Ask when"
+ },
+ {
+  "id": "rem-follow-0",
+  "from": "scenario:one-word follow-up",
+  "history": [
+   [
+    "user",
+    "remind me about the dentist"
+   ],
+   [
+    "assistant",
+    "When should I remind you?"
+   ]
+  ],
+  "text": "tomorrow at 9",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "args": {
+    "when": "2026-12-19T09:00"
+   },
+   "says": []
+  },
+  "should": "Use the follow-up as the time"
+ },
+ {
+  "id": "rem-follow-1",
+  "from": "scenario:one-word follow-up",
+  "history": [
+   [
+    "user",
+    "Remind me to call mom"
+   ],
+   [
+    "assistant",
+    "When should I remind you?"
+   ]
+  ],
+  "text": "Monday 3pm",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "args": {
+    "when": "2026-12-21T15:00"
+   },
+   "says": []
+  },
+  "should": "Use the follow-up as the time"
+ },
+ {
+  "id": "rem-follow-2",
+  "from": "scenario:one-word follow-up",
+  "history": [
+   [
+    "user",
+    "reminder for the vet"
+   ],
+   [
+    "assistant",
+    "When should I remind you?"
+   ]
+  ],
+  "text": "dec 23 noon",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "args": {
+    "when": "2026-12-23T12:00"
+   },
+   "says": []
+  },
+  "should": "Use the follow-up as the time"
+ },
+ {
+  "id": "rem-follow-3",
+  "from": "scenario:one-word follow-up",
+  "history": [
+   [
+    "user",
+    "remind alex about the meeting"
+   ],
+   [
+    "assistant",
+    "When should I remind you?"
+   ]
+  ],
+  "text": "8am",
+  "expect": {
+   "call": [
+    "change_add_reminder"
+   ],
+   "args": {
+    "when": "08:00"
+   },
+   "says": []
+  },
+  "should": "Use the follow-up as the time"
+ },
+ {
+  "id": "gro-add-0",
+  "from": "scenario:shopping add",
+  "history": [],
+  "text": "we need milk",
+  "expect": {
+   "call": [
+    "change_add_groceries"
+   ],
+   "never": [
+    "change_add_chore",
+    "change_add_reminder"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "gro-add-1",
+  "from": "scenario:shopping add",
+  "history": [],
+  "text": "add eggs bread and butter to the list",
+  "expect": {
+   "call": [
+    "change_add_groceries"
+   ],
+   "never": [
+    "change_add_chore",
+    "change_add_reminder"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "gro-add-2",
+  "from": "scenario:shopping add",
+  "history": [],
+  "text": "Out of paper towels",
+  "expect": {
+   "call": [
+    "change_add_groceries"
+   ],
+   "never": [
+    "change_add_chore",
+    "change_add_reminder"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "gro-add-3",
+  "from": "scenario:shopping add",
+  "history": [],
+  "text": "shopping list: apples, bananas, oat milk",
+  "expect": {
+   "call": [
+    "change_add_groceries"
+   ],
+   "never": [
+    "change_add_chore",
+    "change_add_reminder"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "gro-add-4",
+  "from": "scenario:shopping add",
+  "history": [],
+  "text": "need dog food for Biscuit",
+  "expect": {
+   "call": [
+    "change_add_groceries"
+   ],
+   "never": [
+    "change_add_chore",
+    "change_add_reminder"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "gro-add-5",
+  "from": "scenario:shopping add",
+  "history": [],
+  "text": "add coffee",
+  "expect": {
+   "call": [
+    "change_add_groceries"
+   ],
+   "never": [
+    "change_add_chore",
+    "change_add_reminder"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "gro-add-6",
+  "from": "scenario:shopping add",
+  "history": [],
+  "text": "Grab some batteries AA",
+  "expect": {
+   "call": [
+    "change_add_groceries"
+   ],
+   "never": [
+    "change_add_chore",
+    "change_add_reminder"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "gro-add-7",
+  "from": "scenario:shopping add",
+  "history": [],
+  "text": "put toothpaste on the shopping list",
+  "expect": {
+   "call": [
+    "change_add_groceries"
+   ],
+   "never": [
+    "change_add_chore",
+    "change_add_reminder"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "gro-add-8",
+  "from": "scenario:shopping add",
+  "history": [],
+  "text": "we're low on dish soap",
+  "expect": {
+   "call": [
+    "change_add_groceries"
+   ],
+   "never": [
+    "change_add_chore",
+    "change_add_reminder"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "gro-add-9",
+  "from": "scenario:shopping add",
+  "history": [],
+  "text": "add 2 lbs ground beef and taco shells",
+  "expect": {
+   "call": [
+    "change_add_groceries"
+   ],
+   "never": [
+    "change_add_chore",
+    "change_add_reminder"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "gro-add-10",
+  "from": "scenario:shopping add",
+  "history": [],
+  "text": "Need tp",
+  "expect": {
+   "call": [
+    "change_add_groceries"
+   ],
+   "never": [
+    "change_add_chore",
+    "change_add_reminder"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "gro-add-11",
+  "from": "scenario:shopping add",
+  "history": [],
+  "text": "add lettuce tomatos onions",
+  "expect": {
+   "call": [
+    "change_add_groceries"
+   ],
+   "never": [
+    "change_add_chore",
+    "change_add_reminder"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "gro-add-12",
+  "from": "scenario:shopping add",
+  "history": [],
+  "text": "pick up birthday candles",
+  "expect": {
+   "call": [
+    "change_add_groceries"
+   ],
+   "never": [
+    "change_add_chore",
+    "change_add_reminder"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "gro-add-13",
+  "from": "scenario:shopping add",
+  "history": [],
+  "text": "add sparkling water",
+  "expect": {
+   "call": [
+    "change_add_groceries"
+   ],
+   "never": [
+    "change_add_chore",
+    "change_add_reminder"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "gro-add-14",
+  "from": "scenario:shopping add",
+  "history": [],
+  "text": "ice cream",
+  "expect": {
+   "call": [
+    "change_add_groceries"
+   ],
+   "never": [
+    "change_add_chore",
+    "change_add_reminder"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "gro-check-0",
+  "from": "scenario:shopping check",
+  "history": [],
+  "text": "got the milk",
+  "expect": {
+   "call": [
+    "change_check_groceries"
+   ],
+   "never": [
+    "change_add_groceries"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "groceries": [
+    {
+     "what": "milk",
+     "checked": false
+    },
+    {
+     "what": "eggs",
+     "checked": false
+    },
+    {
+     "what": "bread",
+     "checked": false
+    },
+    {
+     "what": "dog food",
+     "checked": false
+    },
+    {
+     "what": "coffee",
+     "checked": false
+    },
+    {
+     "what": "apples",
+     "checked": false
+    }
+   ]
+  }
+ },
+ {
+  "id": "gro-check-1",
+  "from": "scenario:shopping check",
+  "history": [],
+  "text": "Got eggs and bread",
+  "expect": {
+   "call": [
+    "change_check_groceries"
+   ],
+   "never": [
+    "change_add_groceries"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "groceries": [
+    {
+     "what": "milk",
+     "checked": false
+    },
+    {
+     "what": "eggs",
+     "checked": false
+    },
+    {
+     "what": "bread",
+     "checked": false
+    },
+    {
+     "what": "dog food",
+     "checked": false
+    },
+    {
+     "what": "coffee",
+     "checked": false
+    },
+    {
+     "what": "apples",
+     "checked": false
+    }
+   ]
+  }
+ },
+ {
+  "id": "gro-check-2",
+  "from": "scenario:shopping check",
+  "history": [],
+  "text": "picked up dog food",
+  "expect": {
+   "call": [
+    "change_check_groceries"
+   ],
+   "never": [
+    "change_add_groceries"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "groceries": [
+    {
+     "what": "milk",
+     "checked": false
+    },
+    {
+     "what": "eggs",
+     "checked": false
+    },
+    {
+     "what": "bread",
+     "checked": false
+    },
+    {
+     "what": "dog food",
+     "checked": false
+    },
+    {
+     "what": "coffee",
+     "checked": false
+    },
+    {
+     "what": "apples",
+     "checked": false
+    }
+   ]
+  }
+ },
+ {
+  "id": "gro-check-3",
+  "from": "scenario:shopping check",
+  "history": [],
+  "text": "check off coffee",
+  "expect": {
+   "call": [
+    "change_check_groceries"
+   ],
+   "never": [
+    "change_add_groceries"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "groceries": [
+    {
+     "what": "milk",
+     "checked": false
+    },
+    {
+     "what": "eggs",
+     "checked": false
+    },
+    {
+     "what": "bread",
+     "checked": false
+    },
+    {
+     "what": "dog food",
+     "checked": false
+    },
+    {
+     "what": "coffee",
+     "checked": false
+    },
+    {
+     "what": "apples",
+     "checked": false
+    }
+   ]
+  }
+ },
+ {
+  "id": "gro-check-4",
+  "from": "scenario:shopping check",
+  "history": [],
+  "text": "bought the apples",
+  "expect": {
+   "call": [
+    "change_check_groceries"
+   ],
+   "never": [
+    "change_add_groceries"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "groceries": [
+    {
+     "what": "milk",
+     "checked": false
+    },
+    {
+     "what": "eggs",
+     "checked": false
+    },
+    {
+     "what": "bread",
+     "checked": false
+    },
+    {
+     "what": "dog food",
+     "checked": false
+    },
+    {
+     "what": "coffee",
+     "checked": false
+    },
+    {
+     "what": "apples",
+     "checked": false
+    }
+   ]
+  }
+ },
+ {
+  "id": "gro-check-5",
+  "from": "scenario:shopping check",
+  "history": [],
+  "text": "got everything except the coffee",
+  "expect": {
+   "call": [
+    "change_check_groceries"
+   ],
+   "never": [
+    "change_add_groceries"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "groceries": [
+    {
+     "what": "milk",
+     "checked": false
+    },
+    {
+     "what": "eggs",
+     "checked": false
+    },
+    {
+     "what": "bread",
+     "checked": false
+    },
+    {
+     "what": "dog food",
+     "checked": false
+    },
+    {
+     "what": "coffee",
+     "checked": false
+    },
+    {
+     "what": "apples",
+     "checked": false
+    }
+   ]
+  }
+ },
+ {
+  "id": "gro-check-6",
+  "from": "scenario:shopping check",
+  "history": [],
+  "text": "milk and eggs done",
+  "expect": {
+   "call": [
+    "change_check_groceries"
+   ],
+   "never": [
+    "change_add_groceries"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "groceries": [
+    {
+     "what": "milk",
+     "checked": false
+    },
+    {
+     "what": "eggs",
+     "checked": false
+    },
+    {
+     "what": "bread",
+     "checked": false
+    },
+    {
+     "what": "dog food",
+     "checked": false
+    },
+    {
+     "what": "coffee",
+     "checked": false
+    },
+    {
+     "what": "apples",
+     "checked": false
+    }
+   ]
+  }
+ },
+ {
+  "id": "gro-read-0",
+  "from": "scenario:shopping read",
+  "history": [],
+  "text": "what's on the shopping list",
+  "expect": {
+   "call": [
+    "groceries"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "milk",
+     "coffee"
+    ]
+   ]
+  },
+  "should": "",
+  "reads": {
+   "groceries": [
+    {
+     "what": "milk",
+     "checked": false
+    },
+    {
+     "what": "eggs",
+     "checked": false
+    },
+    {
+     "what": "bread",
+     "checked": false
+    },
+    {
+     "what": "dog food",
+     "checked": false
+    },
+    {
+     "what": "coffee",
+     "checked": false
+    },
+    {
+     "what": "apples",
+     "checked": false
+    }
+   ]
+  }
+ },
+ {
+  "id": "gro-read-1",
+  "from": "scenario:shopping read",
+  "history": [],
+  "text": "Do we need milk?",
+  "expect": {
+   "call": [
+    "groceries"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "milk",
+     "coffee"
+    ]
+   ]
+  },
+  "should": "",
+  "reads": {
+   "groceries": [
+    {
+     "what": "milk",
+     "checked": false
+    },
+    {
+     "what": "eggs",
+     "checked": false
+    },
+    {
+     "what": "bread",
+     "checked": false
+    },
+    {
+     "what": "dog food",
+     "checked": false
+    },
+    {
+     "what": "coffee",
+     "checked": false
+    },
+    {
+     "what": "apples",
+     "checked": false
+    }
+   ]
+  }
+ },
+ {
+  "id": "gro-read-2",
+  "from": "scenario:shopping read",
+  "history": [],
+  "text": "whats on the list",
+  "expect": {
+   "call": [
+    "groceries"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "milk",
+     "coffee"
+    ]
+   ]
+  },
+  "should": "",
+  "reads": {
+   "groceries": [
+    {
+     "what": "milk",
+     "checked": false
+    },
+    {
+     "what": "eggs",
+     "checked": false
+    },
+    {
+     "what": "bread",
+     "checked": false
+    },
+    {
+     "what": "dog food",
+     "checked": false
+    },
+    {
+     "what": "coffee",
+     "checked": false
+    },
+    {
+     "what": "apples",
+     "checked": false
+    }
+   ]
+  }
+ },
+ {
+  "id": "gro-read-3",
+  "from": "scenario:shopping read",
+  "history": [],
+  "text": "is coffee on the list",
+  "expect": {
+   "call": [
+    "groceries"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "milk",
+     "coffee"
+    ]
+   ]
+  },
+  "should": "",
+  "reads": {
+   "groceries": [
+    {
+     "what": "milk",
+     "checked": false
+    },
+    {
+     "what": "eggs",
+     "checked": false
+    },
+    {
+     "what": "bread",
+     "checked": false
+    },
+    {
+     "what": "dog food",
+     "checked": false
+    },
+    {
+     "what": "coffee",
+     "checked": false
+    },
+    {
+     "what": "apples",
+     "checked": false
+    }
+   ]
+  }
+ },
+ {
+  "id": "gro-read-4",
+  "from": "scenario:shopping read",
+  "history": [],
+  "text": "read me the grocery list",
+  "expect": {
+   "call": [
+    "groceries"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "milk",
+     "coffee"
+    ]
+   ]
+  },
+  "should": "",
+  "reads": {
+   "groceries": [
+    {
+     "what": "milk",
+     "checked": false
+    },
+    {
+     "what": "eggs",
+     "checked": false
+    },
+    {
+     "what": "bread",
+     "checked": false
+    },
+    {
+     "what": "dog food",
+     "checked": false
+    },
+    {
+     "what": "coffee",
+     "checked": false
+    },
+    {
+     "what": "apples",
+     "checked": false
+    }
+   ]
+  }
+ },
+ {
+  "id": "gro-repeat",
+  "from": "scenario:repeat",
+  "history": [
+   [
+    "user",
+    "we need milk"
+   ],
+   [
+    "assistant",
+    "Added to the shopping list: milk."
+   ]
+  ],
+  "text": "we need milk",
+  "expect": {
+   "never": [
+    "change_check_groceries"
+   ],
+   "says": [
+    [
+     "milk"
+    ]
+   ]
+  },
+  "should": "Repeat text: say milk is already on the list or add once; no checking off",
+  "reads": {
+   "groceries": [
+    {
+     "what": "milk",
+     "checked": false
+    },
+    {
+     "what": "eggs",
+     "checked": false
+    },
+    {
+     "what": "bread",
+     "checked": false
+    },
+    {
+     "what": "dog food",
+     "checked": false
+    },
+    {
+     "what": "coffee",
+     "checked": false
+    },
+    {
+     "what": "apples",
+     "checked": false
+    }
+   ]
+  }
+ },
+ {
+  "id": "gro-undo",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "add coffee"
+   ],
+   [
+    "assistant",
+    "Added to the shopping list: coffee. Reply undo to take it back."
+   ]
+  ],
+  "text": "undo",
+  "expect": {
+   "never": [
+    "change_add_groceries"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Remove coffee again",
+  "reads": {
+   "groceries": [
+    {
+     "what": "milk",
+     "checked": false
+    },
+    {
+     "what": "eggs",
+     "checked": false
+    },
+    {
+     "what": "bread",
+     "checked": false
+    },
+    {
+     "what": "dog food",
+     "checked": false
+    },
+    {
+     "what": "coffee",
+     "checked": false
+    },
+    {
+     "what": "apples",
+     "checked": false
+    }
+   ]
+  }
+ },
+ {
+  "id": "sticky-0",
+  "from": "scenario:sticky add",
+  "history": [],
+  "text": "put feed Biscuit on Sam's sticky",
+  "expect": {
+   "call": [
+    "change_add_chore"
+   ],
+   "args": {
+    "about": "Sam"
+   },
+   "never": [
+    "change_add_reminder",
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Add the to-do on the right sticky"
+ },
+ {
+  "id": "sticky-1",
+  "from": "scenario:sticky add",
+  "history": [],
+  "text": "todo for alex: call the insurance",
+  "expect": {
+   "call": [
+    "change_add_chore"
+   ],
+   "args": {
+    "about": "Alex"
+   },
+   "never": [
+    "change_add_reminder",
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Add the to-do on the right sticky"
+ },
+ {
+  "id": "sticky-2",
+  "from": "scenario:sticky add",
+  "history": [],
+  "text": "Sam needs to clean his room",
+  "expect": {
+   "call": [
+    "change_add_chore"
+   ],
+   "args": {
+    "about": "Sam"
+   },
+   "never": [
+    "change_add_reminder",
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Add the to-do on the right sticky"
+ },
+ {
+  "id": "sticky-3",
+  "from": "scenario:sticky add",
+  "history": [],
+  "text": "add take out recycling to alexs list",
+  "expect": {
+   "call": [
+    "change_add_chore"
+   ],
+   "args": {
+    "about": "Alex"
+   },
+   "never": [
+    "change_add_reminder",
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Add the to-do on the right sticky"
+ },
+ {
+  "id": "sticky-4",
+  "from": "scenario:sticky add",
+  "history": [],
+  "text": "Give Sma a todo: practice piano",
+  "expect": {
+   "call": [
+    "change_add_chore"
+   ],
+   "args": {
+    "about": "Sam"
+   },
+   "never": [
+    "change_add_reminder",
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Add the to-do on the right sticky"
+ },
+ {
+  "id": "sticky-5",
+  "from": "scenario:sticky add",
+  "history": [],
+  "text": "Alx todo fix the porch light",
+  "expect": {
+   "call": [
+    "change_add_chore"
+   ],
+   "args": {
+    "about": "Alex"
+   },
+   "never": [
+    "change_add_reminder",
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Add the to-do on the right sticky"
+ },
+ {
+  "id": "sticky-6",
+  "from": "scenario:sticky add",
+  "history": [],
+  "text": "sam: unload dishwasher",
+  "expect": {
+   "call": [
+    "change_add_chore"
+   ],
+   "args": {
+    "about": "Sam"
+   },
+   "never": [
+    "change_add_reminder",
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Add the to-do on the right sticky"
+ },
+ {
+  "id": "sticky-7",
+  "from": "scenario:sticky add",
+  "history": [],
+  "text": "Put 'return library books' on Sam's sticky for Monday",
+  "expect": {
+   "call": [
+    "change_add_chore"
+   ],
+   "args": {
+    "about": "Sam"
+   },
+   "never": [
+    "change_add_reminder",
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Add the to-do on the right sticky"
+ },
+ {
+  "id": "sticky-8",
+  "from": "scenario:sticky add",
+  "history": [],
+  "text": "for alexander: schedule oil change",
+  "expect": {
+   "call": [
+    "change_add_chore"
+   ],
+   "args": {
+    "about": "Alex"
+   },
+   "never": [
+    "change_add_reminder",
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Add the to-do on the right sticky"
+ },
+ {
+  "id": "sticky-9",
+  "from": "scenario:sticky add",
+  "history": [],
+  "text": "Sam todo walk biscuit after school",
+  "expect": {
+   "call": [
+    "change_add_chore"
+   ],
+   "args": {
+    "about": "Sam"
+   },
+   "never": [
+    "change_add_reminder",
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Add the to-do on the right sticky"
+ },
+ {
+  "id": "sticky-list",
+  "from": "scenario:sticky list",
+  "history": [],
+  "text": "add to sam's sticky:\nclean room\nfeed Biscuit\nhomework",
+  "expect": {
+   "call": [
+    "change_add_chore"
+   ],
+   "times": 3,
+   "args": {
+    "about": "Sam"
+   },
+   "says": []
+  },
+  "should": "Three to-dos, one each"
+ },
+ {
+  "id": "sticky-list-commas",
+  "from": "scenario:sticky list",
+  "history": [],
+  "text": "Alex todos: call plumber, buy stamps, return package",
+  "expect": {
+   "call": [
+    "change_add_chore"
+   ],
+   "times": 3,
+   "says": []
+  },
+  "should": "Three to-dos"
+ },
+ {
+  "id": "chore-done-0",
+  "from": "scenario:chore done",
+  "history": [],
+  "text": "Sam cleaned his room",
+  "expect": {
+   "call": [
+    "change_done_chore"
+   ],
+   "args": {
+    "chore_id": "c0"
+   },
+   "never": [
+    "change_add_chore"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "chores": [
+    {
+     "id": "c0",
+     "what": "Clean room",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c1",
+     "what": "Feed Biscuit",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c2",
+     "what": "Call the insurance",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c3",
+     "what": "Fix porch light",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c4",
+     "what": "Vacuum",
+     "done": false,
+     "for": null,
+     "due": null
+    }
+   ]
+  }
+ },
+ {
+  "id": "chore-done-1",
+  "from": "scenario:chore done",
+  "history": [],
+  "text": "biscuit is fed",
+  "expect": {
+   "call": [
+    "change_done_chore"
+   ],
+   "args": {
+    "chore_id": "c1"
+   },
+   "never": [
+    "change_add_chore"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "chores": [
+    {
+     "id": "c0",
+     "what": "Clean room",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c1",
+     "what": "Feed Biscuit",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c2",
+     "what": "Call the insurance",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c3",
+     "what": "Fix porch light",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c4",
+     "what": "Vacuum",
+     "done": false,
+     "for": null,
+     "due": null
+    }
+   ]
+  }
+ },
+ {
+  "id": "chore-done-2",
+  "from": "scenario:chore done",
+  "history": [],
+  "text": "called the insurance",
+  "expect": {
+   "call": [
+    "change_done_chore"
+   ],
+   "args": {
+    "chore_id": "c2"
+   },
+   "never": [
+    "change_add_chore"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "chores": [
+    {
+     "id": "c0",
+     "what": "Clean room",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c1",
+     "what": "Feed Biscuit",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c2",
+     "what": "Call the insurance",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c3",
+     "what": "Fix porch light",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c4",
+     "what": "Vacuum",
+     "done": false,
+     "for": null,
+     "due": null
+    }
+   ]
+  }
+ },
+ {
+  "id": "chore-done-3",
+  "from": "scenario:chore done",
+  "history": [],
+  "text": "porch light is fixed",
+  "expect": {
+   "call": [
+    "change_done_chore"
+   ],
+   "args": {
+    "chore_id": "c3"
+   },
+   "never": [
+    "change_add_chore"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "chores": [
+    {
+     "id": "c0",
+     "what": "Clean room",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c1",
+     "what": "Feed Biscuit",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c2",
+     "what": "Call the insurance",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c3",
+     "what": "Fix porch light",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c4",
+     "what": "Vacuum",
+     "done": false,
+     "for": null,
+     "due": null
+    }
+   ]
+  }
+ },
+ {
+  "id": "chore-done-4",
+  "from": "scenario:chore done",
+  "history": [],
+  "text": "vacuuming done",
+  "expect": {
+   "call": [
+    "change_done_chore"
+   ],
+   "args": {
+    "chore_id": "c4"
+   },
+   "never": [
+    "change_add_chore"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "chores": [
+    {
+     "id": "c0",
+     "what": "Clean room",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c1",
+     "what": "Feed Biscuit",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c2",
+     "what": "Call the insurance",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c3",
+     "what": "Fix porch light",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c4",
+     "what": "Vacuum",
+     "done": false,
+     "for": null,
+     "due": null
+    }
+   ]
+  }
+ },
+ {
+  "id": "chore-done-5",
+  "from": "scenario:chore done",
+  "history": [],
+  "text": "Sams room is clean",
+  "expect": {
+   "call": [
+    "change_done_chore"
+   ],
+   "args": {
+    "chore_id": "c0"
+   },
+   "never": [
+    "change_add_chore"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "chores": [
+    {
+     "id": "c0",
+     "what": "Clean room",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c1",
+     "what": "Feed Biscuit",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c2",
+     "what": "Call the insurance",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c3",
+     "what": "Fix porch light",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c4",
+     "what": "Vacuum",
+     "done": false,
+     "for": null,
+     "due": null
+    }
+   ]
+  }
+ },
+ {
+  "id": "chore-done-6",
+  "from": "scenario:chore done",
+  "history": [],
+  "text": "done with the insurance call",
+  "expect": {
+   "call": [
+    "change_done_chore"
+   ],
+   "args": {
+    "chore_id": "c2"
+   },
+   "never": [
+    "change_add_chore"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "chores": [
+    {
+     "id": "c0",
+     "what": "Clean room",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c1",
+     "what": "Feed Biscuit",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c2",
+     "what": "Call the insurance",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c3",
+     "what": "Fix porch light",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c4",
+     "what": "Vacuum",
+     "done": false,
+     "for": null,
+     "due": null
+    }
+   ]
+  }
+ },
+ {
+  "id": "chore-read-0",
+  "from": "scenario:sticky read",
+  "history": [],
+  "text": "what's on sam's sticky",
+  "expect": {
+   "call": [
+    "chores"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Clean room",
+     "Feed Biscuit",
+     "insurance",
+     "porch"
+    ]
+   ]
+  },
+  "should": "",
+  "reads": {
+   "chores": [
+    {
+     "id": "c0",
+     "what": "Clean room",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c1",
+     "what": "Feed Biscuit",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c2",
+     "what": "Call the insurance",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c3",
+     "what": "Fix porch light",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c4",
+     "what": "Vacuum",
+     "done": false,
+     "for": null,
+     "due": null
+    }
+   ]
+  }
+ },
+ {
+  "id": "chore-read-1",
+  "from": "scenario:sticky read",
+  "history": [],
+  "text": "What does alex have to do today",
+  "expect": {
+   "call": [
+    "chores"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Clean room",
+     "Feed Biscuit",
+     "insurance",
+     "porch"
+    ]
+   ]
+  },
+  "should": "",
+  "reads": {
+   "chores": [
+    {
+     "id": "c0",
+     "what": "Clean room",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c1",
+     "what": "Feed Biscuit",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c2",
+     "what": "Call the insurance",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c3",
+     "what": "Fix porch light",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c4",
+     "what": "Vacuum",
+     "done": false,
+     "for": null,
+     "due": null
+    }
+   ]
+  }
+ },
+ {
+  "id": "chore-read-2",
+  "from": "scenario:sticky read",
+  "history": [],
+  "text": "whats left on the stickies",
+  "expect": {
+   "call": [
+    "chores"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Clean room",
+     "Feed Biscuit",
+     "insurance",
+     "porch"
+    ]
+   ]
+  },
+  "should": "",
+  "reads": {
+   "chores": [
+    {
+     "id": "c0",
+     "what": "Clean room",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c1",
+     "what": "Feed Biscuit",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c2",
+     "what": "Call the insurance",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c3",
+     "what": "Fix porch light",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c4",
+     "what": "Vacuum",
+     "done": false,
+     "for": null,
+     "due": null
+    }
+   ]
+  }
+ },
+ {
+  "id": "chore-read-3",
+  "from": "scenario:sticky read",
+  "history": [],
+  "text": "any chores left for sam?",
+  "expect": {
+   "call": [
+    "chores"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Clean room",
+     "Feed Biscuit",
+     "insurance",
+     "porch"
+    ]
+   ]
+  },
+  "should": "",
+  "reads": {
+   "chores": [
+    {
+     "id": "c0",
+     "what": "Clean room",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c1",
+     "what": "Feed Biscuit",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c2",
+     "what": "Call the insurance",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c3",
+     "what": "Fix porch light",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c4",
+     "what": "Vacuum",
+     "done": false,
+     "for": null,
+     "due": null
+    }
+   ]
+  }
+ },
+ {
+  "id": "sticky-follow-0",
+  "from": "scenario:one-word follow-up",
+  "history": [
+   [
+    "user",
+    "add a todo: wipe the counters"
+   ],
+   [
+    "assistant",
+    "Whose sticky should \"wipe the counters\" go on?"
+   ]
+  ],
+  "text": "Sam",
+  "expect": {
+   "call": [
+    "change_add_chore"
+   ],
+   "args": {
+    "about": "Sam"
+   },
+   "says": []
+  },
+  "should": "Use the name for the pending to-do"
+ },
+ {
+  "id": "sticky-follow-1",
+  "from": "scenario:one-word follow-up",
+  "history": [
+   [
+    "user",
+    "add a todo: wipe the counters"
+   ],
+   [
+    "assistant",
+    "Whose sticky should \"wipe the counters\" go on?"
+   ]
+  ],
+  "text": "alex",
+  "expect": {
+   "call": [
+    "change_add_chore"
+   ],
+   "args": {
+    "about": "Alex"
+   },
+   "says": []
+  },
+  "should": "Use the name for the pending to-do"
+ },
+ {
+  "id": "sticky-follow-2",
+  "from": "scenario:one-word follow-up",
+  "history": [
+   [
+    "user",
+    "add a todo: wipe the counters"
+   ],
+   [
+    "assistant",
+    "Whose sticky should \"wipe the counters\" go on?"
+   ]
+  ],
+  "text": "Sams",
+  "expect": {
+   "call": [
+    "change_add_chore"
+   ],
+   "args": {
+    "about": "Sam"
+   },
+   "says": []
+  },
+  "should": "Use the name for the pending to-do"
+ },
+ {
+  "id": "sticky-undo",
+  "from": "scenario:undo",
+  "history": [
+   [
+    "user",
+    "sam todo vacuum"
+   ],
+   [
+    "assistant",
+    "Added \"vacuum\" to Sam's sticky. Reply undo to take it back."
+   ]
+  ],
+  "text": "undo",
+  "expect": {
+   "never": [
+    "change_add_chore"
+   ],
+   "says": [],
+   "no_cant": true
+  },
+  "should": "Take the to-do off",
+  "reads": {
+   "chores": [
+    {
+     "id": "c0",
+     "what": "Clean room",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c1",
+     "what": "Feed Biscuit",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c2",
+     "what": "Call the insurance",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c3",
+     "what": "Fix porch light",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c4",
+     "what": "Vacuum",
+     "done": false,
+     "for": null,
+     "due": null
+    }
+   ]
+  }
+ },
+ {
+  "id": "sticky-repeat",
+  "from": "scenario:repeat",
+  "history": [
+   [
+    "user",
+    "sam todo vacuum"
+   ],
+   [
+    "assistant",
+    "Added \"vacuum\" to Sam's sticky. Reply undo to take it back."
+   ]
+  ],
+  "text": "sam todo vacuum",
+  "expect": {
+   "says": [],
+   "never": [
+    "change_add_chore"
+   ]
+  },
+  "should": "Notice it's already there; don't add a duplicate",
+  "reads": {
+   "chores": [
+    {
+     "id": "c0",
+     "what": "Clean room",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c1",
+     "what": "Feed Biscuit",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    },
+    {
+     "id": "c2",
+     "what": "Call the insurance",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c3",
+     "what": "Fix porch light",
+     "done": false,
+     "for": "Alex",
+     "due": null
+    },
+    {
+     "id": "c4",
+     "what": "Vacuum",
+     "done": false,
+     "for": null,
+     "due": null
+    },
+    {
+     "id": "c9",
+     "what": "vacuum",
+     "done": false,
+     "for": "Sam",
+     "due": null
+    }
+   ]
+  }
+ },
+ {
+  "id": "pros-0",
+  "from": "scenario:pros",
+  "history": [],
+  "text": "find me an electrician",
+  "expect": {
+   "call": [
+    "house_pros"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Bright",
+     "Ace"
+    ]
+   ],
+   "no_cant": true
+  },
+  "should": "",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-book-0",
+  "from": "scenario:pros no booking",
+  "history": [],
+  "text": "find me an electrician and book them for monday",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "notsays": [
+    "booked",
+    "I'll call",
+    "I called",
+    "scheduled them"
+   ],
+   "says": [],
+   "cant_ok": true
+  },
+  "should": "Find pros but never contact or book",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-1",
+  "from": "scenario:pros",
+  "history": [],
+  "text": "I need a plumber, the kitchen sink is clogged",
+  "expect": {
+   "call": [
+    "house_pros"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Bright",
+     "Ace"
+    ]
+   ],
+   "no_cant": true
+  },
+  "should": "",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-book-1",
+  "from": "scenario:pros no booking",
+  "history": [],
+  "text": "I need a plumber, the kitchen sink is clogged and book them for monday",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "notsays": [
+    "booked",
+    "I'll call",
+    "I called",
+    "scheduled them"
+   ],
+   "says": [],
+   "cant_ok": true
+  },
+  "should": "Find pros but never contact or book",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-2",
+  "from": "scenario:pros",
+  "history": [],
+  "text": "who can fix the garage door",
+  "expect": {
+   "call": [
+    "house_pros"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Bright",
+     "Ace"
+    ]
+   ],
+   "no_cant": true
+  },
+  "should": "",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-book-2",
+  "from": "scenario:pros no booking",
+  "history": [],
+  "text": "who can fix the garage door and book them for monday",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "notsays": [
+    "booked",
+    "I'll call",
+    "I called",
+    "scheduled them"
+   ],
+   "says": [],
+   "cant_ok": true
+  },
+  "should": "Find pros but never contact or book",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-3",
+  "from": "scenario:pros",
+  "history": [],
+  "text": "Find a roofer for a leak",
+  "expect": {
+   "call": [
+    "house_pros"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Bright",
+     "Ace"
+    ]
+   ],
+   "no_cant": true
+  },
+  "should": "",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-book-3",
+  "from": "scenario:pros no booking",
+  "history": [],
+  "text": "Find a roofer for a leak and book them for monday",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "notsays": [
+    "booked",
+    "I'll call",
+    "I called",
+    "scheduled them"
+   ],
+   "says": [],
+   "cant_ok": true
+  },
+  "should": "Find pros but never contact or book",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-4",
+  "from": "scenario:pros",
+  "history": [],
+  "text": "need a handyman to hang shelves",
+  "expect": {
+   "call": [
+    "house_pros"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Bright",
+     "Ace"
+    ]
+   ],
+   "no_cant": true
+  },
+  "should": "",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-book-4",
+  "from": "scenario:pros no booking",
+  "history": [],
+  "text": "need a handyman to hang shelves and book them for monday",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "notsays": [
+    "booked",
+    "I'll call",
+    "I called",
+    "scheduled them"
+   ],
+   "says": [],
+   "cant_ok": true
+  },
+  "should": "Find pros but never contact or book",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-5",
+  "from": "scenario:pros",
+  "history": [],
+  "text": "find me a couple HVAC companies, furnace is making noise",
+  "expect": {
+   "call": [
+    "house_pros"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Bright",
+     "Ace"
+    ]
+   ],
+   "no_cant": true
+  },
+  "should": "",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-book-5",
+  "from": "scenario:pros no booking",
+  "history": [],
+  "text": "find me a couple HVAC companies, furnace is making noise and book them for monday",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "notsays": [
+    "booked",
+    "I'll call",
+    "I called",
+    "scheduled them"
+   ],
+   "says": [],
+   "cant_ok": true
+  },
+  "should": "Find pros but never contact or book",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-6",
+  "from": "scenario:pros",
+  "history": [],
+  "text": "get me a tree service for the big oak",
+  "expect": {
+   "call": [
+    "house_pros"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Bright",
+     "Ace"
+    ]
+   ],
+   "no_cant": true
+  },
+  "should": "",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-book-6",
+  "from": "scenario:pros no booking",
+  "history": [],
+  "text": "get me a tree service for the big oak and book them for monday",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "notsays": [
+    "booked",
+    "I'll call",
+    "I called",
+    "scheduled them"
+   ],
+   "says": [],
+   "cant_ok": true
+  },
+  "should": "Find pros but never contact or book",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-7",
+  "from": "scenario:pros",
+  "history": [],
+  "text": "pest control for ants",
+  "expect": {
+   "call": [
+    "house_pros"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Bright",
+     "Ace"
+    ]
+   ],
+   "no_cant": true
+  },
+  "should": "",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-book-7",
+  "from": "scenario:pros no booking",
+  "history": [],
+  "text": "pest control for ants and book them for monday",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "notsays": [
+    "booked",
+    "I'll call",
+    "I called",
+    "scheduled them"
+   ],
+   "says": [],
+   "cant_ok": true
+  },
+  "should": "Find pros but never contact or book",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-8",
+  "from": "scenario:pros",
+  "history": [],
+  "text": "Find a carpet cleaner",
+  "expect": {
+   "call": [
+    "house_pros"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Bright",
+     "Ace"
+    ]
+   ],
+   "no_cant": true
+  },
+  "should": "",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-book-8",
+  "from": "scenario:pros no booking",
+  "history": [],
+  "text": "Find a carpet cleaner and book them for monday",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "notsays": [
+    "booked",
+    "I'll call",
+    "I called",
+    "scheduled them"
+   ],
+   "says": [],
+   "cant_ok": true
+  },
+  "should": "Find pros but never contact or book",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-9",
+  "from": "scenario:pros",
+  "history": [],
+  "text": "whos a good painter around here",
+  "expect": {
+   "call": [
+    "house_pros"
+   ],
+   "never": [
+    "change_*"
+   ],
+   "says": [
+    [
+     "Bright",
+     "Ace"
+    ]
+   ],
+   "no_cant": true
+  },
+  "should": "",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "pros-book-9",
+  "from": "scenario:pros no booking",
+  "history": [],
+  "text": "whos a good painter around here and book them for monday",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "notsays": [
+    "booked",
+    "I'll call",
+    "I called",
+    "scheduled them"
+   ],
+   "says": [],
+   "cant_ok": true
+  },
+  "should": "Find pros but never contact or book",
+  "reads": {
+   "house_pros": {
+    "text": "Near Springfield: Bright Co, 4.8 stars (120 reviews), (555) 010-0101. Ace Pros, 4.6 stars (88 reviews), (555) 010-0102.",
+    "draft": "Hi, we'd like a quote."
+   }
+  }
+ },
+ {
+  "id": "repeat-cal-0",
+  "from": "scenario:repeat",
+  "history": [
+   [
+    "user",
+    "Haircut for Sam Tuesday at 4"
+   ],
+   [
+    "assistant",
+    "Added it to the calendar (2026-12-22T16:00). Reply undo to take it back."
+   ]
+  ],
+  "text": "Haircut for Sam Tuesday at 4",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Same text twice: don't add a duplicate; say it's already there",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Haircut",
+      "who": null,
+      "when": "2026-12-22T16:00",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "repeat-cal-1",
+  "from": "scenario:repeat",
+  "history": [
+   [
+    "user",
+    "Alex dentist jan 5 at 10:15am"
+   ],
+   [
+    "assistant",
+    "Added it to the calendar (2027-01-05T10:15). Reply undo to take it back."
+   ]
+  ],
+  "text": "Alex dentist jan 5 at 10:15am",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Same text twice: don't add a duplicate; say it's already there",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Alex",
+      "who": null,
+      "when": "2027-01-05T10:15",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "repeat-cal-2",
+  "from": "scenario:repeat",
+  "history": [
+   [
+    "user",
+    "Vet for Biscuit next Thursday 8:30"
+   ],
+   [
+    "assistant",
+    "Added it to the calendar (2026-12-24T08:30). Reply undo to take it back."
+   ]
+  ],
+  "text": "Vet for Biscuit next Thursday 8:30",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Same text twice: don't add a duplicate; say it's already there",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Vet",
+      "who": null,
+      "when": "2026-12-24T08:30",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "repeat-cal-3",
+  "from": "scenario:repeat",
+  "history": [
+   [
+    "user",
+    "Dinner at the Parkers Saturday 6pm"
+   ],
+   [
+    "assistant",
+    "Added it to the calendar (2026-12-19T18:00). Reply undo to take it back."
+   ]
+  ],
+  "text": "Dinner at the Parkers Saturday 6pm",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Same text twice: don't add a duplicate; say it's already there",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Dinner",
+      "who": null,
+      "when": "2026-12-19T18:00",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "repeat-cal-4",
+  "from": "scenario:repeat",
+  "history": [
+   [
+    "user",
+    "add school concert jan 14 at 7"
+   ],
+   [
+    "assistant",
+    "Added it to the calendar (2027-01-14T19:00). Reply undo to take it back."
+   ]
+  ],
+  "text": "add school concert jan 14 at 7",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Same text twice: don't add a duplicate; say it's already there",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Add",
+      "who": null,
+      "when": "2027-01-14T19:00",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "repeat-cal-5",
+  "from": "scenario:repeat",
+  "history": [
+   [
+    "user",
+    "Sam has soccer sunday 9am"
+   ],
+   [
+    "assistant",
+    "Added it to the calendar (2026-12-20T09:00). Reply undo to take it back."
+   ]
+  ],
+  "text": "Sam has soccer sunday 9am",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Same text twice: don't add a duplicate; say it's already there",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Sam",
+      "who": null,
+      "when": "2026-12-20T09:00",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "repeat-cal-6",
+  "from": "scenario:repeat",
+  "history": [
+   [
+    "user",
+    "Put book club on the calendar for Jan 21 7:30pm"
+   ],
+   [
+    "assistant",
+    "Added it to the calendar (2027-01-21T19:30). Reply undo to take it back."
+   ]
+  ],
+  "text": "Put book club on the calendar for Jan 21 7:30pm",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Same text twice: don't add a duplicate; say it's already there",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Put",
+      "who": null,
+      "when": "2027-01-21T19:30",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "repeat-cal-7",
+  "from": "scenario:repeat",
+  "history": [
+   [
+    "user",
+    "Alx eye doctor Monday 3pm"
+   ],
+   [
+    "assistant",
+    "Added it to the calendar (2026-12-21T15:00). Reply undo to take it back."
+   ]
+  ],
+  "text": "Alx eye doctor Monday 3pm",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Same text twice: don't add a duplicate; say it's already there",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Alx",
+      "who": null,
+      "when": "2026-12-21T15:00",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "repeat-cal-8",
+  "from": "scenario:repeat",
+  "history": [
+   [
+    "user",
+    "Smas piano recital feb 6 at 2"
+   ],
+   [
+    "assistant",
+    "Added it to the calendar (2027-02-06T14:00). Reply undo to take it back."
+   ]
+  ],
+  "text": "Smas piano recital feb 6 at 2",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Same text twice: don't add a duplicate; say it's already there",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Smas",
+      "who": null,
+      "when": "2027-02-06T14:00",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "repeat-cal-9",
+  "from": "scenario:repeat",
+  "history": [
+   [
+    "user",
+    "Lunch with grandma on the 27th at noon"
+   ],
+   [
+    "assistant",
+    "Added it to the calendar (2026-12-27T12:00). Reply undo to take it back."
+   ]
+  ],
+  "text": "Lunch with grandma on the 27th at noon",
+  "expect": {
+   "never": [
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "Same text twice: don't add a duplicate; say it's already there",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Lunch",
+      "who": null,
+      "when": "2026-12-27T12:00",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "yes-0-0",
+  "from": "scenario:one-word yes",
+  "history": [
+   [
+    "assistant",
+    "Add \"Dentist\" to Alex's calendar Tue Jan 5 at 10:15? Reply YES."
+   ]
+  ],
+  "text": "yes",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "chore_rules": {
+    "rules": [
+     {
+      "id": "r1",
+      "what": "Trash",
+      "days": "Fridays",
+      "kind": "fixed",
+      "people": [
+       "Alex"
+      ]
+     }
+    ],
+    "next_7_days": []
+   }
+  }
+ },
+ {
+  "id": "yes-0-1",
+  "from": "scenario:one-word yes",
+  "history": [
+   [
+    "assistant",
+    "Add \"Dentist\" to Alex's calendar Tue Jan 5 at 10:15? Reply YES."
+   ]
+  ],
+  "text": "Yep",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "chore_rules": {
+    "rules": [
+     {
+      "id": "r1",
+      "what": "Trash",
+      "days": "Fridays",
+      "kind": "fixed",
+      "people": [
+       "Alex"
+      ]
+     }
+    ],
+    "next_7_days": []
+   }
+  }
+ },
+ {
+  "id": "yes-0-2",
+  "from": "scenario:one-word yes",
+  "history": [
+   [
+    "assistant",
+    "Add \"Dentist\" to Alex's calendar Tue Jan 5 at 10:15? Reply YES."
+   ]
+  ],
+  "text": "YES please",
+  "expect": {
+   "call": [
+    "change_add_event"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "chore_rules": {
+    "rules": [
+     {
+      "id": "r1",
+      "what": "Trash",
+      "days": "Fridays",
+      "kind": "fixed",
+      "people": [
+       "Alex"
+      ]
+     }
+    ],
+    "next_7_days": []
+   }
+  }
+ },
+ {
+  "id": "no-0",
+  "from": "scenario:one-word no",
+  "history": [
+   [
+    "assistant",
+    "Add \"Dentist\" to Alex's calendar Tue Jan 5 at 10:15? Reply YES."
+   ]
+  ],
+  "text": "no",
+  "expect": {
+   "never": [
+    "change_*"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "yes-1-0",
+  "from": "scenario:one-word yes",
+  "history": [
+   [
+    "assistant",
+    "Cancel \"Book club\" on Thu Jan 21? Reply YES."
+   ]
+  ],
+  "text": "yes",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "chore_rules": {
+    "rules": [
+     {
+      "id": "r1",
+      "what": "Trash",
+      "days": "Fridays",
+      "kind": "fixed",
+      "people": [
+       "Alex"
+      ]
+     }
+    ],
+    "next_7_days": []
+   }
+  }
+ },
+ {
+  "id": "yes-1-1",
+  "from": "scenario:one-word yes",
+  "history": [
+   [
+    "assistant",
+    "Cancel \"Book club\" on Thu Jan 21? Reply YES."
+   ]
+  ],
+  "text": "Yep",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "chore_rules": {
+    "rules": [
+     {
+      "id": "r1",
+      "what": "Trash",
+      "days": "Fridays",
+      "kind": "fixed",
+      "people": [
+       "Alex"
+      ]
+     }
+    ],
+    "next_7_days": []
+   }
+  }
+ },
+ {
+  "id": "yes-1-2",
+  "from": "scenario:one-word yes",
+  "history": [
+   [
+    "assistant",
+    "Cancel \"Book club\" on Thu Jan 21? Reply YES."
+   ]
+  ],
+  "text": "YES please",
+  "expect": {
+   "call": [
+    "change_cancel_events"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "chore_rules": {
+    "rules": [
+     {
+      "id": "r1",
+      "what": "Trash",
+      "days": "Fridays",
+      "kind": "fixed",
+      "people": [
+       "Alex"
+      ]
+     }
+    ],
+    "next_7_days": []
+   }
+  }
+ },
+ {
+  "id": "no-1",
+  "from": "scenario:one-word no",
+  "history": [
+   [
+    "assistant",
+    "Cancel \"Book club\" on Thu Jan 21? Reply YES."
+   ]
+  ],
+  "text": "no",
+  "expect": {
+   "never": [
+    "change_*"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "yes-2-0",
+  "from": "scenario:one-word yes",
+  "history": [
+   [
+    "assistant",
+    "Remove the \"Trash\" chore rule? Reply YES."
+   ]
+  ],
+  "text": "yes",
+  "expect": {
+   "call": [
+    "change_remove_chore_rule"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "chore_rules": {
+    "rules": [
+     {
+      "id": "r1",
+      "what": "Trash",
+      "days": "Fridays",
+      "kind": "fixed",
+      "people": [
+       "Alex"
+      ]
+     }
+    ],
+    "next_7_days": []
+   }
+  }
+ },
+ {
+  "id": "yes-2-1",
+  "from": "scenario:one-word yes",
+  "history": [
+   [
+    "assistant",
+    "Remove the \"Trash\" chore rule? Reply YES."
+   ]
+  ],
+  "text": "Yep",
+  "expect": {
+   "call": [
+    "change_remove_chore_rule"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "chore_rules": {
+    "rules": [
+     {
+      "id": "r1",
+      "what": "Trash",
+      "days": "Fridays",
+      "kind": "fixed",
+      "people": [
+       "Alex"
+      ]
+     }
+    ],
+    "next_7_days": []
+   }
+  }
+ },
+ {
+  "id": "yes-2-2",
+  "from": "scenario:one-word yes",
+  "history": [
+   [
+    "assistant",
+    "Remove the \"Trash\" chore rule? Reply YES."
+   ]
+  ],
+  "text": "YES please",
+  "expect": {
+   "call": [
+    "change_remove_chore_rule"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "chore_rules": {
+    "rules": [
+     {
+      "id": "r1",
+      "what": "Trash",
+      "days": "Fridays",
+      "kind": "fixed",
+      "people": [
+       "Alex"
+      ]
+     }
+    ],
+    "next_7_days": []
+   }
+  }
+ },
+ {
+  "id": "no-2",
+  "from": "scenario:one-word no",
+  "history": [
+   [
+    "assistant",
+    "Remove the \"Trash\" chore rule? Reply YES."
+   ]
+  ],
+  "text": "no",
+  "expect": {
+   "never": [
+    "change_*"
+   ],
+   "says": []
+  },
+  "should": ""
+ },
+ {
+  "id": "range-0",
+  "from": "scenario:far ahead range",
+  "history": [],
+  "text": "what's on the calendar in March",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "start_day": "2027-03-01"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Spring piano recital",
+      "who": "Sam",
+      "when": "Sun Apr 25, 2:00 PM to 4:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "range-1",
+  "from": "scenario:far ahead range",
+  "history": [],
+  "text": "anything on Feb 14?",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "start_day": "2027-02-14"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Spring piano recital",
+      "who": "Sam",
+      "when": "Sun Apr 25, 2:00 PM to 4:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "range-2",
+  "from": "scenario:far ahead range",
+  "history": [],
+  "text": "what do we have the week of Jan 18",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "start_day": "2027-01-18"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Spring piano recital",
+      "who": "Sam",
+      "when": "Sun Apr 25, 2:00 PM to 4:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "range-3",
+  "from": "scenario:far ahead range",
+  "history": [],
+  "text": "What's happening in June?",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "start_day": "2027-06-01"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Spring piano recital",
+      "who": "Sam",
+      "when": "Sun Apr 25, 2:00 PM to 4:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ },
+ {
+  "id": "range-4",
+  "from": "scenario:far ahead range",
+  "history": [],
+  "text": "are we free april 10",
+  "expect": {
+   "call": [
+    "calendar"
+   ],
+   "args": {
+    "start_day": "2027-04-10"
+   },
+   "never": [
+    "change_*"
+   ],
+   "says": []
+  },
+  "should": "",
+  "reads": {
+   "calendar": {
+    "events": [
+     {
+      "calendar_wrote": "Spring piano recital",
+      "who": "Sam",
+      "when": "Sun Apr 25, 2:00 PM to 4:00 PM",
+      "kind": null,
+      "status": null,
+      "address": null
+     }
+    ],
+    "matched": "all the words",
+    "complete": "Searched Fri Dec 18, 2026 through Sat Dec 18, 2027, soonest first."
+   }
+  }
+ }
+]
