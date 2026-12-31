@@ -108,6 +108,18 @@ class HouseholdTimers:
                 session.add(HouseholdTimerTextRecord(timer_id=row.id, member_id=member))
         return Timer(row.id, row.label, row.seconds, row.ends_at)
 
+    async def texts_to(self, timer_id: UUID) -> list[UUID]:
+        """The people a timer will still text when it ends."""
+
+        async with self._sessions() as session:
+            rows = await session.scalars(
+                select(HouseholdTimerTextRecord.member_id).where(
+                    HouseholdTimerTextRecord.timer_id == timer_id,
+                    HouseholdTimerTextRecord.outcome.is_(None),
+                )
+            )
+            return list(rows)
+
     async def people(self, business_id: UUID) -> list[tuple[UUID, str]]:
         """Who a timer can be for: each person (not a pet or the family), in order."""
 

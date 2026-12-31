@@ -2080,20 +2080,26 @@ class StopTimer(_Small, _Change):
             return "Those timers had already stopped.", []
         names = ", ".join(f'"{t.label}"' for t in stopped)
         # Undo starts each again with the time it had left (one already ringing stays off).
-        left: list[JsonValue] = [[t.label, self._timers.left(t)] for t in stopped]
+        left: list[JsonValue] = [
+            [t.label, self._timers.left(t), [str(m) for m in await self._timers.texts_to(t.id)]]
+            for t in stopped
+        ]
         return f"Stopped the {names} timer{'s' * (len(stopped) > 1)}.", left
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
         household = UUID(str(business.business_id))
         again = []
         for entry in made if isinstance(made, list) else []:
-            if not isinstance(entry, list) or len(entry) != 2:
+            if not isinstance(entry, list) or len(entry) not in (2, 3):
                 continue
             label, seconds = str(entry[0]), int(str(entry[1]))
+            texts = entry[2] if len(entry) == 3 and isinstance(entry[2], list) else []
             if seconds < 1:
                 continue
             try:
-                await self._timers.start(household, label, seconds, by="Text")
+                await self._timers.start(
+                    household, label, seconds, by="Text", text_to=[UUID(str(m)) for m in texts]
+                )
             except TimerError as error:
                 return str(error)
             again.append(f'"{label}" ({_length(seconds)} left)')
