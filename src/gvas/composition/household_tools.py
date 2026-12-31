@@ -192,6 +192,9 @@ If anyone asks your name, you are Oma.
   is ("no it's mine", "not the family", "No I'm working not the family"),
   use change_move_event (`to` "me" for the texter's own); never cancel or
   delete it and add it again.
+- To move an event to another day or time on the same calendar ("move it to
+  Thursday", "make it 7", "push that to Monday"), use change_reschedule_event;
+  never cancel or delete it and add it again.
 - New events: with no end or length given, leave `end` null (an hour, or one
   day); never ask how long. When the texter adds their own appointment (their
   dentist, doctor, haircut or meeting), work, shift, trip or time away and
@@ -3430,6 +3433,203 @@ class MoveEvent:
             ) from error
 
 
+_CLOCK = re.compile(r"(\d{1,2})(?::(\d{2}))?\s*(?:([ap])\.?\s*m?\.?)?", re.IGNORECASE)
+
+
+def _clock(value: str) -> time:
+    found = _CLOCK.fullmatch(value.strip())
+    hour, minute = (int(found[1]), int(found[2] or 0)) if found else (-1, 0)
+    if found and found[3]:
+        hour = hour % 12 + (12 if found[3].casefold() == "p" else 0) if 1 <= hour <= 12 else -1
+    if not (0 <= hour < 24 and 0 <= minute < 60):
+        raise OwnerChangeRefusedError("Say the new time, like 19:00.")
+    return time(hour, minute)
+
+
+class RescheduleEvent:
+    """Moves an event to a new day or time on the same calendar in one step
+    ("move it to Thursday", "make it 7"): the same Google event changes, so
+    nothing is left behind. "undo" puts it back. Someone else's calendar, or
+    other people on the event, ask YES first."""
+
+    sensitive = False
+    spec = OwnerAssistantTool(
+        "change_reschedule_event",
+        "Propose moving an event to a new day or time on the same calendar (\"move it to "
+        "Thursday\", \"make it 7\", \"push that to Monday\"). `title` is the event's name, "
+        "`day` the day it is on now (null: the next one ahead), `to_day` the new day (null "
+        "keeps its day), `to_time` the new start time as HH:MM, 24-hour (null keeps its "
+        "time). It keeps its length. When I listed several and asked which, pass the number "
+        "in `pick`.",
+        {"title": {"type": "string"},
+         "day": {"type": ["string", "null"], "description": "YYYY-MM-DD, or null."},
+         "to_day": {"type": ["string", "null"], "description": "YYYY-MM-DD, or null."},
+         "to_time": {"type": ["string", "null"], "description": "HH:MM, 24-hour, or null."},
+         "pick": {"type": ["integer", "null"]}},
+    )  # fmt: skip
+
+    def __init__(
+        self,
+        calendar: HouseholdCalendar,
+        events: HouseholdDisplayEvents | None,
+        editable: frozenset[str],
+        *,
+        asks_yes: Callable[[UUID], Awaitable[bool]] | None = None,
+        texter: Callable[[UUID], Awaitable[str | None]] | None = None,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._calendar = calendar
+        self._events = events
+        self._editable = editable
+        self._asks_yes = asks_yes
+        self._texter = texter
+        self._now = now
+
+    async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
+        if self._events is None:
+            raise OwnerChangeRefusedError("Moving events isn't set up yet.")
+        household = UUID(str(business.business_id))
+        zone = ZoneInfo(await self._calendar.time_zone(household))
+        today = self._now().astimezone(zone).date()
+        wanted = " ".join(str(args.get("title") or "").split())
+        if not wanted:
+            raise OwnerChangeRefusedError("Say which event to move.")
+        try:
+            first = date.fromisoformat(str(args["day"])[:10]) if args.get("day") else None
+            to_day = date.fromisoformat(str(args["to_day"])[:10]) if args.get("to_day") else None
+        except (TypeError, ValueError) as error:
+            raise OwnerChangeRefusedError("Say the day, like 2026-12-05.") from error
+        to_time = _clock(str(args["to_time"])) if args.get("to_time") else None
+        if to_day is None and to_time is None:
+            raise OwnerChangeRefusedError("Say the new day or time.")
+        if first is not None:
+            view = await self._calendar.view(household, first, first + timedelta(days=1))
+        else:
+            words = tuple(dict.fromkeys(wanted.casefold().split()))
+            view = await self._calendar.find(household, words, today, today + timedelta(days=366))
+        members = {member.id: member for member in view.members}
+        named = [e for e in view.events if e.external_id]
+        exact = [e for e in named if e.title.casefold() == wanted.casefold()]
+        found = exact or [e for e in named if wanted.casefold() in e.title.casefold()]
+        if first is None:
+            found = [e for e in found if _starts(e.start, zone).date() >= today]
+        if not found:
+            raise OwnerChangeRefusedError(f'I don\'t see "{wanted}" to move.')
+        mine = [
+            e for e in found
+            if (m := members.get(e.member_id)) is not None
+            and (m.is_group or may_edit_calendar(m.name, self._editable))
+        ]  # fmt: skip
+        if not mine:
+            names = sorted({members[e.member_id].name for e in found if e.member_id in members})
+            raise OwnerChangeRefusedError(f"I can't change {' or '.join(names)}'s calendar.")
+        mine.sort(key=lambda e: (_starts(e.start, zone), e.title))
+
+        def whose(event: DisplayEvent) -> str:
+            member = members[event.member_id]
+            return "the Family calendar" if member.is_group else f"{member.name}'s calendar"
+
+        if first is None:
+            mine = mine[:1]
+        elif len(mine) > 1:
+            pick = args.get("pick")
+            if not isinstance(pick, int) or not 1 <= pick <= len(mine):
+                listed = "; ".join(
+                    f'{n}) "{e.title}" ({whose(e)}, {_say_span(e.start, e.end, zone)})'
+                    for n, e in enumerate(mine, 1)
+                )
+                raise OwnerChangeRefusedError(
+                    f"I found {len(mine)}: {listed}. Which one? Reply with the number."
+                )
+            mine = [mine[pick - 1]]
+        [event] = mine
+        start, end = event.start, event.end
+        if not isinstance(start, datetime) or not isinstance(end, datetime):
+            if to_time is not None:
+                raise OwnerChangeRefusedError(
+                    f'"{event.title}" is all day; I can move it to another day.'
+                )
+            new_day = to_day or date.fromordinal(start.toordinal())
+            new_start: date | datetime = new_day
+            new_end: date | datetime = new_day + timedelta(days=end.toordinal() - start.toordinal())
+        else:
+            local = start.astimezone(zone)
+            new_day = to_day or local.date()
+            new_start = datetime.combine(
+                new_day, to_time or local.time().replace(tzinfo=None), zone
+            )
+            new_end = new_start + (end - start)
+        if new_start == start:
+            raise OwnerChangeRefusedError(f'"{event.title}" is already then.')
+        if not today <= new_day <= today + timedelta(days=366):
+            raise OwnerChangeRefusedError("Pick a day from today to a year ahead.")
+        member = members[event.member_id]
+        texter = await self._texter(household) if self._texter is not None else None
+        theirs = not member.is_group and (texter or "").casefold() != member.name.casefold()
+        guests = await self._events.others(household, member_id=event.member_id,
+                                           ref=event.external_id)  # fmt: skip
+        repeats = "_" in event.external_id
+        was, now = _say_span(start, end, zone), _say_span(new_start, new_end, zone)
+        summary = f'Move "{event.title}" on {whose(event)} from {was} to {now}?'
+        if repeats:
+            summary += " It repeats: only this one moves, the others stay."
+        if guests:
+            summary += " Other people are on it."
+        return OwnerChangePlan(
+            summary=summary,
+            arguments={"title": event.title, "calendar": whose(event),
+                       "member": str(event.member_id), "ref": event.external_id,
+                       "start": start.isoformat(), "end": end.isoformat(),
+                       "to_start": new_start.isoformat(), "to_end": new_end.isoformat(),
+                       "was": was, "now": now, "repeats": repeats,
+                       "ask": theirs or guests},
+        )  # fmt: skip
+
+    def asks_first(self, plan: OwnerChangePlan) -> bool:
+        """Someone else's calendar, or other people on the event: YES first."""
+
+        return bool(plan.arguments.get("ask"))
+
+    async def instant(self, business: BusinessRecord) -> bool:
+        return self._asks_yes is None or not await self._asks_yes(UUID(str(business.business_id)))
+
+    async def apply(self, business: BusinessRecord, arguments: Mapping[str, JsonValue]) -> str:
+        said, _ = await self.apply_now(business, arguments)
+        return said
+
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
+        await self._move(business, arguments, "to_start", "to_end")
+        said = (
+            f'Moved "{arguments["title"]}" on {arguments["calendar"]} from '
+            f"{arguments['was']} to {arguments['now']}."
+        )
+        if arguments.get("repeats"):
+            said += " Only this one moved; the other repeats stay."
+        return said, dict(arguments)
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        if not isinstance(made, dict):
+            raise OwnerChangeRefusedError("Moving events isn't set up yet.")
+        await self._move(business, made, "start", "end")
+        return f'Moved "{made["title"]}" back to {made["was"]}.'
+
+    async def _move(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue], start: str, end: str
+    ) -> None:
+        if self._events is None:
+            raise OwnerChangeRefusedError("Moving events isn't set up yet.")
+        try:
+            await self._events.reschedule(
+                UUID(str(business.business_id)), member_id=UUID(str(arguments["member"])),
+                ref=str(arguments["ref"]), start=_moment(str(arguments[start])),
+                end=_moment(str(arguments[end])), by="Oma (text)",
+            )  # fmt: skip
+        except DisplayEventError as error:
+            raise OwnerChangeRefusedError(f"Google didn't take the move: {error}") from error
+
+
 def mom_bot_change_tools(
     sessions: async_sessionmaker[AsyncSession],
     *,
@@ -3495,6 +3695,14 @@ def mom_bot_change_tools(
             texter=texter,
             now=now,
         ),  # fmt: skip
+        RescheduleEvent(
+            HouseholdCalendar(sessions, clock=now),
+            display_events,
+            editable,
+            asks_yes=reminders.asks_yes,
+            texter=texter,
+            now=now,
+        ),
         *(
             tool(reminders, pictures)
             for tool in (

@@ -106,6 +106,11 @@ class EventWriter(Protocol):
         self, business_id: UUID, *, member_id: UUID | None, google_id: str
     ) -> None: ...
 
+    async def others(self, business_id: UUID, *, member_id: UUID | None, google_id: str) -> bool:
+        """Someone outside this calendar is on the event (guests, or another
+        organizer); True when Google can't say."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class AddedEvent:
@@ -233,6 +238,37 @@ class HouseholdDisplayEvents:
             raise DisplayEventError(str(error) or "Google didn't take the change.") from error
         await self._log(business_id, member_id, ref, "edit", was, by)
         return when
+
+    async def reschedule(
+        self,
+        business_id: UUID,
+        *,
+        member_id: UUID,
+        ref: str,
+        start: datetime | date,
+        end: datetime | date,
+        by: str,
+    ) -> None:
+        """Moves the event ``ref`` to a new day or time on the same calendar in
+        Google, keeping its title, place and notes; raises unless Google took it."""
+
+        row = await self._copy_row(business_id, member_id, ref)
+        zone = await self._reminders.zone(business_id)
+        try:
+            await self._writer.change(
+                business_id, member_id=member_id, google_id=ref, title=row.title,
+                start=start, end=end, time_zone=zone.key, location=row.location or "",
+                description=row.description or "",
+            )  # fmt: skip
+        except Exception as error:
+            raise DisplayEventError(str(error) or "Google didn't take the change.") from error
+        await self._log(business_id, member_id, ref, "edit", row.title, by)
+
+    async def others(self, business_id: UUID, *, member_id: UUID, ref: str) -> bool:
+        try:
+            return await self._writer.others(business_id, member_id=member_id, google_id=ref)
+        except Exception:
+            return True
 
     async def remove(self, business_id: UUID, *, member_id: UUID, ref: str, by: str) -> str:
         """Deletes an event from ``member_id``'s calendar in Google (it stays in

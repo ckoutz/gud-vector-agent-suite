@@ -656,7 +656,12 @@ class OwnerAssistant:
                 )
                 return refuse(name, args, refusal)
             instant = getattr(change, "instant", None)
-            if instant is not None and await instant(business):
+            asks_first = getattr(change, "asks_first", None)
+            if (
+                instant is not None
+                and await instant(business)
+                and not (asks_first is not None and asks_first(plan))
+            ):
                 try:
                     command = await self._apply_now(
                         business, change, plan, text, conversation_ref, batch

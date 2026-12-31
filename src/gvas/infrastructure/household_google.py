@@ -417,6 +417,29 @@ class HouseholdEventWriter:
             raise HouseholdEventsUnavailableError(_TRY_LATER)
         await self._copy_soon(business_id, calendar_id)
 
+    async def others(self, business_id: UUID, *, member_id: UUID | None, google_id: str) -> bool:
+        """Someone else is on the event: guests besides this calendar, or an
+        organizer who isn't it. True when Google can't be read (ask first)."""
+
+        credentials_ref, calendar_id = await self._link(business_id, member_id)
+        try:
+            token = await self._access_token(credentials_ref)
+            response = await self._client.get(
+                EVENTS_URL.format(calendar=quote(calendar_id, safe=""))
+                + f"/{quote(google_id, safe='')}",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=self._timeout,
+            )
+        except Exception:
+            return True
+        if response.status_code >= 400:
+            return True
+        event = response.json()
+        organizer = event.get("organizer") or {}
+        if organizer and not organizer.get("self"):
+            return True
+        return any(not guest.get("self") for guest in event.get("attendees") or ())
+
     async def remove(self, business_id: UUID, *, member_id: UUID | None, google_id: str) -> None:
         """Deletes an event from a member's (or the Family) calendar in Google.
         Google keeps it in the calendar's trash for 30 days."""

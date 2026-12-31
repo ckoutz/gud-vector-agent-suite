@@ -186,6 +186,11 @@ class PilotEventWriter:
                 )
             )
 
+    async def others(self, business_id: UUID, *, member_id: UUID | None, google_id: str) -> bool:
+        """Oma's own calendar has no guests."""
+
+        return False
+
     async def change(
         self,
         business_id: UUID,
