@@ -70,6 +70,23 @@ async def test_a_birthday_is_a_yearly_family_event_with_two_reminders_and_undo(
 
 
 @pytest.mark.asyncio
+async def test_a_yearly_date_already_there_is_not_added_twice(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory = postgres_session_factory
+    business_id, _ = await _household(factory, Clock(datetime(2026, 12, 1, 8, tzinfo=LA)))
+    tool = AddYearly(HouseholdReminders(factory), FakeEvents())
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    plan = await tool.prepare(business, {"what": "Cam's birthday", "month": 7, "day": 3})
+    await tool.apply_now(business, plan.arguments)
+    # Emily's long list named it again (12/28).
+    with pytest.raises(OwnerChangeRefusedError, match="already on July 3 every year"):
+        await tool.prepare(business, {"what": "cams Birthday", "month": 7, "day": 3})
+    assert await tool.prepare(business, {"what": "Cam's birthday", "month": 7, "day": 4})
+    assert await tool.prepare(business, {"what": "Mike's birthday", "month": 7, "day": 3})
+
+
+@pytest.mark.asyncio
 async def test_a_surprise_goes_on_the_texters_own_calendar_off_the_screen(
     postgres_session_factory: async_sessionmaker[AsyncSession],
 ) -> None:

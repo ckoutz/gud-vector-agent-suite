@@ -2749,6 +2749,10 @@ def _on(year: int, month: int, day: int) -> date:
 YEARLY_NUDGES = ((7, "is coming up on"), (1, "is almost here:"))
 
 
+def _words(title: str) -> list[str]:
+    return re.sub(r"[^\w\s]", "", title.casefold()).split()
+
+
 class AddYearly(_Small, _Change):
     """A birthday, anniversary or other yearly date: a yearly all-day event in
     Google (the Family calendar, or the texter's own when private or a surprise,
@@ -2785,6 +2789,14 @@ class AddYearly(_Small, _Change):
             date(2000, month, day)
         except (KeyError, TypeError, ValueError):
             raise OwnerChangeRefusedError("Say the month and day, like March 3.") from None
+        for kept_date in await self._reminders.yearly(household):
+            if (kept_date.month, kept_date.day) == (month, day) and _words(
+                kept_date.title
+            ) == _words(what):
+                raise OwnerChangeRefusedError(
+                    f'"{kept_date.title}" is already on {date(2000, month, day):%B} {day} '
+                    "every year, so I didn't add it again."
+                )
         today = datetime.now(zone).date()
         try:
             since = int(args.get("since") or 0) or None
