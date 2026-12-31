@@ -3508,12 +3508,11 @@ class RescheduleEvent:
             words = tuple(dict.fromkeys(wanted.casefold().split()))
             view = await self._calendar.find(household, words, today, today + timedelta(days=366))
         members = {member.id: member for member in view.members}
-        named = [
-            e for e in view.events
-            if e.external_id and (KEPT_OFF_SCREEN not in e.notes or e.member_id == SENDER.get())
-        ]  # fmt: skip
+        named = [e for e in view.events if e.external_id]
         exact = [e for e in named if e.title.casefold() == wanted.casefold()]
         found = exact or [e for e in named if wanted.casefold() in e.title.casefold()]
+        found = [e for e in found
+                 if KEPT_OFF_SCREEN not in e.notes or e.member_id == SENDER.get()]  # fmt: skip
         if first is None:
             found = [e for e in found if _starts(e.start, zone).date() >= today]
         if not found:
