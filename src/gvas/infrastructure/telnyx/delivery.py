@@ -101,29 +101,33 @@ def render_text(message: OutboundOwnerMessage) -> str:
 
 GSM_LIMIT = 1530
 UNICODE_LIMIT = 670
-_GSM_DOUBLE = frozenset("[]{}\\^~|€")
+_GSM = frozenset(
+    "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?"
+    "¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"
+)
+_GSM_DOUBLE = frozenset("\f^{}\\[~]|€")
+
+
+def _fits(text: str) -> bool:
+    if all(c in _GSM or c in _GSM_DOUBLE for c in text):
+        return len(text) + sum(c in _GSM_DOUBLE for c in text) <= GSM_LIMIT
+    return len(text.encode("utf-16-le")) // 2 <= UNICODE_LIMIT
 
 
 def fit_sms(text: str) -> str:
     """Cut a reply to what one long text can carry (10 parts), at a line when it can."""
 
-    unicode = any(ord(c) > 126 for c in text)
-    limit = UNICODE_LIMIT if unicode else GSM_LIMIT
-
-    def size(t: str) -> int:
-        return len(t) if unicode else len(t) + sum(c in _GSM_DOUBLE for c in t)
-
-    if size(text) <= limit:
+    if _fits(text):
         return text
     lines = text.split("\n")
     for kept in range(len(lines) - 1, 0, -1):
         cut = "\n".join(lines[:kept]) + f"\n...and {len(lines) - kept} more lines."
-        if size(cut) <= limit:
+        if _fits(cut):
             return cut
-    cut = text[: limit - 3]
-    while size(cut) > limit - 3:
+    cut = text[:GSM_LIMIT]
+    while not _fits(cut + "..."):
         cut = cut[:-1]
-    return cut.rsplit(" ", 1)[0] + "..."
+    return (cut.rsplit(" ", 1)[0] or cut) + "..."
 
 
 def delivery_key(conversation_ref: ConversationRef, message: OutboundOwnerMessage) -> str:

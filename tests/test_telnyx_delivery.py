@@ -319,6 +319,12 @@ def test_a_reply_too_long_for_one_text_is_cut_at_a_line_and_says_how_many_more()
     curly = "\u201cMallory\u2019s birthday\u201d " * 40
     assert len(fit_sms(curly)) <= 670
     assert fit_sms(curly).endswith("...")
+    renee = "\n".join(["Added Ren\u00e9e's birthday every May 1."] * 30)
+    assert fit_sms(renee) == renee  # é is plain text, not unicode
+    cakes = "\n".join(["\U0001f382 Mallory's birthday"] * 60)
+    assert len(fit_sms(cakes).encode("utf-16-le")) // 2 <= 670  # an emoji is 2 units
+    morning = "\n".join(["Soccer at 9 AM, Family."] * 70) + "\nSunny \u2600\ufe0f"
+    assert len(fit_sms(morning)) > 670  # the cut text is plain, so the plain limit applies
 
 
 @pytest.mark.asyncio
