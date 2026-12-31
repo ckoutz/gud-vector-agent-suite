@@ -12,8 +12,8 @@ web and worker services); nothing was changed to write this.
 - **No real keys in chat.** Keys live in Railway variables and Devin secrets only.
   One-time codes (iPad pairing, Claude connector) go through a secure prompt.
 - **Pilot not launched.** `GVAS_PILOT_ENABLED` and `GVAS_PILOT_PAYMENTS_LIVE` are off.
-- **Texts go only to Cameron and Emily, as set up.** Emily gets texts only because
-  she joined with her own code and replied YES. No one else is texted. Testing never
+- **Texts go only to the owner and the second member, as set up.** The second member gets texts only because
+  they joined with her own code and replied YES. No one else is texted. Testing never
   texts anyone.
 - **Google:** Oma writes only the event adds, moves and cancels asked for by text.
   Never test on the real family calendars.
@@ -51,7 +51,7 @@ Texts to one person stop with `consent --member <name> --revoke`.
 - **Counter iPad:** calendars with rings and day stickers, chores, stickies, the
   Pinboard (cards, pictures, screen saver), groceries, kitchen timers, flight, and
   Oma by voice.
-- **Oma by text (Cameron, and Emily since Dec 26):**
+- **Oma by text (the owner, and the second member since they joined):**
   - **Calendar:** add, move ("move it to Thursday", "make it 7") and cancel events,
     with undo.
   - **Lists and chores:** reminders, chores, to-dos on stickies, shopping, house
@@ -79,19 +79,19 @@ Texts to one person stop with `consent --member <name> --revoke`.
 - **[#233](https://github.com/ckoutz/gud-vector-agent-suite/pull/233), long-reply
   fit:** a reply too long for one text is cut at a line and says how many more.
   Review, tests and the full local suite pass. Its CI database check failed because
-  Postgres couldn't be downloaded. Waiting on Cameron: merge or wait.
+  Postgres couldn't be downloaded. Waiting on the owner: merge or wait.
 - **Connector stages 2 to 5:** a plan only, posted in Slack. Nothing gets built
-  without his go on each stage.
+  without the owner's go on each stage.
 - **Older open PRs not touched this round:** #187 and #97 here, and gudvector-site
   #60 to #63. Check them before merging; parts may already be on main.
 
 ## Known open problems
 
-- **Telnyx refusals:** 3 of Emily's replies were refused with HTTP 403 and no
+- **Telnyx refusals:** 3 replies to the second member were refused with HTTP 403 and no
   reason stored. One 3,181-character reply was refused with HTTP 400; #233 fixes
   that kind.
-- **Duplicates on Emily's list:** 4 birthdays that are already on Family, and extra
-  cake stickers. Not cleaned up, pending her say.
+- **Duplicates on the second member's list:** 4 birthdays that are already on Family, and extra
+  cake stickers. Not cleaned up, pending their say.
 - **Stickers:** Oma can't take a sticker off a day.
 - **Pictures:** a picture of an invitation can't always become a calendar event.
 - **Replay cases that fail every time, on main too:**
