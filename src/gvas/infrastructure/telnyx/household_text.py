@@ -13,6 +13,7 @@ from gvas.infrastructure.telnyx.delivery import (
     TelnyxDeliveryLedger,
     TelnyxMessageSender,
     TelnyxRoutingError,
+    fit_sms,
 )
 from gvas.infrastructure.telnyx.installations import TelnyxInstallation
 
@@ -46,6 +47,6 @@ class TelnyxHouseholdTexter:
             raise TelnyxRoutingError("that phone isn't allowed to text this household")
         await self._texts.send_text(
             CustomerTextRequest(
-                business_id=household, phone_number=phone, text=text, idempotency_key=key
+                business_id=household, phone_number=phone, text=fit_sms(text), idempotency_key=key
             )
         )
