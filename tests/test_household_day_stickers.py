@@ -9,7 +9,7 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gvas.composition.household_tools import AddDaySticker, SetYearlySticker
+from gvas.composition.household_tools import AddDaySticker, RemoveDaySticker, SetYearlySticker
 from gvas.domain.owner_assistant import OwnerChangeRefusedError
 from gvas.interfaces.http.household import create_household_display_router
 from gvas.scheduling.household.calendar import HouseholdCalendar
@@ -514,3 +514,45 @@ async def test_texting_the_bunny_on_the_first_of_every_month(
     reply, _ = await tool.apply_now(business, plan.arguments)
     (end,) = await days.stickers(business_id)
     assert (end.day, end.repeat) == (31, "month") and "starting " in reply
+
+
+@pytest.mark.asyncio
+async def test_texting_take_the_cake_off_a_day_names_it_and_undo_puts_it_back(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    factory, clock = postgres_session_factory, Clock(datetime(2026, 12, 29, 9, tzinfo=LA))
+    business_id, _ = await _household(factory, clock)
+    days = HouseholdDayStickers(factory, clock=clock)
+    business: Any = SimpleNamespace(business_id=business_id, timezone="America/Los_Angeles")
+    tool = RemoveDaySticker(HouseholdReminders(factory), days)
+    assert await tool.instant(business) is True
+    await days.add(business_id, date(2027, 1, 6), "cake", every_year=False)
+    tree = await days.add(business_id, date(2027, 1, 16), "tree", every_year=True)
+
+    plan = await tool.prepare(business, {"month": 1, "day": 6, "sticker": None})
+    assert plan.summary == "Take the sticker off Jan 6?"
+    said, made = await tool.apply_now(business, plan.arguments)
+    assert said == (
+        'Took the birthday cake sticker off Wed, Jan 6, 2027. Text "undo" to put it back.'
+    )
+    assert [s.month for s in await days.stickers(business_id)] == [1]
+    assert await tool.undo(business, made) == "Put the sticker back on the day."
+    assert sorted((s.month, s.day) for s in await days.stickers(business_id)) == [(1, 6), (1, 16)]
+
+    # A repeating one comes off just that day.
+    plan = await tool.prepare(business, {"month": 1, "day": 16, "sticker": "tree"})
+    said, made = await tool.apply_now(business, plan.arguments)
+    assert said == (
+        "Took the tree sticker off Sat, Jan 16, 2027. It stays on its other days. "
+        'Text "undo" to put it back.'
+    )
+    [kept] = [s for s in await days.stickers(business_id) if s.id == tree]
+    assert kept.skips == (date(2027, 1, 16),) and kept.on(date(2028, 1, 16))
+    await tool.undo(business, made)
+    [kept] = [s for s in await days.stickers(business_id) if s.id == tree]
+    assert kept.skips == ()
+
+    with pytest.raises(OwnerChangeRefusedError, match="doesn't have a sticker"):
+        await tool.prepare(business, {"month": 1, "day": 7})
+    with pytest.raises(OwnerChangeRefusedError, match="doesn't have that sticker"):
+        await tool.prepare(business, {"month": 1, "day": 6, "sticker": "tree"})
