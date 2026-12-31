@@ -4,6 +4,7 @@ router decides which). It can also take back an event it added, within
 UNDO_FOR. Each add, undo, change and delete is kept with the display link and
 the time."""
 
+import logging
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -22,6 +23,8 @@ from gvas.scheduling.household.records import (
     HouseholdMemberRecord,
 )
 from gvas.scheduling.household.reminders import HouseholdReminders, may_write_calendar
+
+logger = logging.getLogger(__name__)
 
 UNDO_FOR = timedelta(minutes=5)
 #: How long "Removed. Undo" can bring a status back (the screen offers it ~10 s).
@@ -94,17 +97,24 @@ class EventWriter(Protocol):
         *,
         member_id: UUID | None,
         google_id: str,
-        title: str,
+        title: str | None,
         start: datetime | date,
         end: datetime | date,
         time_zone: str,
-        location: str,
-        description: str,
-    ) -> None: ...
+        location: str | None,
+        description: str | None,
+    ) -> None:
+        """None leaves that field as it is in Google."""
+        ...
 
     async def remove(
         self, business_id: UUID, *, member_id: UUID | None, google_id: str
     ) -> None: ...
+
+    async def others(self, business_id: UUID, *, member_id: UUID | None, google_id: str) -> bool:
+        """Someone outside this calendar is on the event (guests, or another
+        organizer); True when Google can't say."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,6 +243,68 @@ class HouseholdDisplayEvents:
             raise DisplayEventError(str(error) or "Google didn't take the change.") from error
         await self._log(business_id, member_id, ref, "edit", was, by)
         return when
+
+    async def reschedule(
+        self,
+        business_id: UUID,
+        *,
+        member_id: UUID,
+        ref: str,
+        start: datetime | date,
+        end: datetime | date,
+        by: str,
+    ) -> None:
+        """Moves the event ``ref`` to a new day or time on the same calendar in
+        Google, keeping its title, place and notes; raises unless Google took it."""
+
+        row = await self._copy_row(business_id, member_id, ref)
+        zone = await self._reminders.zone(business_id)
+        try:
+            await self._writer.change(
+                business_id, member_id=member_id, google_id=ref, title=None, start=start,
+                end=end, time_zone=zone.key, location=None, description=None,
+            )  # fmt: skip
+        except Exception as error:
+            raise DisplayEventError(str(error) or "Google didn't take the change.") from error
+        try:
+            await self._retime(business_id, member_id, ref, start, end)
+        except Exception:
+            logger.warning("couldn't update the copy; the next sync brings it", exc_info=True)
+        await self._log(business_id, member_id, ref, "edit", row.title, by)
+
+    async def _retime(
+        self,
+        business_id: UUID,
+        member_id: UUID,
+        ref: str,
+        start: date | datetime,
+        end: date | datetime,
+    ) -> None:
+        """The copy shows the new time at once, so a follow-up ("make it 7")
+        starts from it; Google's next copy confirms it."""
+
+        timed = isinstance(start, datetime) and isinstance(end, datetime)
+        links = select(SchedulingExternalLinkRecord.id).where(
+            SchedulingExternalLinkRecord.business_id == business_id,
+            SchedulingExternalLinkRecord.resource_id == member_id,
+        )
+        async with self._sessions() as session, session.begin():
+            rows = await session.scalars(
+                select(SchedulingExternalEventRecord).where(
+                    SchedulingExternalEventRecord.external_id == ref,
+                    SchedulingExternalEventRecord.link_id.in_(links),
+                )
+            )
+            for row in rows:
+                row.all_day = not timed
+                row.starts_on, row.ends_on = (None, None) if timed else (start, end)
+                row.starts_at, row.ends_at = (start, end) if timed else (None, None)  # type: ignore[assignment]
+
+    async def others(self, business_id: UUID, *, member_id: UUID, ref: str) -> bool:
+        try:
+            return await self._writer.others(business_id, member_id=member_id, google_id=ref)
+        except Exception:
+            return True
 
     async def remove(self, business_id: UUID, *, member_id: UUID, ref: str, by: str) -> str:
         """Deletes an event from ``member_id``'s calendar in Google (it stays in

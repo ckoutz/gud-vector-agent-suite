@@ -39,6 +39,9 @@ class Writer:
     async def remove(self, business_id: UUID, *, member_id: UUID | None, google_id: str) -> None:
         self.removed.append((member_id, google_id))
 
+    async def others(self, business_id: UUID, *, member_id: UUID | None, google_id: str) -> bool:
+        return False
+
 
 @pytest.mark.asyncio
 async def test_screen_adds_events_and_undoes_only_its_own_within_five_minutes(
@@ -346,3 +349,46 @@ async def test_screen_takes_a_status_off_for_a_day_or_the_range_with_a_short_und
         assert (writer.added[-1]["title"], writer.added[-1]["start"], writer.added[-1]["end"]) == (
             "Working", date(2026, 12, 6), date(2026, 12, 13),
         )  # fmt: skip
+
+
+@pytest.mark.asyncio
+async def test_a_move_sends_only_the_new_times_and_the_copy_follows_at_once(
+    postgres_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from sqlalchemy import select
+
+    from gvas.scheduling.core.records import SchedulingExternalEventRecord
+    from test_household_calendar import household
+
+    factory = postgres_session_factory
+    clock = Clock(datetime(2026, 12, 5, 9, tzinfo=LA))
+    business_id, ids = await household(factory, clock)
+    async with factory() as session, session.begin():
+        session.add(
+            SchedulingExternalEventRecord(
+                id=uuid4(), link_id=ids["Cam"], external_id="g1", title="Dentist",
+                all_day=False, starts_at=datetime(2026, 12, 8, 14, tzinfo=LA),
+                ends_at=datetime(2026, 12, 8, 15, tzinfo=LA), location="1200 Main St",
+                description="Bring the card",
+            )
+        )  # fmt: skip
+    writer = Writer()
+    events = HouseholdDisplayEvents(factory, writer, clock=clock)
+    start, end = datetime(2026, 12, 10, 16, tzinfo=LA), datetime(2026, 12, 10, 17, tzinfo=LA)
+    await events.reschedule(business_id, member_id=ids["Cam"], ref="g1", start=start, end=end,
+                            by="Oma (text)")  # fmt: skip
+    [made] = writer.changed
+    assert (made["title"], made["location"], made["description"]) == (None, None, None)
+    assert (made["start"], made["end"]) == (start, end)
+    async with factory() as session:
+        row = await session.scalar(
+            select(SchedulingExternalEventRecord).where(
+                SchedulingExternalEventRecord.external_id == "g1"
+            )
+        )
+    assert row is not None and (row.starts_at, row.ends_at) == (start, end)
+    assert (row.title, row.location, row.description) == (
+        "Dentist",
+        "1200 Main St",
+        "Bring the card",
+    )
