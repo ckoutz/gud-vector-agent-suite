@@ -96,6 +96,7 @@ from gvas.scheduling.household.records import HouseholdReminderRecord, Household
 from gvas.scheduling.household.reminders import (
     MONTHLY,
     ONCE,
+    RANDOM_DAY,
     REPEATS,
     HouseholdReminders,
     LogEntry,
@@ -158,6 +159,10 @@ If anyone asks your name, you are Oma.
     date and time, which calendar or list, and any repeat, in one or two
     short lines (a change tool's reply says it; pass it on). If part of what
     they asked wasn't done, say which part.
+  - A reminder on a random day each month, or only on days they aren't
+    working, is change_add_random_day_reminder. When part of a request is
+    something no tool can do, never save something else and just say Done:
+    say which part you can't do and offer the closest thing, or ask.
   - Never say you can't when a tool can do it; if none can, say what you can
     do instead.
   - Before adding an event, look at that day's calendar; if it's already
@@ -891,6 +896,73 @@ class AddReminder(_Small, _Change):
         repeats = repeat_words(str(arguments["repeat"]), int(str(arguments["every"])))
         return (
             f'Done: I\'ll remind you "{arguments["what"]}" {_say(when, zone)}, {repeats}{kept}.',
+            str(made),
+        )
+
+    async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
+        if await self._reminders.cancel(UUID(str(business.business_id)), UUID(str(made))):
+            return "Took that reminder back."
+        return "That reminder is gone already."
+
+
+class AddRandomDayReminder(_Small, _Change):
+    spec = OwnerAssistantTool(
+        "change_add_random_day_reminder",
+        "Propose a monthly reminder just for the person texting, on a random day each month "
+        "they aren't working (an all-day Work, Working or Shift event on their own calendar), "
+        "never today or a day already past.",
+        {"what": {"type": "string", "description": "What to remind about."},
+         "at": {"type": "string",
+                "description": "Local time of day, HH:MM (e.g. 09:00); 09:00 if not said."}},
+    )  # fmt: skip
+
+    async def prepare(self, business: BusinessRecord, args: Mapping[str, Any]) -> OwnerChangePlan:
+        household, _ = await self.household(business)
+        what = " ".join(str(args.get("what") or "").split())
+        if not what:
+            raise OwnerChangeRefusedError("Say what the reminder is for.")
+        sender = SENDER.get()
+        if sender is None:
+            raise OwnerChangeRefusedError(
+                "I can only keep a random-day reminder for the person texting."
+            )
+        if not (
+            may_text((await self._reminders.names(household)).get(sender, ""))
+            or sender in {r.member_id for r in await self._reminders.recipients(household)}
+        ):
+            raise OwnerChangeRefusedError("I can't text you yet, so I can't keep this reminder.")
+        try:
+            at = time.fromisoformat(str(args.get("at") or "09:00"))
+        except ValueError as error:
+            raise OwnerChangeRefusedError("Say the time of day, like 9 AM.") from error
+        return OwnerChangePlan(
+            summary=f'Pick a random non-work day each month and remind you "{what}" at '
+                    f"{at:%-I:%M %p}, just for you?",
+            arguments={"what": what, "at": at.isoformat(timespec="minutes"),
+                       "private_to": str(sender)},
+        )  # fmt: skip
+
+    async def apply_now(
+        self, business: BusinessRecord, arguments: Mapping[str, JsonValue]
+    ) -> tuple[str, JsonValue]:
+        household, zone = await self.household(business)
+        whose, at = UUID(str(arguments["private_to"])), time.fromisoformat(str(arguments["at"]))
+        first = await self._reminders.next_random_day(household, whose, at=at, zone=zone)
+        if first is None:
+            raise OwnerChangeRefusedError(
+                "Every day for a year is a work day, so I can't pick one."
+            )
+        try:
+            made = await self._reminders.add(
+                household, title=str(arguments["what"]), due_at=first, repeat=RANDOM_DAY,
+                zone=zone, private_to=whose,
+            )  # fmt: skip
+        except ReminderError as error:
+            raise OwnerChangeRefusedError(str(error)) from error
+        return (
+            f"Done: I'll pick a random non-work day each month and remind you at {at:%-I:%M %p} "
+            f"(just for you). First one: {first.astimezone(zone):%a %b %-d}. The text will only "
+            f'say "{arguments["what"]}".',
             str(made),
         )
 
@@ -3851,6 +3923,7 @@ def mom_bot_change_tools(
     flights = HouseholdFlights(sessions, None, clock=now)
     return (
         AddReminder(reminders),
+        AddRandomDayReminder(reminders),
         SetReminderRepeat(reminders),
         RepeatAfterLog(reminders),
         AddChore(reminders, chores),

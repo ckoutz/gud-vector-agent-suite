@@ -4,8 +4,9 @@ a log records that something was done ("gave the dog his heartworm pill"). Neith
 is written to Google. Sending is the caller's port; this keeps the schedule."""
 
 import calendar
+import random
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from difflib import SequenceMatcher
@@ -18,6 +19,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from gvas.scheduling.core.records import SchedulingResourceRecord
+from gvas.scheduling.household.calendar import HouseholdCalendar
 from gvas.scheduling.household.records import (
     HouseholdChoreRuleRecord,
     HouseholdLogRecord,
@@ -28,11 +30,15 @@ from gvas.scheduling.household.records import (
     HouseholdTextConsentRecord,
     HouseholdYearlyRecord,
 )
+from gvas.scheduling.household.rules import WORKING
 
 #: No texts from 21:00 until 07:00 in the household's zone; they wait for 07:00.
 QUIET_HOURS = (time(21), time(7))
 ONCE, DAILY, WEEKLY, MONTHLY = "once", "daily", "weekly", "monthly"
 REPEATS = (ONCE, DAILY, WEEKLY, MONTHLY)
+#: Monthly, on a random day the person it's for isn't working (all-day work
+#: events on their own calendar), never today or a day already past.
+RANDOM_DAY = "random_day"
 TITLE_MAX = 120
 LOG_MAX = 240
 
@@ -144,6 +150,8 @@ def after_log(
 
 
 def repeat_words(repeat: str, every: int) -> str:
+    if repeat == RANDOM_DAY:
+        return "on a random non-work day each month"
     unit = {DAILY: "day", WEEKLY: "week", MONTHLY: "month"}.get(repeat)
     if unit is None:
         return "once"
@@ -241,9 +249,12 @@ class HouseholdReminders:
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         writes_all: bool = False,
+        choose: Callable[[Sequence[date]], date] = random.choice,
     ) -> None:
         self._sessions = sessions
         self._clock = clock
+        #: Picks a random-day reminder's day from the free ones.
+        self._choose = choose
         #: The pilot's own calendars: Oma may write to every member's.
         self._writes_all = writes_all
 
@@ -367,7 +378,7 @@ class HouseholdReminders:
             raise ReminderError("Say what the reminder is for.")
         if len(title) > TITLE_MAX:
             raise ReminderError(f"Keep the reminder under {TITLE_MAX} characters.")
-        if repeat not in REPEATS:
+        if repeat not in REPEATS and repeat != RANDOM_DAY:
             raise ReminderError(f"Repeat must be one of {', '.join(REPEATS)}.")
         if not 1 <= every <= 52:
             raise ReminderError("Repeat between every 1 and every 52.")
@@ -394,6 +405,55 @@ class HouseholdReminders:
                 )
             )
         return reminder_id
+
+    async def random_day(
+        self, business_id: UUID, member_id: UUID, *, after: date, at: time, zone: ZoneInfo
+    ) -> datetime | None:
+        """A random day of the month that holds ``after``'s next day, from that day on,
+        that ``member_id`` isn't working (an all-day work event on their own
+        calendar), at ``at``; None when every one is a work day."""
+
+        start = after + timedelta(days=1)
+        end = _month_day(start.year, start.month, 31) + timedelta(days=1)
+        view = await HouseholdCalendar(self._sessions, clock=self._clock).view(
+            business_id, start, end
+        )
+        working: set[date] = set()
+        for event in view.events:
+            if event.member_id != member_id or event.block != WORKING:
+                continue
+            day = event.start if not isinstance(event.start, datetime) else event.start.date()
+            while day < event.end:
+                working.add(day)
+                day += timedelta(days=1)
+        free = [
+            start + timedelta(days=n)
+            for n in range((end - start).days)
+            if start + timedelta(days=n) not in working
+        ]
+        if not free:
+            return None
+        return datetime.combine(self._choose(free), at, tzinfo=zone).astimezone(UTC)
+
+    async def next_random_day(
+        self,
+        business_id: UUID,
+        member_id: UUID,
+        *,
+        at: time,
+        zone: ZoneInfo,
+        after: date | None = None,
+    ) -> datetime | None:
+        """``random_day`` in the rest of ``after``'s month (today's by default),
+        else in a later month (a year at most)."""
+
+        after = after or self._clock().astimezone(zone).date()
+        for _ in range(13):
+            picked = await self.random_day(business_id, member_id, after=after, at=at, zone=zone)
+            if picked is not None:
+                return picked
+            after = _month_day(after.year, after.month, 31)
+        return None
 
     async def reminders(self, business_id: UUID, *, viewer: UUID | None = None) -> list[Reminder]:
         """Active reminders: the shared ones and the ``viewer``'s private ones."""
@@ -869,10 +929,22 @@ class HouseholdReminders:
                     )
                 )
             raise
-        following = next_due(
-            reminder.due_at, repeat=reminder.repeat, every=reminder.every,
-            anchor_day=reminder.anchor_day, zone=zone,
-        )  # fmt: skip
+        if reminder.repeat == RANDOM_DAY:
+            local = reminder.due_at.astimezone(zone)
+            whose = reminder.private_to or reminder.member_id
+            after = max(_month_day(local.year, local.month, 31), now.astimezone(zone).date())
+            following = (
+                await self.next_random_day(
+                    reminder.business_id, whose, after=after, at=local.time(), zone=zone
+                )
+                if whose
+                else None
+            )
+        else:
+            following = next_due(
+                reminder.due_at, repeat=reminder.repeat, every=reminder.every,
+                anchor_day=reminder.anchor_day, zone=zone,
+            )  # fmt: skip
         while following is not None and following <= now:
             following = next_due(
                 following, repeat=reminder.repeat, every=reminder.every,
