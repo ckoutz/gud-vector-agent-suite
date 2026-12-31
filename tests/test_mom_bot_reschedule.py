@@ -185,3 +185,11 @@ async def test_an_event_kept_off_the_screen_is_only_found_by_its_owner() -> None
         assert (await tool.prepare(BUSINESS, args)).arguments["ref"] == "secret"
     finally:
         SENDER.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_a_hidden_exact_match_never_falls_back_to_a_different_event() -> None:
+    hidden = replace(_timed(ALEX, "Party", 18, 17, "secret"), notes=KEPT_OFF_SCREEN)
+    tool = _tool([hidden, _timed(CAM, "Party planning", 18, 12, "plan")], FakeDisplay())
+    with pytest.raises(OwnerChangeRefusedError, match="I don't see"):
+        await tool.prepare(BUSINESS, {"title": "Party", "day": "2026-12-18", "to_time": "18:00"})
