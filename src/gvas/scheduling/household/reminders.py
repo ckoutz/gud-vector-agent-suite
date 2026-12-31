@@ -30,7 +30,7 @@ from gvas.scheduling.household.records import (
     HouseholdTextConsentRecord,
     HouseholdYearlyRecord,
 )
-from gvas.scheduling.household.rules import WORKING
+from gvas.scheduling.household.rules import is_work_title
 
 #: No texts from 21:00 until 07:00 in the household's zone; they wait for 07:00.
 QUIET_HOURS = (time(21), time(7))
@@ -415,17 +415,7 @@ class HouseholdReminders:
 
         start = after + timedelta(days=1)
         end = _month_day(start.year, start.month, 31) + timedelta(days=1)
-        view = await HouseholdCalendar(self._sessions, clock=self._clock).view(
-            business_id, start, end
-        )
-        working: set[date] = set()
-        for event in view.events:
-            if event.member_id != member_id or event.block != WORKING:
-                continue
-            day = event.start if not isinstance(event.start, datetime) else event.start.date()
-            while day < event.end:
-                working.add(day)
-                day += timedelta(days=1)
+        working = await self._work_days(business_id, member_id, start, end)
         free = [
             start + timedelta(days=n)
             for n in range((end - start).days)
@@ -434,6 +424,27 @@ class HouseholdReminders:
         if not free:
             return None
         return datetime.combine(self._choose(free), at, tzinfo=zone).astimezone(UTC)
+
+    async def _work_days(
+        self, business_id: UUID, member_id: UUID, start: date, end: date
+    ) -> set[date]:
+        """The days from ``start`` to ``end`` (exclusive) an all-day work event on
+        ``member_id``'s own calendar covers (``is_work_title``), work blocks on or not."""
+
+        view = await HouseholdCalendar(self._sessions, clock=self._clock).view(
+            business_id, start, end
+        )
+        working: set[date] = set()
+        for event in view.events:
+            if not (event.member_id == member_id and event.all_day):
+                continue
+            if not is_work_title(event.title) or isinstance(event.start, datetime):
+                continue
+            day = event.start
+            while isinstance(day, date) and day < event.end:
+                working.add(day)
+                day += timedelta(days=1)
+        return working
 
     async def next_random_day(
         self,
