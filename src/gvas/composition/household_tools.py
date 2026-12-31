@@ -6,7 +6,7 @@ calendar copy to read. Any channel that feeds owner messages can use it."""
 import calendar
 import logging
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Protocol
@@ -1310,6 +1310,18 @@ class AddChore(_Small, _Change):
         return "That to-do is gone already."
 
 
+def _timer_name(label: str) -> str:
+    """'"pasta" timer', but just '"Kitchen timer"' when its name says timer."""
+
+    return f'"{label}"' + ("" if label.lower().endswith("timer") else " timer")
+
+
+def _timers_named(labels: Sequence[str]) -> str:
+    if len(labels) == 1:
+        return _timer_name(labels[0])
+    return ", ".join(f'"{label}"' for label in labels) + " timers"
+
+
 def _length(seconds: int) -> str:
     hours, rest = divmod(seconds, 3600)
     minutes, secs = divmod(rest, 60)
@@ -2002,7 +2014,7 @@ class StartTimer(_Small, _Change):
         if note:
             arguments["text_note"] = note.strip()
         return OwnerChangePlan(
-            summary=f'Start a {_length(seconds)} "{label}" timer on the counter screen'
+            summary=f"Start a {_length(seconds)} {_timer_name(label)} on the counter screen"
             f"{texting}?{note}",
             arguments=arguments,
         )
@@ -2062,7 +2074,8 @@ class StartTimer(_Small, _Change):
         except TimerError as error:
             raise OwnerChangeRefusedError(str(error)) from error
         ends = timer.ends_at.astimezone(zone).strftime("%-I:%M %p")
-        said = f'"{timer.label}" timer started; it rings on the counter screen at {ends}'
+        when = f"in {_length(timer.seconds)}, at {ends}" if timer.seconds < 3600 else f"at {ends}"
+        said = f"{_timer_name(timer.label)} started; it rings on the counter screen {when}"
         if isinstance(names, list) and names:
             said += f" and texts {_said_names([str(n) for n in names])} then"
         said += "."
@@ -2073,7 +2086,9 @@ class StartTimer(_Small, _Change):
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
         timer_id, label = made if isinstance(made, list) else ("", "")
         stopped = await self._timers.stop(UUID(str(business.business_id)), UUID(str(timer_id)))
-        return f'Stopped the "{label}" timer.' if stopped else f'"{label}" had stopped already.'
+        if not stopped:
+            return f'"{label}" had stopped already.'
+        return f"Stopped the {_timer_name(str(label))}."
 
 
 #: Words in a timer's `for` meaning every person in the household.
@@ -2153,9 +2168,8 @@ class StopTimer(_Small, _Change):
             found = [t for t in found if t.label.lower() == label] or found
             if len(found) > 1:
                 raise OwnerChangeRefusedError(f"Which one: {' or '.join(t.label for t in found)}?")
-        names = ", ".join(f'"{t.label}"' for t in found)
         return OwnerChangePlan(
-            summary=f"Stop the {names} timer{'s' * (len(found) > 1)}?",
+            summary=f"Stop the {_timers_named([t.label for t in found])}?",
             arguments={"ids": [str(t.id) for t in found]},
         )
 
@@ -2172,13 +2186,12 @@ class StopTimer(_Small, _Change):
         ]
         if not stopped:
             return "Those timers had already stopped.", []
-        names = ", ".join(f'"{t.label}"' for t in stopped)
         # Undo starts each again with the time it had left (one already ringing stays off).
         left: list[JsonValue] = [
             [t.label, self._timers.left(t), [str(m) for m in await self._timers.texts_to(t.id)]]
             for t in stopped
         ]
-        return f"Stopped the {names} timer{'s' * (len(stopped) > 1)}.", left
+        return f"Stopped the {_timers_named([t.label for t in stopped])}.", left
 
     async def undo(self, business: BusinessRecord, made: JsonValue) -> str:
         household = UUID(str(business.business_id))

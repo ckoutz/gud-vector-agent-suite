@@ -82,6 +82,12 @@ async def test_screen_timers_count_down_on_every_screen_and_stop_once(
         assert len((await api.get(PATH, params=WEEK, headers=key(hall))).json()["timers"]) == 2
         assert (await api.delete(stop, headers=key(kitchen))).status_code == 204
         assert (await api.delete(stop, headers=key(kitchen))).status_code == 204
+        # The screen's quick check sees the stop at once.
+        quick = await api.get(PATH + "/timers", headers=key(hall))
+        assert [t["label"] for t in quick.json()] == ["Timer"]
+        assert quick.headers["cache-control"] == "no-store"
+        assert (await api.get(PATH + "/timers", headers=key(theirs))).json() == []
+        assert (await api.get(PATH + "/timers")).status_code == 401
 
         # A finished timer keeps ringing until stopped, then drops off after 30 minutes.
         now[0] = start + timedelta(minutes=20)
@@ -115,7 +121,9 @@ async def test_oma_starts_and_stops_timers_by_text_after_yes(
     assert plan.summary == 'Start a 9 minutes 30 seconds "Pasta" timer on the counter screen?'
     assert await timers.running(business_id) == []  # nothing until YES
     said = await begin.apply(business, plan.arguments)
-    assert said == '"Pasta" timer started; it rings on the counter screen at 5:39 PM.'
+    assert said == (
+        '"Pasta" timer started; it rings on the counter screen in 9 minutes 30 seconds, at 5:39 PM.'
+    )
     hour = await begin.prepare(business, {"label": "Roast", "minutes": 90})
     assert hour.summary.startswith("Start a 1 hour 30 minutes")
     await begin.apply(business, hour.arguments)
@@ -146,7 +154,9 @@ async def test_timers_start_and_stop_at_once_with_undo_but_a_pilot_family_says_y
 
     plan = await begin.prepare(business, {"label": "Pasta", "minutes": 9})
     said, made = await begin.apply_now(business, plan.arguments)
-    assert said == '"Pasta" timer started; it rings on the counter screen at 5:39 PM.'
+    assert said == (
+        '"Pasta" timer started; it rings on the counter screen in 9 minutes, at 5:39 PM.'
+    )
     assert await begin.undo(business, made) == 'Stopped the "Pasta" timer.'
     assert await timers.running(business_id) == []
     assert await begin.undo(business, made) == '"Pasta" had stopped already.'
@@ -177,6 +187,15 @@ async def test_timers_start_and_stop_at_once_with_undo_but_a_pilot_family_says_y
     pilot = StopTimer(reminders, timers, narrow=False)
     listed = await pilot.prepare(business, {"label": "pasta"})
     assert listed.summary == 'Stop the "Pasta sauce", "Pasta water" timers?'
+
+    # A name that says timer doesn't get the word twice.
+    said, _ = await begin.apply_now(business, {"label": "Kitchen timer", "seconds": 60})
+    assert said.startswith(
+        '"Kitchen timer" started; it rings on the counter screen in 1 minute, at '
+    )
+    kitchen = await end.prepare(business, {"label": "kitchen"})
+    assert kitchen.summary == 'Stop the "Kitchen timer"?'
+    assert (await end.apply_now(business, kitchen.arguments))[0] == 'Stopped the "Kitchen timer".'
     assert (await end.prepare(business, {})).summary == listed.summary
 
     for tool in (begin, end):
@@ -354,7 +373,8 @@ async def test_oma_texts_the_people_a_timer_is_for_and_says_who_wont_get_one(
     said = await on.apply(business, both.arguments)
     assert (
         said
-        == '"Pasta" timer started; it rings on the counter screen at 5:50 PM and texts Cam then.'
+        == '"Pasta" timer started; it rings on the counter screen in 20 minutes, at 5:50 PM and '
+        "texts Cam then."
         " Emily hasn't said YES to Oma's texts, so no text for them."
     )
     stop = StopTimer(reminders, timers)
