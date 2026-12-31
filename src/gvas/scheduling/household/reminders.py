@@ -909,6 +909,29 @@ class HouseholdReminders:
         zone: ZoneInfo,
         now: datetime,
     ) -> int:
+        whose = reminder.private_to or reminder.member_id
+        if reminder.repeat == RANDOM_DAY and whose:
+            local = reminder.due_at.astimezone(zone)
+            day = local.date()
+            if day in await self._work_days(
+                reminder.business_id, whose, day, day + timedelta(days=1)
+            ):
+                # A shift was added on the picked day since: pick again, from tomorrow.
+                again = await self.next_random_day(
+                    reminder.business_id, whose, at=local.time(), zone=zone,
+                    after=max(day, now.astimezone(zone).date()),
+                )  # fmt: skip
+                moved: dict[str, object] = {"due_at": again} if again else {"active": False}
+                async with self._sessions() as session, session.begin():
+                    await session.execute(
+                        update(HouseholdReminderRecord)
+                        .where(
+                            HouseholdReminderRecord.id == reminder.id,
+                            HouseholdReminderRecord.due_at == reminder.due_at,
+                        )
+                        .values(**moved)
+                    )
+                return 0
         async with self._sessions() as session, session.begin():
             claimed = await session.execute(
                 insert(HouseholdReminderSendRecord)
@@ -943,7 +966,6 @@ class HouseholdReminders:
             raise
         if reminder.repeat == RANDOM_DAY:
             local = reminder.due_at.astimezone(zone)
-            whose = reminder.private_to or reminder.member_id
             after = max(_month_day(local.year, local.month, 31), now.astimezone(zone).date())
             following = (
                 await self.next_random_day(
